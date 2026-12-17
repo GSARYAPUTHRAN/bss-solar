@@ -7,6 +7,8 @@
 --   Engineer     -> engineer@bsssolar.test (Anil Kumar)     Engineer@12345
 --   Engineer     -> vineeth@bsssolar.test  (Vineeth Nair)   Engineer@12345
 --   Supervisor   -> supervisor@bsssolar.test (Shyam Prakash) Supervisor@12345
+--   Coordinator + Service Engineer -> faisal@bsssolar.test (Faisal Hameed)
+--                                     Faisal@12345
 --   Admin        -> admin@bsssolar.test
 --   Coordinator  -> coord@bsssolar.test   (Rahul Menon)
 --   Coordinator  -> priya@bsssolar.test   (Priya Suresh)
@@ -34,6 +36,13 @@
 --   Invoices & certificates: Gopinathan and Sathyan were handed theirs; Latha
 --   Krishnan is commissioned and paid in full, so hers are ready to hand over.
 --
+-- Multiple roles (2026-12-18):
+--   Faisal Hameed holds two roles, coordinator and service engineer, and is
+--   seeded working as a coordinator (he switches from the header). As a
+--   coordinator he owns Noushad Ali's sale; as an engineer he holds the
+--   scheduled ticket BSS-2606-1005 on Deepa Pillai's plant (Arun's client).
+--   Everyone else holds the one role they work in.
+--
 -- NOTE: For local development only. Never run this against production.
 -- ============================================================================
 
@@ -47,9 +56,11 @@
 -- engineer anil    : 00000000-0000-0000-0000-000000000007
 -- engineer vineeth : 00000000-0000-0000-0000-000000000008
 -- supervisor shyam : 00000000-0000-0000-0000-000000000009
+-- coordinator + engineer faisal : 00000000-0000-0000-0000-000000000010
 -- work orders 1..14 / projects 1..9 / tickets 1..4: the original demo set;
 -- work orders 15..18 / projects 10..13: the 2026-10-22 additions (see below);
--- work orders 19..20 / projects 14..15: the 2026-11-04 additions.
+-- work orders 19..20 / projects 14..15: the 2026-11-04 additions;
+-- work order 21 / project 16 / ticket 5: the 2026-12-18 additions (Faisal).
 
 -- ---------- Auth users ----------
 insert into auth.users (
@@ -156,6 +167,17 @@ insert into auth.users (
     '{"provider":"email","providers":["email"]}',
     '{"full_name":"Shyam Prakash"}',
     now(), now(), '', '', '', ''
+  ),
+  (
+    '00000000-0000-0000-0000-000000000000',
+    '00000000-0000-0000-0000-000000000010',
+    'authenticated', 'authenticated',
+    'faisal@bsssolar.test',
+    crypt('Faisal@12345', gen_salt('bf')),
+    now(),
+    '{"provider":"email","providers":["email"]}',
+    '{"full_name":"Faisal Hameed"}',
+    now(), now(), '', '', '', ''
   );
 
 -- ---------- Auth identities ----------
@@ -216,18 +238,26 @@ insert into auth.identities (
     '00000000-0000-0000-0000-000000000009',
     '{"sub":"00000000-0000-0000-0000-000000000009","email":"supervisor@bsssolar.test"}',
     'email', now(), now(), now()
+  ),
+  (
+    '00000000-0000-0000-0000-000000000010',
+    '00000000-0000-0000-0000-000000000010',
+    '{"sub":"00000000-0000-0000-0000-000000000010","email":"faisal@bsssolar.test"}',
+    'email', now(), now(), now()
   );
 
 -- ---------- Profiles ----------
+-- `roles` are the roles a person holds, `role` the one they work in now.
 update public.profiles
-  set role = 'admin', phone = '+91 471 2439322'
+  set role = 'admin', roles = '{admin}', phone = '+91 471 2439322'
   where id = '00000000-0000-0000-0000-000000000001';
 
 -- The single SuperAdmin (the only one who may delete an admin; see can_delete()).
 update public.profiles
-  set role = 'superadmin', phone = '+91 471 2439300'
+  set role = 'superadmin', roles = '{superadmin}', phone = '+91 471 2439300'
   where id = '00000000-0000-0000-0000-000000000006';
 
+-- Coordinators (a new sign-in is one: role 'coordinator', roles '{coordinator}').
 update public.profiles set phone = '+91 98470 10001' where id = '00000000-0000-0000-0000-000000000002';
 update public.profiles set phone = '+91 98470 10002' where id = '00000000-0000-0000-0000-000000000003';
 update public.profiles set phone = '+91 98470 10003' where id = '00000000-0000-0000-0000-000000000004';
@@ -235,16 +265,25 @@ update public.profiles set phone = '+91 98470 10004' where id = '00000000-0000-0
 
 -- Field service engineers (work the tickets assigned to them).
 update public.profiles
-  set role = 'service_engineer', phone = '+91 98470 20001'
+  set role = 'service_engineer', roles = '{service_engineer}', phone = '+91 98470 20001'
   where id = '00000000-0000-0000-0000-000000000007';
 update public.profiles
-  set role = 'service_engineer', phone = '+91 98470 20002'
+  set role = 'service_engineer', roles = '{service_engineer}', phone = '+91 98470 20002'
   where id = '00000000-0000-0000-0000-000000000008';
 
 -- The service desk's supervisor (every ticket; no sales, money or deletes).
 update public.profiles
-  set role = 'supervisor', phone = '+91 98470 20009'
+  set role = 'supervisor', roles = '{supervisor}', phone = '+91 98470 20009'
   where id = '00000000-0000-0000-0000-000000000009';
+
+-- Faisal holds two roles. He starts out working as an engineer, so his sale
+-- below is accepted for the coordinator role he HOLDS; he is switched to
+-- coordinator before his ticket, which is accepted for the engineer role he
+-- holds. He ends up working as a coordinator.
+update public.profiles
+  set role = 'service_engineer', roles = '{coordinator,service_engineer}',
+      phone = '+91 98470 10005'
+  where id = '00000000-0000-0000-0000-000000000010';
 
 -- ---------- Work Orders ----------
 insert into public.work_orders (
@@ -701,6 +740,26 @@ update public.projects set
 update public.projects set documents_handed_over_on = current_date - 55
   where id = '20000000-0000-0000-0000-000000000015';
 
+-- ---------- Release 2026-12-18: Faisal's own sale ----------
+-- Noushad Ali: Faisal's (coordinator + engineer) sale, early in the pipeline.
+insert into public.work_orders (
+  id, coordinator_id, client_name, client_phone, address,
+  plant_capacity, advance_amount, total_cost, order_date, status,
+  consumer_number, kseb_section, financing_type
+) values
+  ('10000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000010',
+   'Noushad Ali', '+91 98470 60606', 'Kottarakkara, Kollam, Kerala',
+   '3kW', 20000, 190000, current_date - 9, 'approved',
+   '1156789044444', 'Kottarakkara', 'self');
+insert into public.projects (
+  id, work_order_id, coordinator_id, current_stage, is_completed, started_at, completed_at
+) values
+  ('20000000-0000-0000-0000-000000000016', '10000000-0000-0000-0000-000000000021',
+   '00000000-0000-0000-0000-000000000010', 'site_feasibility_survey', false,
+   now() - interval '8 days', null);
+update public.project_milestones set status = 'in_progress'
+  where project_id = '20000000-0000-0000-0000-000000000016' and sort_order = 1;
+
 -- Days in the current stage: since the last milestone before it was completed
 -- (else since the start), as the migration backfills existing projects.
 update public.projects p
@@ -716,6 +775,11 @@ update public.projects p
 
 -- Back to a context with no signed-in user.
 select set_config('request.jwt.claim.sub', '', false);
+
+-- Faisal goes back to working as a coordinator (switching is his own, or a
+-- server context's).
+update public.profiles set role = 'coordinator'
+  where id = '00000000-0000-0000-0000-000000000010';
 
 -- ---------- Service Tickets ----------
 insert into public.service_tickets (
@@ -794,6 +858,24 @@ insert into public.service_tickets (
     '[]'::jsonb, '[]'::jsonb,
     null, null, null,
     'Scheduled routine check before KSEB meter inspection',
+    null, null,
+    0, 0, 0, 0,
+    '00000000-0000-0000-0000-000000000001'
+  ),
+  -- Faisal's engineer job, given while he works as a coordinator: Deepa
+  -- Pillai is Arun's client, so as a coordinator Faisal does not see it.
+  (
+    '30000000-0000-0000-0000-000000000005',
+    '20000000-0000-0000-0000-000000000006',
+    'BSS-2606-1005', 'adhoc', 'scheduled',
+    '00000000-0000-0000-0000-000000000010',
+    current_date + 3, null,
+    '10kW', null, null, null,
+    null, null, null, null,
+    null, null, null, null, null,
+    '[]'::jsonb, '[]'::jsonb,
+    null, null, null,
+    'Inverter does not start since installation — check before the KSEB inspection',
     null, null,
     0, 0, 0, 0,
     '00000000-0000-0000-0000-000000000001'

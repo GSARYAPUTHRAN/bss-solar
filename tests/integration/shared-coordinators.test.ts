@@ -120,11 +120,12 @@ describe("the migrated database", () => {
                                where i.work_order_id = c.work_order_id
                                  and i.coordinator_id = c.coordinator_id)`,
         ),
-        // No engineer is ever a member.
+        // No engineer is ever a member: every member HOLDS a role that can own
+        // a sale (whatever role they are working in).
         engineers: await one(
           `select count(*)::int as n from public.work_order_coordinators c
              join public.profiles p on p.id = c.coordinator_id
-            where p.role::text not in ('coordinator', 'admin', 'superadmin')`,
+            where not (p.roles && '{coordinator,admin,superadmin}'::public.user_role[])`,
         ),
       };
     });
@@ -254,14 +255,14 @@ describe("what a member can read", () => {
 
   it("shows partners each other's profile, and nobody else's", async () => {
     await sharedSale();
-    // Every coordinator also sees the service engineers (who services their
-    // clients; profiles_select_engineers) — set aside here.
+    // Every coordinator also sees everyone who holds the service engineer role
+    // (who services their clients; profiles_select_engineers) — set aside here.
     const names = async (user: SeedUser) =>
       must(
         await (await signedInAs(user))
           .from("profiles")
           .select("id, full_name, phone")
-          .neq("role", "service_engineer"),
+          .not("roles", "cs", "{service_engineer}"),
         "profiles",
       );
 
@@ -1062,6 +1063,7 @@ describe("accounts and roles", () => {
   });
 
   it("lists who can own a sale: names and roles only, nothing for engineers", async () => {
+    // Faisal holds coordinator (and service engineer): he can own a sale.
     const owners = [
       USERS.admin,
       USERS.superadmin,
@@ -1069,6 +1071,7 @@ describe("accounts and roles", () => {
       USERS.priya,
       USERS.arun,
       USERS.sneha,
+      USERS.faisal,
     ];
     for (const user of [USERS.rahul, USERS.admin]) {
       const rows = must(

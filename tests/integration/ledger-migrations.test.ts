@@ -6,9 +6,9 @@ import { rolledBack, serviceClient, USERS } from "./helpers";
 import { createFixtures, uniqueTag } from "./fixtures";
 
 /**
- * The 2026-11-04 migrations and the three 2026-12-17 team-feedback ones are
- * idempotent and keep their promises when replayed over a database that
- * already has them (CI re-applies migrations; a
+ * The 2026-11-04 migrations, the three 2026-12-17 team-feedback ones and the
+ * 2026-12-18 multi-role one are idempotent and keep their promises when
+ * replayed over a database that already has them (CI re-applies migrations; a
  * hand-run must be safe too). Each is replayed twice inside a transaction that
  * is rolled back, so the stored database is never touched.
  *
@@ -16,10 +16,13 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * current database unchanged: 20261104120100 (the list views and the KPIs) and
  * 20261125120000 (guard_profile_role, profiles_delete) are superseded by the
  * 2026-12-17 ones, which take their place below; 20261104120100's backfill is
- * still replayed on its own. 20261217130000 (documents handed over before the
- * app tracked handovers) redefines stamp_project_documents and projects_list
- * from the two team-feedback ones, so it is replayed after each of them to put
- * its own back.
+ * still replayed on its own. A migration that a later one partly supersedes is
+ * replayed followed by the later ones, in migration order, which must bring
+ * the database back exactly: 20261104120200 (import_projects) by
+ * 20261218120000; 20261217120100/120200 by 20261217130000 (documents handed
+ * over before the app tracked handovers: stamp_project_documents and
+ * projects_list) and 20261218120000 (the role guard, the engineers' and delete
+ * policies, the ticket guard and policy, service_tickets_list).
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -108,22 +111,24 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
 }
 
 describe.each([
-  ["20261104120000", "the purposes migration", []],
-  ["20261104120200", "the import v4 migration", []],
-  ["20261217120000", "the supervisor enum migration", []],
-  ["20261217120100", "the team-feedback schema migration", ["20261217130000"]],
-  ["20261217120200", "the team-feedback views migration", ["20261217130000"]],
-  ["20261217130000", "the documents-before-tracking migration", []],
-] as const)("re-running %s", (prefix, what, later) => {
+  ["20261104120000", "the purposes migration"],
+  ["20261104120200+20261218120000", "the import v4 migration, then the multi-role one"],
+  ["20261217120000", "the supervisor enum migration"],
+  [
+    "20261217120100+20261217120200+20261217130000+20261218120000",
+    "the team-feedback schema and views migrations, then the documents-before-tracking and multi-role ones",
+  ],
+  ["20261217130000", "the documents-before-tracking migration"],
+  ["20261218120000", "the multi-role migration"],
+])("re-running %s", (prefixes, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({
-      workOrder: { client_name: `Replay ${prefix} ${RUN}` },
+      workOrder: { client_name: `Replay ${prefixes} ${RUN}` },
     });
     await rolledBack(async (db) => {
-      // The migration, then any later one that redefines what it defines.
+      // The migration, then the later ones that redefine what it defines.
       const replay = async () => {
-        await db.query(body(prefix));
-        for (const next of later) await db.query(body(next));
+        for (const prefix of prefixes.split("+")) await db.query(body(prefix));
       };
       const before = await fingerprint(db);
       await replay();

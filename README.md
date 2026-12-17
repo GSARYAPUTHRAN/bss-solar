@@ -255,11 +255,14 @@ Open http://localhost:3000 and sign in with the demo accounts:
 | Service Engineer | `engineer@bsssolar.test` | `Engineer@12345` (Anil Kumar) |
 | Service Engineer | `vineeth@bsssolar.test`  | `Engineer@12345` (Vineeth Nair) |
 | Supervisor  | `supervisor@bsssolar.test` | `Supervisor@12345` (Shyam Prakash) |
+| Coordinator + Service Engineer | `faisal@bsssolar.test` | `Faisal@12345` (Faisal Hameed) |
 
 The demo data includes a few sales that show the newer features: *Harikrishnan Nair*
 (shared by Rahul and Priya, with a different incentive for each), *Sreedevi Amma* (a custom
 plan, "Inverter + panel", under Arun), *Thomas Kurian* (cancelled, Sneha) and *Ibrahim Kutty*
-(refunded, Priya).
+(refunded, Priya). Faisal Hameed holds two roles and starts out working as a coordinator: as a
+coordinator he owns *Noushad Ali*'s sale, as a service engineer he holds ticket BSS-2606-1005
+(on Arun's client Deepa Pillai).
 
 Reset demo data anytime:
 
@@ -300,12 +303,17 @@ feasibility reminders are sent. `.env.local.example` documents each variable.
 
 - **Admin adds members** at `/team/new` — create staff accounts with name, email, password,
   phone, and role (coordinator, service engineer or admin).
-- A person who owns work orders cannot become a service engineer, and an engineer with open
-  tickets cannot change role until those tickets are reassigned — the database refuses both.
-- **Promote to admin** — update the `profiles` table directly, or use the role dropdown on the Team page:
+- A person may **hold more than one role** (`profiles.roles`): coordinator, supervisor and service
+  engineer combine; admin is held alone. They work in one of them at a time (`profiles.role`,
+  which every permission reads) and switch between them themselves (`switch_role()`).
+- Someone who owns or shares sales keeps a role that can own them (coordinator or admin), and an
+  engineer with open tickets keeps the engineer role until those tickets are reassigned — the
+  database refuses both. Adding a role is always allowed.
+- **Promote to admin** — update the `profiles` table directly (this replaces every other role
+  the person held), or use the Team page:
 
 ```sql
-update profiles set role = 'admin' where id = '<auth-user-id>';
+update profiles set role = 'admin', roles = '{admin}' where id = '<auth-user-id>';
 ```
 
 > Tip: disable "Confirm email" in Supabase Auth settings during development so admin-created accounts can log in immediately.

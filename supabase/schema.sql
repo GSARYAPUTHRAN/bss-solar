@@ -24,6 +24,9 @@ create extension if not exists "uuid-ossp";
 -- for now, the Admin). A 'service_engineer' works only the service tickets
 -- assigned to them. A 'supervisor' runs the service desk: every ticket, with
 -- the office's powers inside the ticket module only (can_manage_tickets()).
+-- A person may hold more than one role (profiles.roles: coordinator,
+-- supervisor and service engineer combine; an office role is held alone) and
+-- works in one of them at a time (profiles.role).
 create type user_role as enum ('admin', 'coordinator', 'superadmin', 'service_engineer', 'supervisor');
 create type work_order_status as enum ('pending', 'approved', 'rejected');
 create type milestone_status as enum ('pending', 'in_progress', 'completed');
@@ -73,14 +76,32 @@ alter default privileges in schema public
   grant execute on functions to anon, authenticated, service_role;
 
 -- ============ PROFILES (extends auth.users) ============
+-- `roles` are the roles a person HOLDS; `role` is the one they are working in
+-- now — every policy, guard and page reads it, so it is what they may do and
+-- see. At least one role; the role worked in is held; an office role (admin,
+-- superadmin) is held alone — coordinator, supervisor and service engineer
+-- combine; the Super Admin holds that role alone and always works in it.
+-- guard_profile_role() keeps the roles once each, in rank order.
 create table profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   full_name text not null,
   phone text,
   role user_role not null default 'coordinator',
-  created_at timestamptz not null default now()
+  roles user_role[] not null default '{coordinator}',
+  created_at timestamptz not null default now(),
+  constraint profiles_roles_not_empty check (cardinality(roles) >= 1),
+  constraint profiles_role_is_held check (role = any (roles)),
+  constraint profiles_office_role_alone
+    check (not (roles && '{admin,superadmin}'::user_role[]) or cardinality(roles) = 1),
+  constraint profiles_superadmin_alone
+    check (('superadmin' = any (roles)) = (role = 'superadmin')
+           and (role <> 'superadmin' or roles = '{superadmin}'))
 );
 create index idx_profiles_full_name on profiles (full_name);
+comment on column profiles.role is
+  'The role the person is working in now: what they may do and see. One of profiles.roles; the person switches with switch_role().';
+comment on column profiles.roles is
+  'Every role the person holds, once each in rank order (superadmin, admin, coordinator, supervisor, service_engineer). An office role is held alone. Changed by the office only (guard_profile_role()).';
 
 -- There is exactly one SuperAdmin. Every row in the partial set shares the same
 -- `role`, so a unique index over it caps the set at a single member. Compares
@@ -88,12 +109,13 @@ create index idx_profiles_full_name on profiles (full_name);
 create unique index uniq_profiles_single_superadmin
   on profiles (role) where role = 'superadmin';
 
--- Auto-create profile on new auth user
+-- Auto-create profile on new auth user: a coordinator until the office says
+-- otherwise.
 create or replace function handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  insert into public.profiles (id, full_name, role)
-  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.email), 'coordinator');
+  insert into public.profiles (id, full_name, role, roles)
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.email), 'coordinator', '{coordinator}');
   return new;
 end; $$;
 create trigger on_auth_user_created
@@ -169,6 +191,31 @@ returns boolean language sql security definer stable set search_path = public as
 $$;
 grant execute on function is_supervisor() to anon, authenticated, service_role;
 grant execute on function can_manage_tickets() to anon, authenticated, service_role;
+
+-- A set of roles once each, in rank order: superadmin, admin, coordinator,
+-- supervisor, service engineer (internal: triggers and RPCs).
+create or replace function canonical_roles(p_roles user_role[])
+returns user_role[] language sql stable set search_path = public as $$
+  select array(
+    select u.r
+    from (select distinct t.r from unnest(p_roles) as t(r) where t.r is not null) u
+    order by array_position(
+      array['superadmin', 'admin', 'coordinator', 'supervisor', 'service_engineer']::user_role[],
+      u.r)
+  );
+$$;
+revoke execute on function canonical_roles(user_role[]) from public, anon, authenticated;
+grant execute on function canonical_roles(user_role[]) to service_role;
+
+-- The highest-ranked of a set of roles (NULL for none): what the directories
+-- report for a person, and the role worked in when the one in use is taken
+-- away (internal).
+create or replace function ranked_role(p_roles user_role[])
+returns user_role language sql stable set search_path = public as $$
+  select (canonical_roles(p_roles))[1];
+$$;
+revoke execute on function ranked_role(user_role[]) from public, anon, authenticated;
+grant execute on function ranked_role(user_role[]) to service_role;
 
 -- ============ CALENDAR, CAPACITY & KSEB HELPERS ============
 -- Mirrored in lib/domain/{capacity,kseb}.ts — change both together.
@@ -933,22 +980,23 @@ alter table work_order_coordinators enable row level security;
 alter table coordinator_incentives enable row level security;
 alter table deleted_records enable row level security;
 
--- PROFILES: user reads own; admin reads all; user updates own (never role — see
--- guard_profile_role, which also leaves an Admin's role to the Super Admin, so
--- an Admin cannot demote another Admin to delete them). DELETE: a deleter
--- (can_delete()), never the Super Admin's seat, never yourself, and an Admin
--- deletes the field roles only (coordinators, engineers, supervisors — never
--- another Admin). The team page deletes through the auth admin API (service
--- role), where the app's teamDeleteAuthority applies the same rules.
+-- PROFILES: user reads own; admin reads all; user updates own (never their
+-- roles, only which held role they work in — see guard_profile_role, which
+-- also leaves an Admin's roles to the Super Admin, so an Admin cannot demote
+-- another Admin to delete them). DELETE: a deleter (can_delete()), never the
+-- Super Admin's seat, never yourself, and an Admin deletes people who hold
+-- field roles only (coordinators, engineers, supervisors — never another
+-- Admin). The team page deletes through the auth admin API (service role),
+-- where the app's teamDeleteAuthority applies the same rules.
 create policy profiles_select_self on profiles for select using (id = auth.uid() or is_admin());
 create policy profiles_update_self on profiles for update using (id = auth.uid()) with check (id = auth.uid());
 create policy profiles_admin_insert on profiles for insert with check (is_admin());
 create policy profiles_admin_update on profiles for update using (is_admin()) with check (is_admin());
 create policy profiles_delete on profiles for delete using (
   can_delete()
-  and role::text <> 'superadmin'
+  and not ('superadmin' = any (roles))
   and id <> auth.uid()
-  and (is_superadmin() or role::text in ('coordinator', 'service_engineer', 'supervisor'))
+  and (is_superadmin() or roles <@ '{coordinator,service_engineer,supervisor}'::user_role[])
 );
 -- Partners (people who share a sale) see each other's profile row — name, role,
 -- phone, created_at — nobody else's.
@@ -956,10 +1004,11 @@ create policy profiles_select_partners on profiles for select using (
   id in (select my_partner_ids())
 );
 -- Supervisors assign engineers and coordinators see who services their
--- clients: both read the service engineers' profile rows (name, role, phone),
+-- clients: both read the profile rows of everyone who HOLDS the service
+-- engineer role (name, roles, phone), whatever role they are working in now —
 -- nobody else's.
 create policy profiles_select_engineers on profiles for select using (
-  role::text = 'service_engineer'
+  'service_engineer' = any (roles)
   and (select current_user_role())::text in ('supervisor', 'coordinator')
 );
 
@@ -1006,14 +1055,16 @@ create policy ms_select on project_milestones for select using (
 create policy ms_admin_write on project_milestones for all using (is_admin());
 
 -- SERVICE TICKETS: admin all; a supervisor reads, raises and edits every
--- ticket (never deletes); the assigned engineer reads theirs and may move its
--- status (guard_service_ticket limits WHAT they change); a coordinator reads
--- tickets on their projects (every coordinator of the sale) and raises one for
--- a client of theirs — own project, own name, open, unassigned (the request
--- carries only the project, the type and the complaint).
+-- ticket (never deletes); the assigned engineer reads theirs while working as
+-- an engineer and may move its status (guard_service_ticket limits WHAT they
+-- change); a coordinator reads tickets on their projects (every coordinator of
+-- the sale) and raises one for a client of theirs — own project, own name,
+-- open, unassigned (the request carries only the project, the type and the
+-- complaint). Someone who is a coordinator and an engineer does not see, as a
+-- coordinator, their engineer jobs on other coordinators' clients.
 create policy ticket_select on service_tickets for select using (
   (select can_manage_tickets())
-  or assigned_to = (select auth.uid())
+  or (assigned_to = (select auth.uid()) and (select is_service_engineer()))
   or project_id in (select my_project_ids())
 );
 create policy ticket_admin_write on service_tickets for all using (is_admin());
@@ -1088,53 +1139,121 @@ create policy deleted_records_select on deleted_records for select using (can_de
 -- Guards allow server-side contexts (service-role key / superuser: auth.uid()
 -- is NULL) and admins; only a logged-in NON-admin is restricted.
 
--- Only an admin may change a profile's role (blocks privilege escalation), and
--- the SuperAdmin role is IMMUTABLE from the application: no signed-in user — not
--- an admin, not even the SuperAdmin themselves — can grant or revoke it. Only a
--- server-side context (service-role / migration superuser, auth.uid() IS NULL)
--- can, which is the deliberate provisioning path (production-bootstrap.sql).
--- Only the Super Admin changes an Admin's role: otherwise an Admin could demote
--- another Admin and then delete them, or change their sign-in. Nobody changes
--- their own role either (the app refuses it too): an Admin is caught by that
--- rule, the Super Admin by the seat rule, everyone else by the first check.
--- Two integrity rules apply in EVERY context, the service role included: a
--- coordinator who owns or shares work orders never becomes a service engineer
--- or a supervisor, and an engineer hands over open tickets before changing role.
+-- Who may change a person's roles. `roles` are the roles a person HOLDS; `role`
+-- is the one they work in now.
+-- 1. Tidy, in every context: writing `role` alone, to a role the person does
+--    not hold, makes them that role only (SQL, fixtures and the previous build
+--    write `role` only); roles are kept once each, in rank order; and when the
+--    role worked in is taken away, the first role left becomes it.
+-- 2. Signed in: moving between the roles you hold is yours alone (switch_role()).
+--    Anything else is the office's: only an admin changes roles (blocks
+--    privilege escalation); the SuperAdmin role is IMMUTABLE from the
+--    application — no signed-in user, not even the SuperAdmin, can grant or
+--    revoke it; only a server-side context (service-role / migration
+--    superuser, auth.uid() IS NULL) can, which is the deliberate provisioning
+--    path (production-bootstrap.sql). Only the Super Admin changes an Admin's
+--    roles: otherwise an Admin could demote another Admin and then delete them,
+--    or change their sign-in. Nobody changes their own roles either (the app
+--    refuses it too): an Admin is caught by that rule, the Super Admin by the
+--    seat rule, everyone else by the first check.
+-- 3. Two integrity rules apply in EVERY context, the service role included,
+--    whenever the roles held change (never on a switch): nobody loses their
+--    last role that can own a sale while they own or share one, and an
+--    engineer hands over open tickets before giving up the role. Adding a role
+--    is fine: a coordinator with sales may also be an engineer or a supervisor.
 create or replace function guard_profile_role()
 returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_switch boolean;
 begin
-  if new.role is distinct from old.role and auth.uid() is not null then
-    if not public.is_admin() then
-      raise exception 'Only an administrator can change a user role'
-        using errcode = '42501';
+  -- 1. Tidy (every context). Writing `role` alone, to a role the person does
+  --    not hold, makes them that role only; a new row that names only its
+  --    role (the column default left in roles), or one restored from before
+  --    roles existed, holds that role. Roles are kept once each, in rank
+  --    order, and when the role worked in is taken away the first role left
+  --    becomes it.
+  if tg_op = 'INSERT' then
+    if new.roles is null
+       or (new.roles = '{coordinator}' and new.role is distinct from 'coordinator') then
+      new.roles := array[new.role];
     end if;
-
-    if new.role::text = 'superadmin' or old.role::text = 'superadmin' then
-      raise exception 'The SuperAdmin role cannot be granted or revoked from the application'
-        using errcode = '42501';
-    end if;
-
-    if old.role::text = 'admin' and not public.is_superadmin() then
-      raise exception 'Only the Super Admin can change an admin''s role'
-        using errcode = '42501';
+  elsif new.role is distinct from old.role
+        and new.roles is not distinct from old.roles
+        and not (new.role = any (old.roles)) then
+    new.roles := array[new.role];
+  end if;
+  if new.roles is not null then
+    new.roles := canonical_roles(new.roles);
+    if cardinality(new.roles) > 0 and not (new.role = any (new.roles)) then
+      new.role := new.roles[1];
     end if;
   end if;
 
-  if new.role is distinct from old.role then
-    if new.role::text in ('service_engineer', 'supervisor') and (
+  -- 2. Who may (signed in; a server context is the provisioning path). Moving
+  --    between the roles you hold is yours alone. Anything else: only an
+  --    administrator; the SuperAdmin seat never moves from the application,
+  --    not even by the Super Admin; an Admin's roles are the Super Admin's to
+  --    change; and nobody changes their own — an Admin is caught by the Admin
+  --    rule, the Super Admin by the seat rule, everyone else by the first
+  --    (the order is kept: it decides the message).
+  if auth.uid() is not null
+     and (tg_op = 'INSERT'
+          or new.role is distinct from old.role
+          or new.roles is distinct from old.roles) then
+    v_switch := tg_op = 'UPDATE' and new.roles is not distinct from old.roles;
+    if not (v_switch and new.id = auth.uid()) then
+      if not public.is_admin() then
+        raise exception 'Only an administrator can change a user role'
+          using errcode = '42501';
+      end if;
+
+      if 'superadmin' = any (new.roles)
+         or (tg_op = 'UPDATE' and 'superadmin' = any (old.roles)) then
+        raise exception 'The SuperAdmin role cannot be granted or revoked from the application'
+          using errcode = '42501';
+      end if;
+
+      if tg_op = 'UPDATE' and 'admin' = any (old.roles) and not public.is_superadmin() then
+        raise exception 'Only the Super Admin can change an admin''s role'
+          using errcode = '42501';
+      end if;
+
+      if new.id = auth.uid() then
+        raise exception 'Nobody can change their own roles'
+          using errcode = '42501';
+      end if;
+
+      if v_switch then
+        raise exception 'Only the member can switch between the roles they hold'
+          using errcode = '42501';
+      end if;
+    end if;
+  end if;
+
+  -- 3. What the roles held must keep (every context, the service role
+  --    included; never on a switch): a role that can own a sale while the
+  --    person owns or shares one, and the engineer's role while they hold
+  --    open tickets.
+  if tg_op = 'UPDATE' and new.roles is distinct from old.roles then
+    if not (new.roles && '{coordinator,admin,superadmin}'::user_role[]) and (
          exists (select 1 from work_order_coordinators where coordinator_id = new.id)
       or exists (select 1 from work_orders where coordinator_id = new.id)
       or exists (select 1 from projects where coordinator_id = new.id)
     ) then
       raise exception 'This member still owns or shares work orders or projects — take them off those sales before making them a %',
-        replace(new.role::text, '_', ' ')
+        array_to_string(array(
+          select replace(u.r::text, '_', ' ')
+          from unnest(new.roles) with ordinality as u(r, n)
+          order by u.n), ' and ')
         using errcode = '23514';
     end if;
-    if old.role::text = 'service_engineer' and exists (
-      select 1 from service_tickets
-      where assigned_to = new.id
-        and status::text in ('open', 'scheduled', 'in_progress')
-    ) then
+    if 'service_engineer' = any (old.roles)
+       and not ('service_engineer' = any (new.roles))
+       and exists (
+         select 1 from service_tickets
+         where assigned_to = new.id
+           and status::text in ('open', 'scheduled', 'in_progress')
+       ) then
       raise exception 'This engineer still holds open service tickets — reassign them before changing the role'
         using errcode = '23514';
     end if;
@@ -1143,8 +1262,27 @@ begin
   return new;
 end;
 $$;
-create trigger t_profiles_guard_role before update on profiles
+create trigger t_profiles_guard_role before insert or update on profiles
   for each row execute function guard_profile_role();
+
+-- The signed-in person works in another role they hold. 42501 when they do
+-- not hold it — signed out, never held, or taken away by the office a moment
+-- before (the UPDATE re-reads the row it waited for, so that race matches
+-- nothing and is refused rather than reported as done).
+create or replace function switch_role(p_role user_role)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  update profiles
+     set role = p_role
+   where id = auth.uid()
+     and p_role = any (roles);
+  if not found then
+    raise exception 'You do not hold that role' using errcode = '42501';
+  end if;
+end;
+$$;
+revoke execute on function switch_role(user_role) from public, anon;
+grant execute on function switch_role(user_role) to authenticated, service_role;
 
 -- Office decisions on a work order. A signed-in non-admin may create one only
 -- as 'pending' (an order inserted as 'approved' would skip approval and never
@@ -1209,9 +1347,11 @@ $$;
 create trigger t_wo_guard before insert or update on work_orders
   for each row execute function guard_work_order_update();
 
--- A work order belongs to a coordinator or office staff, never to a service
--- engineer; and coordinator_id only ever equals the first member of its team
--- (the role check stays first: tests expect 23514 for an engineer).
+-- A work order belongs to someone who HOLDS coordinator or an office role
+-- (whatever role they are working in), never to someone who is only a service
+-- engineer or a supervisor; and coordinator_id only ever equals the first
+-- member of its team (the role check stays first: tests expect 23514 for an
+-- engineer).
 create or replace function guard_work_order_owner()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -1219,7 +1359,7 @@ begin
     if not exists (
       select 1 from profiles
       where id = new.coordinator_id
-        and role::text in ('coordinator', 'admin', 'superadmin')
+        and roles && '{coordinator,admin,superadmin}'::user_role[]
     ) then
       raise exception 'A work order can only be owned by a coordinator or office staff'
         using errcode = '23514';
@@ -1326,8 +1466,9 @@ create trigger t_proj_sync_feasibility
   for each row execute function sync_project_feasibility();
 
 -- ---- Sale teams: membership, first coordinator, projects in step ----------
--- Every context: a sale belongs to coordinators or office staff, never an
--- engineer; a membership row is added or removed, never re-pointed.
+-- Every context: a sale's team is people who HOLD coordinator or an office
+-- role, never someone who is only an engineer; a membership row is added or
+-- removed, never re-pointed.
 create or replace function guard_work_order_coordinator()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -1338,7 +1479,7 @@ begin
   end if;
   if tg_op = 'INSERT' and not exists (
     select 1 from profiles
-    where id = new.coordinator_id and role::text in ('coordinator', 'admin', 'superadmin')
+    where id = new.coordinator_id and roles && '{coordinator,admin,superadmin}'::user_role[]
   ) then
     raise exception 'A work order can only be owned by a coordinator or office staff'
       using errcode = '23514';
@@ -1813,7 +1954,8 @@ create trigger t_proj_stamp_documents
     documents_handed_over_before_tracking on projects
   for each row execute function stamp_project_documents();
 
--- Service tickets: (a) only a service engineer can hold one; (b) field staff
+-- Service tickets: (a) only someone who HOLDS the service engineer role can
+-- hold one, whichever role they are working in; (b) field staff
 -- may change ONLY the status, and only to in_progress / completed — the trigger
 -- diffs the whole row, so new columns are protected automatically; (c) a
 -- request raised by someone who does not manage tickets starts with an empty
@@ -1822,12 +1964,13 @@ create trigger t_proj_stamp_documents
 create or replace function guard_service_ticket()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  -- (a) Only a service engineer can hold a ticket.
+  -- (a) Only a service engineer can hold a ticket: someone who HOLDS the role,
+  --     whichever of their roles they are working in.
   if new.assigned_to is not null
      and (tg_op = 'INSERT' or new.assigned_to is distinct from old.assigned_to)
      and not exists (
        select 1 from profiles
-       where id = new.assigned_to and role = 'service_engineer'
+       where id = new.assigned_to and 'service_engineer' = any (roles)
      ) then
     raise exception 'A service ticket can only be assigned to a service engineer'
       using errcode = '23514';
@@ -2195,7 +2338,7 @@ left join profiles eng on eng.id = t.assigned_to
 left join profiles creator on creator.id = t.created_by
 where (select is_admin())
    or (select is_supervisor())
-   or t.assigned_to = (select auth.uid())
+   or (t.assigned_to = (select auth.uid()) and (select is_service_engineer()))
    or t.project_id in (select my_project_ids());
 
 revoke all on service_tickets_list from anon, authenticated, service_role;
@@ -2402,8 +2545,10 @@ grant execute on function equipment_brands() to authenticated, service_role;
 
 -- The only write path for who shares a sale. Office (or a server context): any
 -- list. The first coordinator of a PENDING work order: add partners only
--- (appended; nobody removed or reordered), and only other coordinators — office
--- accounts join a sale through the office. Returns who was added / removed.
+-- (appended; nobody removed or reordered), and only people who hold the
+-- coordinator role — office accounts (an office role is held alone) join a sale
+-- through the office. Everyone on it must hold coordinator or an office role.
+-- Returns who was added / removed.
 create or replace function set_work_order_coordinators(
   p_work_order_id uuid,
   p_coordinator_ids uuid[]
@@ -2472,7 +2617,7 @@ begin
   select string_agg(coalesce(p.full_name, u.x::text), ', ' order by u.ord) into v_problem
   from unnest(v_after) with ordinality u(x, ord)
   left join profiles p on p.id = u.x
-  where p.id is null or p.role::text not in ('coordinator', 'admin', 'superadmin');
+  where p.id is null or not (p.roles && '{coordinator,admin,superadmin}'::user_role[]);
   if v_problem is not null then
     raise exception 'Only coordinator or office accounts can share a sale: %', v_problem
       using errcode = '23514';
@@ -2489,7 +2634,7 @@ begin
     from unnest(v_after) with ordinality u(x, ord)
     join profiles p on p.id = u.x
     where not (u.x = any (v_before))
-      and p.role::text <> 'coordinator';
+      and not ('coordinator' = any (p.roles));
     if v_problem is not null then
       raise exception 'Only the office can add an office account to a sale: %', v_problem
         using errcode = '42501';
@@ -2542,15 +2687,16 @@ $$;
 revoke execute on function set_work_order_coordinators(uuid, uuid[]) from public, anon;
 grant execute on function set_work_order_coordinators(uuid, uuid[]) to authenticated, service_role;
 
--- Accounts that can own a sale, for the partner picker and filters. Names and
--- roles only (no e-mail, no phone). Engineers get nothing; a server context
+-- Accounts that can own a sale (they hold coordinator or an office role), for
+-- the partner picker and filters. Names and each person's highest-ranked role
+-- only (no e-mail, no phone). Engineers get nothing; a server context
 -- (service role, no auth.uid()) gets the full list.
 create or replace function coordinator_directory()
 returns table (id uuid, full_name text, role user_role)
 language sql stable security definer set search_path = public as $$
-  select p.id, p.full_name, p.role
+  select p.id, p.full_name, ranked_role(p.roles)
   from profiles p
-  where p.role::text in ('coordinator', 'admin', 'superadmin')
+  where p.roles && '{coordinator,admin,superadmin}'::user_role[]
     and (auth.uid() is null
          or current_user_role()::text in ('coordinator', 'admin', 'superadmin'))
   order by p.full_name, p.id;
@@ -2558,8 +2704,10 @@ $$;
 revoke execute on function coordinator_directory() from public, anon;
 grant execute on function coordinator_directory() to authenticated, service_role;
 
--- Every account with its login e-mail, for the importer's name matching
--- (engineers included so a row can say "X is a service engineer"). Office only.
+-- Every account with its login e-mail and highest-ranked role, for the
+-- importer's name matching (engineers included so a row can say "X is a
+-- service engineer"; someone who also holds coordinator is reported as a
+-- coordinator). Office only.
 create or replace function account_directory()
 returns table (id uuid, full_name text, email text, role user_role)
 language plpgsql stable security definer set search_path = public as $$
@@ -2568,7 +2716,7 @@ begin
     raise exception 'Only office staff can read the account directory' using errcode = '42501';
   end if;
   return query
-    select p.id, p.full_name, lower(u.email)::text, p.role
+    select p.id, p.full_name, lower(u.email)::text, ranked_role(p.roles)
     from profiles p
     left join auth.users u on u.id = p.id
     order by p.full_name, p.id;
@@ -2785,7 +2933,8 @@ grant execute on function unregister_push_subscription(text) to authenticated, s
 
 -- Bulk project import (onboarding CSV), atomic per row. Takes rows the app has
 -- already validated and normalised (lib/domain/import.ts); for each row, inside
--- its own subtransaction: resolves who shares the sale, optionally skips an
+-- its own subtransaction: resolves who shares the sale (people who hold
+-- coordinator or an office role), optionally skips an
 -- existing consumer number, inserts the approved work order, its extra
 -- coordinators and its project (the trigger seeds the plan's milestones),
 -- advances the milestones to the requested stage, sets the cancellation, the
@@ -2858,7 +3007,7 @@ begin
   if not exists (
     select 1 from profiles
     where id = p_default_coordinator
-      and role::text in ('coordinator', 'admin', 'superadmin')
+      and roles && '{coordinator,admin,superadmin}'::user_role[]
   ) then
     raise exception 'The default coordinator must be a coordinator or office account'
       using errcode = '22023';
@@ -2889,7 +3038,7 @@ begin
         select string_agg(coalesce(p.full_name, u.x::text), ', ' order by u.ord) into v_problem
         from unnest(v_ids) with ordinality u(x, ord)
         left join profiles p on p.id = u.x
-        where p.id is null or p.role::text not in ('coordinator', 'admin', 'superadmin');
+        where p.id is null or not (p.roles && '{coordinator,admin,superadmin}'::user_role[]);
         if v_problem is not null then
           raise exception 'Not a coordinator or office account: %', v_problem;
         end if;
@@ -2902,7 +3051,7 @@ begin
           from auth.users u
           join profiles p on p.id = u.id
           where lower(u.email) = v_email
-            and p.role::text in ('coordinator', 'admin', 'superadmin');
+            and p.roles && '{coordinator,admin,superadmin}'::user_role[];
           if v_ids is null then
             raise exception 'coordinator_email "%" is not a coordinator or office account', v_email;
           end if;

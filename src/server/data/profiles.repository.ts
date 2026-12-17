@@ -9,7 +9,7 @@ import { OFFICE_ROLES, WORK_ORDER_OWNER_ROLES } from "@/lib/domain/role";
 import { ACTIVE_TICKET_STATUSES } from "@/lib/domain/ticket-workflow";
 import type { DirectoryAccount } from "@/lib/domain/coordinator-match";
 import type { OwnedWork } from "@/lib/domain/team";
-import type { Profile, UserRole } from "@/lib/types";
+import { PROFILE_COLUMNS, type Profile, type UserRole } from "@/lib/types";
 
 /** A member as a picker/filter option. */
 export type Coordinator = Pick<Profile, "id" | "full_name">;
@@ -24,9 +24,9 @@ export const profilesRepository = {
     const supabase = await createClient();
     const { data } = await supabase
       .from("profiles")
-      .select("*")
+      .select(PROFILE_COLUMNS)
       .order("created_at", { ascending: true });
-    return (data as Profile[]) ?? [];
+    return data ?? [];
   },
 
   /**
@@ -115,7 +115,7 @@ export const profilesRepository = {
     const supabase = await createClient();
     const [from, to] = rangeFor(params.page, params.pageSize);
 
-    let query = supabase.from("profiles").select("*", { count: "exact" });
+    let query = supabase.from("profiles").select(PROFILE_COLUMNS, { count: "exact" });
 
     const q = sanitizeSearch(params.q);
     if (q) {
@@ -138,7 +138,7 @@ export const profilesRepository = {
 
     const { data, count } = await query;
     return {
-      rows: (data as Profile[]) ?? [],
+      rows: data ?? [],
       total: count ?? 0,
       page: params.page,
       pageSize: params.pageSize,
@@ -199,9 +199,9 @@ export const profilesRepository = {
     const supabase = await createClient();
     const { data } = await supabase
       .from("profiles")
-      .select("id, full_name, phone, role, created_at")
+      .select(PROFILE_COLUMNS)
       .eq("id", id)
       .maybeSingle();
-    return (data as Profile) ?? null;
+    return data ?? null;
   },
 };

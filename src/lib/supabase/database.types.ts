@@ -324,6 +324,7 @@ export type Database = {
           id: string;
           phone: string | null;
           role: Database["public"]["Enums"]["user_role"];
+          roles: Database["public"]["Enums"]["user_role"][];
         };
         ComputedFields: never;
         Insert: {
@@ -332,6 +333,7 @@ export type Database = {
           id: string;
           phone?: string | null;
           role?: Database["public"]["Enums"]["user_role"];
+          roles?: Database["public"]["Enums"]["user_role"][];
         };
         Update: {
           created_at?: string;
@@ -339,6 +341,7 @@ export type Database = {
           id?: string;
           phone?: string | null;
           role?: Database["public"]["Enums"]["user_role"];
+          roles?: Database["public"]["Enums"]["user_role"][];
         };
         Relationships: [];
       };
@@ -1129,6 +1132,10 @@ export type Database = {
         Args: Record<PropertyKey, never>;
         Returns: boolean;
       };
+      canonical_roles: {
+        Args: { p_roles: Database["public"]["Enums"]["user_role"][] };
+        Returns: Database["public"]["Enums"]["user_role"][];
+      };
       coordinator_directory: {
         Args: Record<PropertyKey, never>;
         Returns: {
@@ -1280,6 +1287,10 @@ export type Database = {
         Returns: string[];
       };
       parse_capacity_kw: { Args: { p_label: string }; Returns: number };
+      ranked_role: {
+        Args: { p_roles: Database["public"]["Enums"]["user_role"][] };
+        Returns: Database["public"]["Enums"]["user_role"];
+      };
       recent_deletion_txs: { Args: { p_limit?: number }; Returns: number[] };
       register_push_subscription: {
         Args: {
@@ -1296,6 +1307,10 @@ export type Database = {
           change: string;
           coordinator_id: string;
         }[];
+      };
+      switch_role: {
+        Args: { p_role: Database["public"]["Enums"]["user_role"] };
+        Returns: undefined;
       };
       unregister_push_subscription: {
         Args: { p_endpoint: string };

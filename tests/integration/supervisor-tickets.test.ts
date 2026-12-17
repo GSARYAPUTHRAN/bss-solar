@@ -686,11 +686,13 @@ describe("profiles of the service engineers", () => {
   }
 
   it("are visible to supervisors and coordinators — and the supervisor sees nobody else", async () => {
+    // Everyone who HOLDS the engineer role — Faisal too, while he works as a
+    // coordinator.
     const engineers = must(
-      await svc.from("profiles").select("id").eq("role", "service_engineer"),
+      await svc.from("profiles").select("id").contains("roles", ["service_engineer"]),
       "engineers",
     ).map((p) => p.id);
-    expect(engineers).toEqual(expect.arrayContaining([ANIL, VINEETH]));
+    expect(engineers).toEqual(expect.arrayContaining([ANIL, VINEETH, USERS.faisal.id]));
 
     const bySupervisor = await seenBy(USERS.supervisor);
     expect(bySupervisor.map((p) => p.id).sort()).toEqual([...engineers, SUPERVISOR].sort());

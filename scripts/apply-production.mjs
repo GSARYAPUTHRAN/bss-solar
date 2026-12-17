@@ -138,6 +138,7 @@ async function bootstrapAdmin() {
     .from("profiles")
     .update({
       role: "admin",
+      roles: ["admin"],
       full_name: "BSS Admin",
       phone: "+91 471 2439322",
     })

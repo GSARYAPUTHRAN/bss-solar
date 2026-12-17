@@ -25,6 +25,7 @@ const RAVEE: TeamMember = {
   full_name: "Ravee Kumar",
   phone: "9048001332",
   role: "coordinator",
+  roles: ["coordinator"],
   email: "ravi@bsssolar.invalid",
 };
 const PRIYA: TeamMember = {
@@ -33,6 +34,7 @@ const PRIYA: TeamMember = {
   full_name: "Priya Suresh",
   phone: null,
   role: "coordinator",
+  roles: ["coordinator"],
   email: "priya@bsssolar.test",
 };
 const MEERA: TeamMember = {
@@ -41,6 +43,7 @@ const MEERA: TeamMember = {
   full_name: "Meera Pillai",
   phone: null,
   role: "admin",
+  roles: ["admin"],
   email: "meera@bsssolar.test",
 };
 const BOSS: TeamMember = {
@@ -49,6 +52,7 @@ const BOSS: TeamMember = {
   full_name: "BSS SuperAdmin",
   phone: null,
   role: "superadmin",
+  roles: ["superadmin"],
   email: "super@bsssolar.test",
 };
 

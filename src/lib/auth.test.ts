@@ -25,24 +25,28 @@ import {
 } from "./auth";
 import { createClient } from "@/lib/supabase/server";
 import { canDeleteRole } from "@/lib/domain/role";
-import type { Profile, UserRole } from "./types";
+import { PROFILE_COLUMNS, type Profile, type UserRole } from "./types";
 
 const mockedCreateClient = vi.mocked(createClient);
 
 function fakeSupabase(opts: {
   user: { id: string } | null;
-  profile?: { id: string; role: UserRole; full_name: string } | null;
+  profile?: { id: string; role: UserRole; roles?: UserRole[]; full_name: string } | null;
+  onSelect?: (columns: string) => void;
 }) {
   return {
     auth: {
       getUser: async () => ({ data: { user: opts.user } }),
     },
     from: () => ({
-      select: () => ({
-        eq: () => ({
-          single: async () => ({ data: opts.profile ?? null }),
-        }),
-      }),
+      select: (columns: string) => {
+        opts.onSelect?.(columns);
+        return {
+          eq: () => ({
+            single: async () => ({ data: opts.profile ?? null }),
+          }),
+        };
+      },
     }),
   } as never;
 }
@@ -72,6 +76,23 @@ describe("getProfile", () => {
     const profile = await getProfile();
     expect(profile?.id).toBe("u1");
     expect(profile?.role).toBe("coordinator");
+  });
+
+  it("reads the roles held with the role worked in (the shared column list)", async () => {
+    const selected: string[] = [];
+    mockedCreateClient.mockResolvedValue(
+      fakeSupabase({
+        user: { id: "u2" },
+        profile: { id: "u2", role: "coordinator", roles: ["coordinator", "service_engineer"], full_name: "Faisal" },
+        onSelect: (columns) => selected.push(columns),
+      }),
+    );
+    const profile = await getProfile();
+    expect(selected).toEqual([PROFILE_COLUMNS]);
+    expect(PROFILE_COLUMNS.split(", ")).toEqual(
+      expect.arrayContaining(["id", "full_name", "phone", "role", "roles", "created_at"]),
+    );
+    expect(profile?.roles).toEqual(["coordinator", "service_engineer"]);
   });
 
   it("returns null for a signed-in user without a profile row", async () => {
