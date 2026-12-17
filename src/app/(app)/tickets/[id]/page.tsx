@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ClipboardList, Pencil, SunMedium } from "lucide-react";
+import { ArrowRightLeft, ClipboardList, ExternalLink, Pencil, SunMedium } from "lucide-react";
 import { requireTicketRole } from "@/lib/auth";
 import { ticketsRepository } from "@/server/data";
 import { deleteTicket } from "../actions";
@@ -28,6 +28,7 @@ import {
   isOfficeRole,
   isServiceEngineerRole,
 } from "@/lib/domain/role";
+import { servicePlantPath } from "@/lib/domain/service-plant";
 import { isActiveTicket } from "@/lib/domain/ticket-workflow";
 import { formatDate, formatDateTime, nowEpochMs, todayISO } from "@/lib/format";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
@@ -48,9 +49,8 @@ export default async function TicketDetailPage({
     return <EngineerTicketDetail id={id} error={error} />;
   }
   if (canManageTickets(profile.role)) {
-    return (
-      <ManagerTicketDetail id={id} error={error} canDelete={isOfficeRole(profile.role)} />
-    );
+    const office = isOfficeRole(profile.role);
+    return <ManagerTicketDetail id={id} error={error} canDelete={office} office={office} />;
   }
   return <CoordinatorTicketDetail id={id} error={error} />;
 }
@@ -167,21 +167,28 @@ async function EngineerTicketDetail({ id, error }: { id: string; error?: string 
 
 /**
  * The service desk's view — the office and supervisors: edit the sheet, the
- * PDF, the whole record. Deleting stays the office's (`deleteTicket`).
+ * PDF, the whole record, and move the ticket to another site. The client comes
+ * from the list view, so a service-only plant's ticket shows its client as a
+ * project's does. "Open project" is the office's (supervisors cannot open a
+ * project); "Open plant" is the whole desk's. Deleting stays the office's
+ * (`deleteTicket`).
  */
 async function ManagerTicketDetail({
   id,
   error,
   canDelete,
+  office,
 }: {
   id: string;
   error?: string;
   canDelete: boolean;
+  office: boolean;
 }) {
   const ticket = await ticketsRepository.byId(id);
   if (!ticket) notFound();
 
-  const client = ticket.project?.work_order;
+  const client = ticket.site;
+  const plantId = ticket.service_plant_id;
 
   return (
     <Page size="wide">
@@ -191,12 +198,43 @@ async function ManagerTicketDetail({
         backHref="/tickets"
       >
         <HeaderAge ticket={ticket} />
-        <Button variant="outline" asChild>
+        {office && ticket.project_id && (
+          <Button variant="outline" className="h-10 md:h-8" asChild>
+            <Link href={`/projects/${ticket.project_id}`}>
+              <ExternalLink className="mr-2 h-4 w-4" /> Open project
+            </Link>
+          </Button>
+        )}
+        {plantId && (
+          <Button variant="outline" className="h-10 md:h-8" asChild>
+            <Link href={servicePlantPath(plantId)}>
+              <ExternalLink className="mr-2 h-4 w-4" /> Open plant
+            </Link>
+          </Button>
+        )}
+        <Button variant="outline" className="h-10 md:h-8" asChild>
+          <Link href={`/tickets/${ticket.id}/move`}>
+            <ArrowRightLeft className="mr-2 h-4 w-4" /> Move to another site
+          </Link>
+        </Button>
+        <Button variant="outline" className="h-10 md:h-8" asChild>
           <Link href={`/tickets/${ticket.id}/edit`}>
             <Pencil className="mr-2 h-4 w-4" /> Edit
           </Link>
         </Button>
-        <ServiceReportButton ticket={ticket} />
+        <ServiceReportButton
+          ticket={ticket}
+          client={
+            plantId && client
+              ? {
+                  client_name: client.client_name ?? "",
+                  address: client.address,
+                  client_phone: client.client_phone,
+                }
+              : null
+          }
+          className="h-10 md:h-8"
+        />
       </PageHeader>
 
       <FormError message={error} />
