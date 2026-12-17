@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { ACCOUNTS, signIn, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 
 test("a coordinator can edit their own work order, including the new fields", async ({
   page,
@@ -14,6 +15,7 @@ test("a coordinator can edit their own work order, including the new fields", as
   await page.getByLabel(/plant capacity/i).fill("5kW");
   await page.getByLabel(/total cost/i).fill("300000");
   await page.getByLabel(/advance collected/i).fill("50000");
+  await fillFeasibilityDate(page);
   await page.getByRole("button", { name: /create work order/i }).click();
   // The success toast also rules out a validation bounce back to the form.
   await expectFlash(page, "Work order created.");
@@ -127,6 +129,7 @@ test("the advance's method, date and reference are recorded with the order and f
   await rahul.getByRole("option", { name: "Cheque" }).click();
   await rahul.getByLabel(/advance received on/i).fill("2025-02-04");
   await rahul.getByLabel(/advance reference/i).fill("CHQ 3003");
+  await fillFeasibilityDate(rahul);
   await rahul.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(rahul, "Work order created.");
 

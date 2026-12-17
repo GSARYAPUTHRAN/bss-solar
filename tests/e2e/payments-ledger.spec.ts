@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 import { expectNothingClipped } from "./support/layout";
 
 // The ledger renders as a table from `md` up and as cards below it; both are in
@@ -49,6 +50,7 @@ test("the office records instalments in any number of stages", async ({ page }) 
   await expect(page.getByText(/5 kW · KSEB registration ₹5,900/)).toBeVisible();
   await page.getByLabel(/total cost/i).fill("300000");
   await page.getByLabel(/advance collected/i).fill("50000");
+  await fillFeasibilityDate(page);
   await page.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(page, "Work order created.");
 
