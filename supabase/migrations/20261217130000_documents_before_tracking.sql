@@ -14,8 +14,17 @@
 --    (projects_list.documents_pending, read before the view is replaced below)
 --    and was commissioned before 2026-12-17 00:00 IST — or has no
 --    commissioning time (imported). A plant that still owes money is left
---    alone: its documents are due once it is settled. The touch trigger stays
---    off, so updated_at keeps meaning "last edited".
+--    alone: its documents are due once it is settled. "Fully paid" is read
+--    when this runs, not at the cutoff, so a plant that may have been settled
+--    since is left alone too: one the build live since 2026-12-17 has already
+--    announced as "Documents ready to hand over" (its once-only notice
+--    claimed), and a sale entered before the cutoff with a contract payment,
+--    refund or write-off recorded, corrected or deleted since, or its work
+--    order (the contract terms) edited since. Those show as "Ready to hand
+--    over"; the office marks them by hand. A sale entered on or after the
+--    cutoff (an import of older plants) has no earlier state to compare
+--    against: its records are taken as entered. The touch trigger stays off,
+--    so updated_at keeps meaning "last edited".
 --
 -- 2. stamp_project_documents: a recorded handover day clears the flag (a
 --    project has one or the other, never both), and a server-context insert
@@ -37,6 +46,9 @@ set local lock_timeout = '10s';
 -- 1. The flag, and the one-time backfill
 -- ---------------------------------------------------------------------------
 do $$
+declare
+  -- When the app began recording handovers.
+  v_cutoff constant timestamptz := timestamptz '2026-12-17 00:00:00+05:30';
 begin
   if not exists (
     select 1 from information_schema.columns
@@ -49,14 +61,37 @@ begin
     update public.projects p
        set documents_handed_over_before_tracking = true
      where p.id in (select l.id from public.projects_list l where l.documents_pending)
-       and (p.completed_at is null
-            or p.completed_at < timestamptz '2026-12-17 00:00:00+05:30');
+       and (p.completed_at is null or p.completed_at < v_cutoff)
+       -- Not already announced as ready to hand over (notifications.ts:
+       -- 'project.documents_ready:<project id>', claimed once per recipient).
+       and not exists (
+         select 1 from public.notification_dedupe d
+          where d.dedupe_key = 'project.documents_ready:' || p.id::text)
+       -- Not a sale entered before the cutoff whose balance may have changed
+       -- since: its ledger (contract payments, refunds, write-offs) recorded,
+       -- corrected or deleted, or its work order (the contract terms) edited.
+       and not exists (
+         select 1 from public.work_orders w
+          where w.id = p.work_order_id
+            and w.created_at < v_cutoff
+            and (w.updated_at >= v_cutoff
+                 or exists (
+                   select 1 from public.payments x
+                    where x.work_order_id = w.id
+                      and x.purpose in ('contract', 'refund', 'write_off')
+                      and (x.created_at >= v_cutoff or x.updated_at >= v_cutoff))
+                 or exists (
+                   select 1 from public.deleted_records r
+                    where r.table_name = 'payments'
+                      and r.snapshot ->> 'work_order_id' = w.id::text
+                      and r.snapshot ->> 'purpose' in ('contract', 'refund', 'write_off')
+                      and r.deleted_at >= v_cutoff)));
     alter table public.projects enable trigger t_proj_updated;
   end if;
 end $$;
 
 comment on column public.projects.documents_handed_over_before_tracking is
-  'Handed over before the app tracked handovers: set once (2026-12-17) on every plant then commissioned and fully paid, with no day and nobody recorded. A recorded day clears it (stamp_project_documents); the office undoes it where the documents were not handed over.';
+  'Handed over before the app tracked handovers: set once (2026-12-17) on every plant commissioned and fully paid before then (and not settled since), with no day and nobody recorded. A recorded day clears it (stamp_project_documents); the office undoes it where the documents were not handed over.';
 
 -- ---------------------------------------------------------------------------
 -- 2. Who marked it (20261217120100), and the flag gives way to a recorded day
