@@ -6,8 +6,16 @@
  *   admin             office; everything. For now also deletes (DELETE_ROLES):
  *                     coordinators and engineers, never another admin.
  *   superadmin        exactly one; admin + may delete admins. Immutable from the app.
+ *   supervisor        the service desk: every service ticket, with the office's
+ *                     powers inside the ticket module only (no sales, money or
+ *                     deletes).
  */
-export type UserRole = "admin" | "coordinator" | "superadmin" | "service_engineer";
+export type UserRole =
+  | "admin"
+  | "coordinator"
+  | "superadmin"
+  | "service_engineer"
+  | "supervisor";
 export type WorkOrderStatus = "pending" | "approved" | "rejected";
 export type MilestoneStatus = "pending" | "in_progress" | "completed";
 export type TicketType = "routine_6m" | "adhoc";

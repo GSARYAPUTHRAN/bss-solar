@@ -1,0 +1,522 @@
+import type pg from "pg";
+import { describe, it, expect, afterEach } from "vitest";
+import {
+  anonClient,
+  istToday,
+  rolledBack,
+  serviceClient,
+  signedInAs,
+  USERS,
+} from "./helpers";
+import { createFixtures, must, uniqueTag } from "./fixtures";
+import { addDays } from "@/lib/domain/dates";
+
+/**
+ * A project's stage clock, plant equipment and documents handover (migrations
+ * 20261217120100 / 20261217120200):
+ *   - stage_entered_at is restamped whenever the stage changes, and
+ *     projects_list.days_in_stage counts from it while the project is live;
+ *   - a solar plant is commissioned with its panel and inverter brands on
+ *     record (custom plans, inserts and same-transaction set-ups are exempt);
+ *   - who handed the documents over is stamped from the session, and
+ *     documents_pending flags a commissioned, fully-paid plant without them;
+ *   - equipment_brand_stats() counts live commissioned plants per brand, for
+ *     the office and supervisors only.
+ */
+const svc = serviceClient();
+const fx = createFixtures(svc);
+const RUN = uniqueTag();
+
+afterEach(() => fx.cleanup());
+
+const ADMIN = USERS.admin.id;
+
+async function stored(projectId: string) {
+  return must(
+    await svc
+      .from("projects")
+      .select(
+        "current_stage, stage_entered_at, started_at, is_completed, panel_brand, inverter_brand, documents_handed_over_on, documents_handed_over_by, documents_note, updated_at",
+      )
+      .eq("id", projectId)
+      .single(),
+    "project",
+  );
+}
+
+async function listRow(projectId: string) {
+  return must(
+    await svc
+      .from("projects_list")
+      .select(
+        "stage_entered_at, days_in_stage, panel_brand, inverter_brand, documents_handed_over_on, documents_pending",
+      )
+      .eq("id", projectId)
+      .single(),
+    "projects_list",
+  );
+}
+
+/** Statements from here on run through RLS as this user (as PostgREST does). */
+async function actAs(db: pg.Client, userId: string): Promise<void> {
+  await db.query("select set_config('request.jwt.claims', $1, true)", [
+    JSON.stringify({ sub: userId, role: "authenticated" }),
+  ]);
+  await db.query("set local role authenticated");
+}
+
+describe("the stage clock", () => {
+  it("starts with the project and restarts on every change of stage, and only then", async () => {
+    const { projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Stage Clock ${RUN}` },
+    });
+    const fresh = await stored(projectId);
+    expect(Date.now() - Date.parse(fresh.stage_entered_at)).toBeLessThan(10 * 60_000);
+
+    // Back-date it, then edit something else: it stays.
+    must(
+      await svc
+        .from("projects")
+        .update({ stage_entered_at: "2026-01-01T00:00:00Z" })
+        .eq("id", projectId)
+        .select("id"),
+      "back-date",
+    );
+    const admin = await signedInAs(USERS.admin);
+    must(
+      await admin
+        .from("projects")
+        .update({ feasibility_date: "2026-12-01" })
+        .eq("id", projectId)
+        .select("id"),
+      "other edit",
+    );
+    expect(Date.parse((await stored(projectId)).stage_entered_at)).toBe(
+      Date.parse("2026-01-01T00:00:00Z"),
+    );
+
+    // Same stage written again: still no restart.
+    must(
+      await admin
+        .from("projects")
+        .update({ current_stage: "site_feasibility_survey" })
+        .eq("id", projectId)
+        .select("id"),
+      "same stage",
+    );
+    expect(Date.parse((await stored(projectId)).stage_entered_at)).toBe(
+      Date.parse("2026-01-01T00:00:00Z"),
+    );
+
+    must(
+      await admin
+        .from("projects")
+        .update({ current_stage: "kseb_portal_registration" })
+        .eq("id", projectId)
+        .select("id"),
+      "next stage",
+    );
+    const moved = await stored(projectId);
+    expect(Date.now() - Date.parse(moved.stage_entered_at)).toBeLessThan(10 * 60_000);
+  });
+
+  it("keeps a value given on insert (a restore), else falls back to the start", async () => {
+    const given = await fx.approvedProject({
+      workOrder: { client_name: `Stage Given ${RUN}` },
+      project: { stage_entered_at: "2026-03-04T05:06:07Z" },
+    });
+    expect(Date.parse((await stored(given.projectId)).stage_entered_at)).toBe(
+      Date.parse("2026-03-04T05:06:07Z"),
+    );
+
+    // A snapshot from before the column: NULL → the project's start.
+    const workOrderId = await fx.workOrder({ client_name: `Stage Null ${RUN}` });
+    await rolledBack(async (db) => {
+      const { rows } = await db.query<{ same: boolean }>(
+        `insert into public.projects (work_order_id, coordinator_id, started_at, stage_entered_at)
+         values ($1, $2, '2026-02-01T00:00:00Z', null)
+         returning stage_entered_at = started_at as same`,
+        [workOrderId, USERS.rahul.id],
+      );
+      expect(rows).toEqual([{ same: true }]);
+    });
+  });
+
+  it("is counted in days while the project is live, and not once it is closed", async () => {
+    const today = await istToday();
+    const live = await fx.approvedProject({
+      workOrder: { client_name: `Days Live ${RUN}` },
+      // 12 days ago, noon in Kerala.
+      project: { stage_entered_at: `${addDays(today, -12)}T12:00:00+05:30` },
+    });
+    expect((await listRow(live.projectId)).days_in_stage).toBe(12);
+
+    const done = await fx.approvedProject({
+      workOrder: { client_name: `Days Done ${RUN}` },
+      project: {
+        stage_entered_at: `${addDays(today, -12)}T12:00:00+05:30`,
+        is_completed: true,
+        current_stage: "plant_commissioning",
+        completed_at: new Date().toISOString(),
+      },
+    });
+    const cancelled = await fx.approvedProject({
+      workOrder: { client_name: `Days Cancelled ${RUN}` },
+      project: {
+        stage_entered_at: `${addDays(today, -12)}T12:00:00+05:30`,
+        cancellation: "cancelled",
+      },
+    });
+    for (const { projectId } of [done, cancelled]) {
+      const row = await listRow(projectId);
+      expect(row.days_in_stage).toBeNull();
+      expect(row.stage_entered_at).not.toBeNull();
+    }
+  });
+});
+
+describe("commissioning a solar plant", () => {
+  const MESSAGE = "Record the panel and inverter brands before commissioning";
+  const COMMISSION = { is_completed: true, current_stage: "plant_commissioning" } as const;
+
+  it("is refused without both brands, for anyone — the office and the service role included", async () => {
+    const { projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Commission Bare ${RUN}` },
+    });
+    const admin = await signedInAs(USERS.admin);
+    for (const [client, brands] of [
+      [admin, {}],
+      [admin, { panel_brand: "Suite Panels" }],
+      [admin, { inverter_brand: "Suite Inverters" }],
+      [svc, {}],
+    ] as const) {
+      const { error } = await client
+        .from("projects")
+        .update({ ...COMMISSION, ...brands })
+        .eq("id", projectId);
+      expect(error?.code, JSON.stringify(brands)).toBe("23514");
+      expect(error?.message).toBe(MESSAGE);
+    }
+    expect((await stored(projectId)).is_completed).toBe(false);
+  });
+
+  it("goes through with both brands — given with it or already on record", async () => {
+    const admin = await signedInAs(USERS.admin);
+    const together = await fx.approvedProject({
+      workOrder: { client_name: `Commission Together ${RUN}` },
+    });
+    const { error } = await admin
+      .from("projects")
+      .update({ ...COMMISSION, panel_brand: "Suite Panels", inverter_brand: "Suite Inverters" })
+      .eq("id", together.projectId);
+    expect(error).toBeNull();
+
+    const before = await fx.approvedProject({
+      workOrder: { client_name: `Commission Before ${RUN}` },
+      project: { panel_brand: "Suite Panels", inverter_brand: "Suite Inverters" },
+    });
+    const later = await admin.from("projects").update(COMMISSION).eq("id", before.projectId);
+    expect(later.error).toBeNull();
+    expect((await stored(before.projectId)).is_completed).toBe(true);
+
+    // Un-commissioning and editing a commissioned plant are not commissioning.
+    const back = await admin
+      .from("projects")
+      .update({ is_completed: false })
+      .eq("id", before.projectId);
+    expect(back.error).toBeNull();
+  });
+
+  it("does not apply to a custom plan, to an insert, or to a set-up in the transaction that made it", async () => {
+    const admin = await signedInAs(USERS.admin);
+    const custom = await fx.approvedProject({
+      workOrder: {
+        client_name: `Commission Custom ${RUN}`,
+        plan_type: "custom",
+        plant_capacity: "Inverter + panel",
+      },
+    });
+    const { error } = await admin
+      .from("projects")
+      .update({ is_completed: true })
+      .eq("id", custom.projectId);
+    expect(error).toBeNull();
+
+    // Inserted commissioned (the import, the seed, older fixtures).
+    const inserted = await fx.approvedProject({
+      workOrder: { client_name: `Commission Insert ${RUN}` },
+      project: { ...COMMISSION, completed_at: new Date().toISOString() },
+    });
+    expect((await stored(inserted.projectId)).is_completed).toBe(true);
+
+    // The import inserts the row, then moves it to its stage: one transaction.
+    const workOrderId = await fx.workOrder({ client_name: `Commission Same Tx ${RUN}` });
+    await rolledBack(async (db) => {
+      const { rows } = await db.query<{ id: string }>(
+        "insert into public.projects (work_order_id, coordinator_id) values ($1, $2) returning id",
+        [workOrderId, USERS.rahul.id],
+      );
+      const { rows: done } = await db.query(
+        "update public.projects set is_completed = true, current_stage = 'plant_commissioning' where id = $1 returning id",
+        [rows[0].id],
+      );
+      expect(done).toHaveLength(1);
+    });
+  });
+});
+
+describe("the brand columns", () => {
+  it("refuse blank, padded or over-long names", async () => {
+    const { projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Brand Checks ${RUN}` },
+    });
+    for (const change of [
+      { panel_brand: "" },
+      { panel_brand: " Padded" },
+      { inverter_brand: "Padded " },
+      { inverter_brand: "x".repeat(81) },
+    ]) {
+      const { error } = await svc.from("projects").update(change).eq("id", projectId);
+      expect(error?.code, JSON.stringify(change)).toBe("23514");
+    }
+    const ok = await svc
+      .from("projects")
+      .update({ panel_brand: "x".repeat(80), inverter_brand: "Inverter Co" })
+      .eq("id", projectId);
+    expect(ok.error).toBeNull();
+  });
+
+  it("are the office's to write, never a coordinator's", async () => {
+    const { projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Brand Owner ${RUN}` },
+    });
+    const rahul = await signedInAs(USERS.rahul);
+    const { data } = await rahul
+      .from("projects")
+      .update({ panel_brand: "By Rahul" })
+      .eq("id", projectId)
+      .select("id");
+    expect(data ?? []).toEqual([]);
+    expect((await stored(projectId)).panel_brand).toBeNull();
+  });
+});
+
+describe("the documents handover", () => {
+  it("stamps who marked it from the session, clears it with the date, and puts back a forged value", async () => {
+    const { projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Documents ${RUN}` },
+    });
+    const admin = await signedInAs(USERS.admin);
+    must(
+      await admin
+        .from("projects")
+        .update({
+          documents_handed_over_on: "2026-12-10",
+          documents_handed_over_by: USERS.rahul.id,
+          documents_note: "Invoice and warranty cards",
+        })
+        .eq("id", projectId)
+        .select("id"),
+      "hand over",
+    );
+    expect(await stored(projectId)).toMatchObject({
+      documents_handed_over_on: "2026-12-10",
+      documents_handed_over_by: ADMIN,
+      documents_note: "Invoice and warranty cards",
+    });
+
+    // A forged value alone is put back.
+    must(
+      await admin
+        .from("projects")
+        .update({ documents_handed_over_by: USERS.rahul.id })
+        .eq("id", projectId)
+        .select("id"),
+      "forge",
+    );
+    expect((await stored(projectId)).documents_handed_over_by).toBe(ADMIN);
+
+    // The SuperAdmin re-dates it: theirs now.
+    const su = await signedInAs(USERS.superadmin);
+    must(
+      await su
+        .from("projects")
+        .update({ documents_handed_over_on: "2026-12-11" })
+        .eq("id", projectId)
+        .select("id"),
+      "re-date",
+    );
+    expect((await stored(projectId)).documents_handed_over_by).toBe(USERS.superadmin.id);
+
+    must(
+      await admin
+        .from("projects")
+        .update({ documents_handed_over_on: null })
+        .eq("id", projectId)
+        .select("id"),
+      "undo",
+    );
+    expect(await stored(projectId)).toMatchObject({
+      documents_handed_over_on: null,
+      documents_handed_over_by: null,
+    });
+
+    // A server context has no session: nobody is stamped.
+    must(
+      await svc
+        .from("projects")
+        .update({ documents_handed_over_on: "2026-12-12", documents_handed_over_by: ADMIN })
+        .eq("id", projectId)
+        .select("id"),
+      "service role",
+    );
+    expect((await stored(projectId)).documents_handed_over_by).toBeNull();
+  });
+
+  it("limits the note to 500 characters", async () => {
+    const { projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Documents Note ${RUN}` },
+    });
+    const long = await svc
+      .from("projects")
+      .update({ documents_note: "x".repeat(501) })
+      .eq("id", projectId);
+    expect(long.error?.code).toBe("23514");
+  });
+
+  it("is pending for a commissioned, live, fully-paid plant without it — and counted", async () => {
+    const kpi = async () =>
+      Number(
+        must(
+          await (await signedInAs(USERS.admin)).rpc("dashboard_metrics").single(),
+          "dashboard_metrics",
+        ).documents_pending,
+      );
+    const before = await kpi();
+
+    const commissioned = {
+      is_completed: true,
+      current_stage: "plant_commissioning",
+      completed_at: new Date().toISOString(),
+    } as const;
+    const paid = await fx.approvedProject({
+      workOrder: { client_name: `Docs Paid ${RUN}`, total_cost: 100000, advance_amount: 100000 },
+      project: commissioned,
+    });
+    const owing = await fx.approvedProject({
+      workOrder: { client_name: `Docs Owing ${RUN}`, total_cost: 100000, advance_amount: 50000 },
+      project: commissioned,
+    });
+    const live = await fx.approvedProject({
+      workOrder: { client_name: `Docs Live ${RUN}`, total_cost: 100000, advance_amount: 100000 },
+    });
+    const refunded = await fx.approvedProject({
+      workOrder: { client_name: `Docs Refunded ${RUN}`, total_cost: 100000, advance_amount: 100000 },
+      project: { ...commissioned, cancellation: "refunded" },
+    });
+    const handed = await fx.approvedProject({
+      workOrder: { client_name: `Docs Handed ${RUN}`, total_cost: 100000, advance_amount: 100000 },
+      project: { ...commissioned, documents_handed_over_on: "2026-12-01" },
+    });
+
+    expect((await listRow(paid.projectId)).documents_pending).toBe(true);
+    for (const { projectId } of [owing, live, refunded, handed]) {
+      expect((await listRow(projectId)).documents_pending).toBe(false);
+    }
+    expect(await kpi()).toBe(before + 1);
+
+    // Collecting the rest of the owing one makes it pending too.
+    await fx.payment(owing.workOrderId, { amount: 50000 });
+    expect((await listRow(owing.projectId)).documents_pending).toBe(true);
+  });
+});
+
+describe("equipment_brand_stats()", () => {
+  type Stat = { kind: string; brand: string; plants: number };
+
+  async function stats(client = svc): Promise<Stat[]> {
+    return must(await client.rpc("equipment_brand_stats"), "equipment_brand_stats").map(
+      (r) => ({ ...r, plants: Number(r.plants) }),
+    );
+  }
+
+  it("counts live commissioned plants per panel and inverter brand", async () => {
+    const panel = `Panels ${RUN}`;
+    const inverter = `Inverters ${RUN}`;
+    const commissioned = {
+      is_completed: true,
+      current_stage: "plant_commissioning",
+      completed_at: new Date().toISOString(),
+    } as const;
+    for (const name of ["A", "B"]) {
+      await fx.approvedProject({
+        workOrder: { client_name: `Brands ${name} ${RUN}` },
+        project: { ...commissioned, panel_brand: panel, inverter_brand: inverter },
+      });
+    }
+    // Not counted: a live plant not yet commissioned, and a refunded one.
+    await fx.approvedProject({
+      workOrder: { client_name: `Brands Live ${RUN}` },
+      project: { panel_brand: panel, inverter_brand: inverter },
+    });
+    await fx.approvedProject({
+      workOrder: { client_name: `Brands Refunded ${RUN}` },
+      project: {
+        ...commissioned,
+        panel_brand: panel,
+        inverter_brand: `Other ${inverter}`,
+        cancellation: "refunded",
+      },
+    });
+
+    const rows = await stats();
+    expect(rows.filter((r) => r.brand === panel)).toEqual([
+      { kind: "panel", brand: panel, plants: 2 },
+    ]);
+    expect(rows.filter((r) => r.brand.endsWith(inverter))).toEqual([
+      { kind: "inverter", brand: inverter, plants: 2 },
+    ]);
+    // Inverters first, then panels; most plants first within each.
+    const kinds = rows.map((r) => r.kind);
+    expect(kinds).toEqual([...kinds].sort());
+    for (const kind of ["inverter", "panel"]) {
+      const counts = rows.filter((r) => r.kind === kind).map((r) => r.plants);
+      expect(counts).toEqual([...counts].sort((a, b) => b - a));
+    }
+  });
+
+  it("matches the seeded plants", async () => {
+    const rows = await stats();
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { kind: "panel", brand: "Demo Panels A", plants: 3 },
+        { kind: "panel", brand: "Demo Panels B", plants: 1 },
+        { kind: "inverter", brand: "Demo Inverters X", plants: 3 },
+        { kind: "inverter", brand: "Demo Inverters Y", plants: 1 },
+      ]),
+    );
+  });
+
+  it("is the office's and the supervisors' only", async () => {
+    for (const user of [USERS.admin, USERS.superadmin, USERS.supervisor]) {
+      const { error } = await (await signedInAs(user)).rpc("equipment_brand_stats");
+      expect(error, user.email).toBeNull();
+    }
+    for (const user of [USERS.rahul, USERS.vineeth]) {
+      const { error } = await (await signedInAs(user)).rpc("equipment_brand_stats");
+      expect(error?.code, user.email).toBe("42501");
+      expect(error?.message).toBe("Only the office and supervisors can read the brand figures");
+    }
+    const { error } = await anonClient().rpc("equipment_brand_stats");
+    expect(error).not.toBeNull();
+  });
+
+  it("is refused to a coordinator even over a direct connection", async () => {
+    await rolledBack(async (db) => {
+      await actAs(db, USERS.rahul.id);
+      await expect(db.query("select * from public.equipment_brand_stats()")).rejects.toMatchObject(
+        { code: "42501" },
+      );
+    });
+  });
+});

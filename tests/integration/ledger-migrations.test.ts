@@ -6,11 +6,17 @@ import { rolledBack, serviceClient, USERS } from "./helpers";
 import { createFixtures, uniqueTag } from "./fixtures";
 
 /**
- * The three 2026-11-04 migrations, and the 2026-11-25 office-deletes one, are
+ * The 2026-11-04 migrations and the three 2026-12-17 team-feedback ones are
  * idempotent and keep their promises when replayed over a database that
  * already has them (CI re-applies migrations; a
  * hand-run must be safe too). Each is replayed twice inside a transaction that
  * is rolled back, so the stored database is never touched.
+ *
+ * Only the latest migration that defines an object can be replayed over the
+ * current database unchanged: 20261104120100 (the list views and the KPIs) and
+ * 20261125120000 (guard_profile_role, profiles_delete) are superseded by the
+ * 2026-12-17 ones, which take their place below; 20261104120100's backfill is
+ * still replayed on its own.
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -39,8 +45,8 @@ function body(prefix: string): string {
     "utf8",
   ).replace(/\r\n/g, "\n");
   const lines = sql.match(/^(begin|commit);$/gm) ?? [];
-  // The enum migration has no transaction of its own (see its header).
-  if (prefix === "20261104120000") {
+  // The enum migrations have no transaction of their own (see their headers).
+  if (prefix === "20261104120000" || prefix === "20261217120000") {
     expect(lines).toEqual([]);
     return sql;
   }
@@ -100,9 +106,10 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
 
 describe.each([
   ["20261104120000", "the purposes migration"],
-  ["20261104120100", "the ledger-adjustments and instalments migration"],
   ["20261104120200", "the import v4 migration"],
-  ["20261125120000", "the office-deletes and deletion-log migration"],
+  ["20261217120000", "the supervisor enum migration"],
+  ["20261217120100", "the team-feedback schema migration"],
+  ["20261217120200", "the team-feedback views migration"],
 ])("re-running %s", (prefix, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({
@@ -178,6 +185,9 @@ describe("the instalments migration's backfill", () => {
         ).rows;
       expect(await instalmentsOf(paid.workOrderId)).toEqual([]);
 
+      // The KPIs have since gained columns (20261217120200): drop them so the
+      // November migration's CREATE OR REPLACE can put its own back.
+      await db.query("drop function if exists public.dashboard_metrics()");
       const migration = body("20261104120100");
       for (const run of ["first", "second"]) {
         await db.query(migration);

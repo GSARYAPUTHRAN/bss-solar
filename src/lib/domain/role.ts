@@ -28,6 +28,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   service_engineer: "Service Engineer",
   admin: "Admin",
   superadmin: "Super Admin",
+  supervisor: "Supervisor",
 };
 
 /** Roles with org-wide visibility (admin *or* superadmin). */
@@ -106,6 +107,7 @@ export function isUserRole(value: string): value is UserRole {
     value === "admin" ||
     value === "coordinator" ||
     value === "superadmin" ||
-    value === "service_engineer"
+    value === "service_engineer" ||
+    value === "supervisor"
   );
 }

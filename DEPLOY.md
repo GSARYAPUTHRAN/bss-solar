@@ -690,11 +690,11 @@ insert into work_orders (
   id, coordinator_id, client_name, client_phone, address, plant_capacity, plan_type,
   advance_amount, advance_method, advance_paid_on, advance_reference, total_cost,
   order_date, status, consumer_number, notes, kseb_section, financing_type,
-  loan_bank_name, created_at, updated_at)
+  loan_bank_name, feasibility_date, created_at, updated_at)
 select w.id, w.coordinator_id, w.client_name, w.client_phone, w.address, w.plant_capacity,
   w.plan_type, w.advance_amount, w.advance_method, w.advance_paid_on, w.advance_reference,
   w.total_cost, w.order_date, w.status, w.consumer_number, w.notes, w.kseb_section,
-  w.financing_type, w.loan_bank_name, w.created_at, w.updated_at
+  w.financing_type, w.loan_bank_name, w.feasibility_date, w.created_at, w.updated_at
 from restore r, jsonb_populate_record(null::work_orders, r.snapshot) w
 where r.table_name = 'work_orders';
 
