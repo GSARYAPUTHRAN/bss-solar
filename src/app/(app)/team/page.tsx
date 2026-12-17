@@ -43,7 +43,7 @@ export default async function TeamPage({
     <Page>
       <PageHeader
         title="Team Management"
-        description="Manage staff accounts and assign roles. Admins see all data; coordinators see only the sales they log or share; service engineers see only the tickets assigned to them; supervisors run every service ticket."
+        description="Manage staff accounts and their roles. Admins see all data; coordinators see only the sales they log or share; service engineers see only the tickets assigned to them; supervisors run every service ticket."
       >
         <Button asChild>
           <Link href="/team/new">
@@ -72,7 +72,14 @@ export default async function TeamPage({
       />
       <div className="space-y-1 text-xs text-muted-foreground">
         <p>
-          You cannot change your own role to avoid accidental lock-out. Only the
+          <strong>Several roles:</strong> a member can hold Coordinator, Service
+          Engineer and Supervisor together — say a coordinator who also services
+          plants. They work in one role at a time and switch between them from the
+          header (&ldquo;Working as …&rdquo;); the role they work in is marked in
+          the list. Admin is held on its own.
+        </p>
+        <p>
+          You cannot change your own roles to avoid accidental lock-out. Only the
           Super Admin can change an admin&apos;s role.
         </p>
         <p>
@@ -87,16 +94,18 @@ export default async function TeamPage({
         <p>
           <strong>Service Engineers</strong> sign in on their phones to work the
           service tickets assigned to them — they can start work and mark a ticket
-          completed, but never see work orders, projects or payments. A member who
-          still holds open tickets must have them reassigned before their role
-          changes or the account is deleted.
+          completed, but never see work orders, projects or payments while working
+          as an engineer. A member who still holds open tickets keeps the Service
+          Engineer role until the tickets are reassigned, and cannot be deleted
+          before that.
         </p>
         <p>
           <strong>Supervisors</strong> run the service desk: they see every
           service ticket, raise and assign tickets, change any status and read the
-          services report — but never see work orders, projects or payments, and
-          cannot delete a ticket. A member who owns or shares sales cannot be made
-          a supervisor.
+          services report — but never see work orders, projects or payments while
+          working as a supervisor, and cannot delete a ticket. A member who owns or
+          shares sales keeps the Coordinator role; adding Supervisor or Service
+          Engineer to them is fine.
         </p>
         <p>
           <strong>Deleting</strong> team members, sales, projects and payments is

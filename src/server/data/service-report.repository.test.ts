@@ -220,7 +220,9 @@ describe("serviceReportRepository.engineers", () => {
       { id: "e-vineeth", name: "Vineeth Nair" },
     ]);
     expect(calls("from")).toEqual([["from", "profiles"]]);
-    expect(calls("eq")).toEqual([["eq", "role", "service_engineer"]]);
+    // Everyone who holds the role, whichever they work in now.
+    expect(calls("contains")).toEqual([["contains", "roles", ["service_engineer"]]]);
+    expect(calls("eq")).toEqual([]);
     expect(calls("order")).toEqual([["order", "id", { ascending: true }]]);
     expect(calls("range")).toEqual([["range", 0, 999]]);
   });

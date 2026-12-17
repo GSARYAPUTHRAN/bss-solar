@@ -3,25 +3,37 @@ import { fail, ok, type ActionResult } from "@/lib/result";
 import type { Profile, UserRole } from "@/lib/types";
 import type { DirectoryAccount } from "./coordinator-match";
 import {
+  WORK_ORDER_OWNER_ROLES,
   canDeleteRole,
+  canonicalRoles,
   deleteRolesLabel,
+  holdsAnyRole,
+  holdsOfficeRole,
+  holdsOnlyRoles,
+  holdsRole,
   isOfficeRole,
-  isServiceEngineerRole,
   isSuperAdminRole,
-  isSupervisorRole,
+  isUserRole,
 } from "./role";
 
 /**
  * Rules for changing who someone is on the team. Each returns the message to
  * show when the change must be refused, or `null` when it may go ahead. They
- * exist so a role change or deletion can never strand work:
+ * exist so a change of roles or a deletion can never strand work:
  *   - a sale is shared by its coordinators (`work_order_coordinators`, which
  *     references the member `on delete restrict`) and may only be owned or
- *     shared by a coordinator or the office — so a member of a shared sale
- *     counts as owning work exactly like the coordinator who logged it;
+ *     shared by someone who holds a coordinator or office role — so a member
+ *     of a shared sale counts as owning work exactly like the coordinator who
+ *     logged it;
  *   - service tickets reference their engineer `on delete set null` and may
- *     only be held by a service engineer — so without these checks deleting or
- *     re-roling an engineer would silently orphan their open tickets.
+ *     only be held by someone who holds the service engineer role — so without
+ *     these checks deleting an engineer, or taking the role away, would
+ *     silently orphan their open tickets.
+ *
+ * A member HOLDS one or more roles (`roles`) and works in one of them (`role`).
+ * The viewer — the signed-in admin — is judged by the role they work in, like
+ * every guard; the member a change is about is judged by every role they hold,
+ * so working in a field role never lowers anyone's protection.
  */
 
 /** Business that is still attached to a team member. */
@@ -62,39 +74,101 @@ export function deletionBlocker(name: string, owned: OwnedWork): string | null {
   return null;
 }
 
+/** Do two sets hold the same roles (in any order)? */
+export function sameRoles(a: readonly UserRole[], b: readonly UserRole[]): boolean {
+  const x = canonicalRoles(a);
+  const y = canonicalRoles(b);
+  return x.length === y.length && x.every((role, i) => role === y[i]);
+}
+
 /**
- * Why `name` cannot move from `from` to `to`, or `null`. The caller has already
- * ruled out self-changes and the immutable Super Admin seat.
+ * Why `name`'s roles cannot change from the set `from` to the set `to`, or
+ * `null`. The caller has already ruled out self-changes and the immutable
+ * Super Admin seat. The database's guard (`guard_profile_role`) applies the
+ * same rules to the roles held; moving between held roles is never refused.
+ *
+ *   - the last administrator stays one;
+ *   - someone who owns or shares a sale keeps a role that can own one
+ *     (coordinator or admin) — adding Service Engineer or Supervisor to a
+ *     coordinator with sales is fine;
+ *   - an engineer with open tickets keeps the Service Engineer role.
  */
 export function roleChangeBlocker(change: {
   name: string;
-  from: UserRole;
-  to: UserRole;
+  from: readonly UserRole[];
+  to: readonly UserRole[];
   /** Accounts holding office rights (admin + Super Admin), including `name`. */
   adminCount: number;
   owned: OwnedWork;
 }): string | null {
   const { name, from, to, adminCount, owned } = change;
-  if (from === to) return null;
+  if (sameRoles(from, to)) return null;
 
-  if (isOfficeRole(from) && !isOfficeRole(to) && adminCount <= 1) {
+  if (holdsOfficeRole(from) && !holdsOfficeRole(to) && adminCount <= 1) {
     return "At least one administrator is required.";
   }
 
-  // Service engineers and supervisors never own sales (guard_profile_role).
   const sales = salesWork(owned);
-  if (isServiceEngineerRole(to) && sales) {
-    return `${name} owns or shares ${sales}. Service engineers cannot own sales work — take them off those sales first.`;
-  }
-  if (isSupervisorRole(to) && sales) {
-    return `${name} owns or shares ${sales}. Supervisors cannot own sales work — take them off those sales first.`;
+  if (sales && !holdsAnyRole(to, WORK_ORDER_OWNER_ROLES)) {
+    return `${name} owns or shares ${sales}. Only coordinators and admins can own sales work — keep Coordinator, or take them off those sales first.`;
   }
 
-  if (isServiceEngineerRole(from) && owned.activeTickets > 0) {
-    return `${name} still has ${openTickets(owned)}. Only service engineers can hold tickets — reassign them first.`;
+  if (
+    holdsRole(from, "service_engineer") &&
+    !holdsRole(to, "service_engineer") &&
+    owned.activeTickets > 0
+  ) {
+    return `${name} still has ${openTickets(owned)}. Only service engineers can hold tickets — keep Service Engineer, or reassign them first.`;
   }
 
   return null;
+}
+
+/**
+ * The field roles: the only ones a member may hold together (any of them, in
+ * any combination). Admin is held on its own, and the Super Admin seat is never
+ * given from the app. A member whose roles are all field roles is also the only
+ * kind an admin may delete, re-role, or change the login of.
+ */
+export const FIELD_ROLES: readonly UserRole[] = ["coordinator", "service_engineer", "supervisor"];
+
+/**
+ * A roles checkbox ticked (`on`) or unticked, as the Team page's checkbox group
+ * applies it: ticking Admin leaves Admin alone, ticking a field role unticks
+ * Admin, and the Super Admin seat is never ticked here. Rank order out.
+ */
+export function toggleHeldRole(
+  roles: readonly UserRole[],
+  role: UserRole,
+  on: boolean,
+): UserRole[] {
+  if (role === "superadmin") return canonicalRoles(roles);
+  if (!on) return canonicalRoles(roles.filter((held) => held !== role));
+  if (role === "admin") return ["admin"];
+  return canonicalRoles([...roles.filter((held) => FIELD_ROLES.includes(held)), role]);
+}
+
+/** What the office is told when Admin is ticked with another role. */
+export const ADMIN_HELD_ALONE =
+  "Admin is held on its own — untick the other roles, or untick Admin.";
+
+/**
+ * The roles a form or a client posted, checked and put in rank order — or why
+ * they cannot be given. Server actions take anything, so every value is
+ * checked: at least one role, each a real role, never the Super Admin seat,
+ * and Admin only on its own.
+ */
+export function parseHeldRoles(posted: unknown): ActionResult<UserRole[]> {
+  if (!Array.isArray(posted)) return fail("Invalid role.");
+  const values = posted.filter((value): value is string => typeof value === "string");
+  if (values.length !== posted.length) return fail("Invalid role.");
+  if (values.length === 0) return fail("Choose at least one role.");
+  if (!values.every(isUserRole)) return fail("Invalid role.");
+
+  const roles = canonicalRoles(values);
+  if (roles.includes("superadmin")) return fail(SUPERADMIN_IMMUTABLE);
+  if (roles.includes("admin") && roles.length > 1) return fail(ADMIN_HELD_ALONE);
+  return ok(roles);
 }
 
 /** Whether a viewer may change a member's role, and if not, what to tell them. */
@@ -110,30 +184,50 @@ export const SUPERADMIN_IMMUTABLE =
 /** What an admin is told about another admin's role, which is not theirs to change. */
 export const ADMIN_ROLE_RESERVED = "Only the Super Admin can change an admin's role.";
 
+/** What anyone is told about their own roles (they switch between them instead). */
+export const OWN_ROLES_RESERVED = "You cannot change your own roles.";
+
 /**
- * Whether `viewer` may change `target`'s role at all. The Team table offers the
- * role picker only where this allows it and `updateUserRole` asks it again, so
- * the rule lives here once:
+ * A member whose roles did not come back with them (a query that forgot to
+ * select them): nothing is offered — never guess they are a field member.
+ */
+export const ROLES_UNREAD = "This member's roles could not be read. Reload the page and try again.";
+
+/** The member's roles held, in rank order — or null when they are missing or empty. */
+function heldBy(member: Member): UserRole[] | null {
+  const roles = canonicalRoles(member.roles);
+  return roles.length > 0 ? roles : null;
+}
+
+/**
+ * Whether `viewer` may change `target`'s roles at all. The Team table offers
+ * the roles editor only where this allows it and `updateUserRoles` asks it
+ * again, so the rule lives here once:
  *
- *   nobody       their own role, or the Super Admin's (the seat is immutable);
+ *   nobody       their own roles (they switch between them from the header),
+ *                or the Super Admin's (the seat is immutable);
  *   Super Admin  anyone else's — admins included;
- *   Admin        the field roles' only. Not another admin's: an
- *                admin demoted to coordinator could then be deleted, or have
- *                their login changed, by the admin who demoted them;
+ *   Admin        the field members' only (everyone whose roles are all field
+ *                roles). Not another admin's: an admin made a coordinator
+ *                could then be deleted, or have their login changed, by the
+ *                admin who did it;
  *   anyone else  nobody's.
  *
- * What the role may become, and whether that would strand work, is a separate
- * question (`roleChangeBlocker`), answered on the server with the counts.
+ * What the roles may become, and whether that would strand work, is a
+ * separate question (`roleChangeBlocker`), answered on the server with the
+ * counts.
  */
-export function roleChangeAuthority(viewer: Who, target: Who): RoleChangeAuthority {
+export function roleChangeAuthority(viewer: Viewer, target: Member): RoleChangeAuthority {
   if (!isOfficeRole(viewer.role)) {
     return { allowed: false, reason: "Only office staff can change roles." };
   }
   if (target.id === viewer.id) {
-    return { allowed: false, reason: "You cannot change your own role." };
+    return { allowed: false, reason: OWN_ROLES_RESERVED };
   }
-  if (isSuperAdminRole(target.role)) return { allowed: false, reason: SUPERADMIN_IMMUTABLE };
-  if (isOfficeRole(target.role) && !isSuperAdminRole(viewer.role)) {
+  const held = heldBy(target);
+  if (!held) return { allowed: false, reason: ROLES_UNREAD };
+  if (held.includes("superadmin")) return { allowed: false, reason: SUPERADMIN_IMMUTABLE };
+  if (!holdsOnlyRoles(held, FIELD_ROLES) && !isSuperAdminRole(viewer.role)) {
     return { allowed: false, reason: ADMIN_ROLE_RESERVED };
   }
   return { allowed: true };
@@ -163,7 +257,10 @@ export type TeamEditField = "name" | "phone" | "email" | "password";
 /** Which of the fields a viewer may change on one member. */
 export type TeamEditAuthority = Record<TeamEditField, boolean>;
 
-type Who = { id: string; role: UserRole };
+/** The signed-in person: judged by the role they work in now. */
+export type Viewer = { id: string; role: UserRole };
+/** The member a change is about: judged by every role they hold. */
+export type Member = { id: string; roles: readonly UserRole[] };
 
 function authority(allowed: boolean): TeamEditAuthority {
   return { name: allowed, phone: allowed, email: allowed, password: allowed };
@@ -173,18 +270,20 @@ function authority(allowed: boolean): TeamEditAuthority {
  * What `viewer` may change about `target`.
  *
  *   Super Admin  everything, for anyone — themself and the admins included.
- *   Admin        the name and phone of the field roles and other admins; the
- *                e-mail and password (the login — changing someone's is an
- *                account takeover) only of the field roles and themself.
- *                Nothing at all of the Super Admin's.
+ *   Admin        the name and phone of the field members and other admins;
+ *                the e-mail and password (the login — changing someone's is
+ *                an account takeover) only of themself and of members whose
+ *                roles are all field roles. Nothing at all of the Super
+ *                Admin's, nor of a member whose roles could not be read.
  *   anyone else  nothing.
  */
-export function teamEditAuthority(viewer: Who, target: Who): TeamEditAuthority {
+export function teamEditAuthority(viewer: Viewer, target: Member): TeamEditAuthority {
   if (!isOfficeRole(viewer.role)) return authority(false);
   if (isSuperAdminRole(viewer.role)) return authority(true);
-  if (isSuperAdminRole(target.role)) return authority(false);
+  const held = heldBy(target);
+  if (!held || held.includes("superadmin")) return authority(false);
 
-  const login = target.id === viewer.id || !isOfficeRole(target.role);
+  const login = target.id === viewer.id || holdsOnlyRoles(held, FIELD_ROLES);
   return { name: true, phone: true, email: login, password: login };
 }
 
@@ -229,7 +328,7 @@ export interface TeamEditPosted {
 }
 
 /** The member being edited, as the database has them now. */
-export type TeamEditTarget = Pick<TeamMember, "id" | "role" | "full_name" | "phone" | "email">;
+export type TeamEditTarget = Pick<TeamMember, "id" | "roles" | "full_name" | "phone" | "email">;
 
 /** The team's accounts, for the duplicate checks. */
 export type TeamEditAccount = Pick<DirectoryAccount, "id" | "fullName" | "email">;
@@ -260,9 +359,11 @@ export const ADMIN_LOGIN_RESERVED =
   "Only the Super Admin can change another admin's e-mail or password.";
 
 /** Why `viewer` may not make the change they asked for on `target`. */
-function refusal(viewer: Who, target: TeamEditTarget): string {
+function refusal(viewer: Viewer, target: TeamEditTarget): string {
   if (!isOfficeRole(viewer.role)) return "Only office staff can edit team members.";
-  if (isSuperAdminRole(target.role)) {
+  const held = heldBy(target);
+  if (!held) return ROLES_UNREAD;
+  if (held.includes("superadmin")) {
     return "Only the Super Admin can change the Super Admin's details.";
   }
   return ADMIN_LOGIN_RESERVED;
@@ -284,7 +385,7 @@ function refusal(viewer: Who, target: TeamEditTarget): string {
  * current one.
  */
 export function planTeamEdit(input: {
-  viewer: Who;
+  viewer: Viewer;
   target: TeamEditTarget;
   posted: TeamEditPosted;
   accounts: readonly TeamEditAccount[];
@@ -372,34 +473,36 @@ export function planTeamEdit(input: {
 /** Whether a viewer may delete a member, and if not, what to tell them. */
 export type TeamDeleteAuthority = { allowed: true } | { allowed: false; reason: string };
 
-/** Field members: the only accounts an admin may delete. */
-export const FIELD_ROLES: readonly UserRole[] = ["coordinator", "service_engineer", "supervisor"];
-
 /**
  * Whether `viewer` may delete `target`. The Team table offers Delete only where
  * this allows it and `deleteTeamMember` asks it again, so the rule lives here
- * once. It matches the database's `profiles_delete` policy:
+ * once. It matches the database's `profiles_delete` policy — and must, since
+ * the delete itself goes through the Auth admin API, which no policy sees:
  *
- *   nobody       themself, or the Super Admin (the seat is immutable from the app);
- *   Super Admin  coordinators, engineers, supervisors and admins;
- *   Admin        the field roles (FIELD_ROLES) only — never another admin
- *                (while admins are deleters at all; see DELETE_ROLES);
+ *   nobody       themself, the Super Admin (the seat is immutable from the
+ *                app), or a member whose roles could not be read;
+ *   Super Admin  field members and admins;
+ *   Admin        members whose roles are all field roles (FIELD_ROLES) — never
+ *                another admin (while admins are deleters at all; see
+ *                DELETE_ROLES);
  *   anyone else  nobody.
  *
  * Whether the member still has work attached is a separate question
  * (`deletionBlocker`), answered on the server with the counts.
  */
-export function teamDeleteAuthority(viewer: Who, target: Who): TeamDeleteAuthority {
+export function teamDeleteAuthority(viewer: Viewer, target: Member): TeamDeleteAuthority {
   if (target.id === viewer.id) {
     return { allowed: false, reason: "You cannot delete your own account." };
   }
-  if (isSuperAdminRole(target.role)) {
+  const held = heldBy(target);
+  if (!held) return { allowed: false, reason: ROLES_UNREAD };
+  if (held.includes("superadmin")) {
     return { allowed: false, reason: "The Super Admin account cannot be deleted here." };
   }
   if (!canDeleteRole(viewer.role)) {
     return { allowed: false, reason: `Only ${deleteRolesLabel()} can delete team members.` };
   }
-  if (!isSuperAdminRole(viewer.role) && !FIELD_ROLES.includes(target.role)) {
+  if (!isSuperAdminRole(viewer.role) && !holdsOnlyRoles(held, FIELD_ROLES)) {
     return { allowed: false, reason: "Only the Super Admin can delete an admin." };
   }
   return { allowed: true };

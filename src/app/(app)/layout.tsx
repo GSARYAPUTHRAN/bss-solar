@@ -23,6 +23,7 @@ export default async function AppLayout({
   return (
     <NotificationsProvider
       userId={profile.id}
+      role={profile.role}
       initialUnread={unreadCount}
       pushPublicKey={pushPublicKey}
     >

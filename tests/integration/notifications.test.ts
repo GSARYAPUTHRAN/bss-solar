@@ -386,15 +386,15 @@ describe("insert_notifications(), the fan-out's write path", () => {
 });
 
 describe("who hears about a service ticket", () => {
-  it("finds every supervisor, and only supervisors, with the service role", async () => {
+  it("finds everyone who holds the supervisor role, and only them, with the service role", async () => {
     const supervisors = await serviceRoleStore().supervisorIds();
     expect(supervisors).toContain(USERS.supervisor.id);
-    const roles = must(
-      await svc.from("profiles").select("role").in("id", supervisors),
+    const rows = must(
+      await svc.from("profiles").select("roles").in("id", supervisors),
       "supervisor roles",
     );
-    expect(roles.length).toBe(supervisors.length);
-    expect(new Set(roles.map((r) => r.role))).toEqual(new Set(["supervisor"]));
+    expect(rows.length).toBe(supervisors.length);
+    for (const row of rows) expect(row.roles).toContain("supervisor");
   });
 
   it("finds a ticket's coordinators through its project's sale, in the sale's order", async () => {

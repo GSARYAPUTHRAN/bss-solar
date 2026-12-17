@@ -113,7 +113,7 @@ export const serviceReportRepository = {
     return rows.map(toTicketFact);
   },
 
-  /** Every account that is a service engineer now. */
+  /** Every account that holds the service engineer role now, whichever role they work in. */
   async engineers(): Promise<ServiceEngineerRef[]> {
     const supabase = await createClient();
     const rows = await fetchAllPages<{ id: string; full_name: string }>(
@@ -122,7 +122,7 @@ export const serviceReportRepository = {
         const { data, error } = await supabase
           .from("profiles")
           .select("id, full_name")
-          .eq("role", "service_engineer")
+          .contains("roles", ["service_engineer"])
           .order("id", { ascending: true })
           .range(from, to);
         return { data, error };

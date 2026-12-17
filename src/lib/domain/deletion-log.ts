@@ -1,7 +1,7 @@
 import { STAGE_LABELS, STAGE_ORDER } from "@/lib/constants";
 import { formatCurrencyWhole, formatDate } from "@/lib/format";
-import type { ProjectStage } from "@/lib/types";
-import { ROLE_LABELS, isUserRole } from "./role";
+import type { ProjectStage, UserRole } from "@/lib/types";
+import { ROLE_LABELS, heldRolesLabel, isUserRole } from "./role";
 
 /**
  * The deletion log (`deleted_records`), as the clean-up page's "Recently
@@ -174,9 +174,19 @@ export function describeDeletion(row: DeletedRecord, context: DeletionContext = 
     case "service_tickets":
       return `Ticket ${textOf(s.ticket_no) ?? shortId(s.id ?? row.recordId)}`;
     case "profiles": {
-      const role = textOf(s.role);
       const name = textOf(s.full_name) ?? "Unknown";
-      const roleLabel = role && isUserRole(role) ? ROLE_LABELS[role] : null;
+      // Every role they held; a snapshot from before members could hold
+      // several has only the one.
+      const held = Array.isArray(s.roles)
+        ? s.roles.filter((r): r is UserRole => typeof r === "string" && isUserRole(r))
+        : [];
+      const role = textOf(s.role);
+      const roleLabel =
+        held.length > 0
+          ? heldRolesLabel(held)
+          : role && isUserRole(role)
+            ? ROLE_LABELS[role]
+            : null;
       return `Team member — ${name}${roleLabel ? ` (${roleLabel})` : ""}`;
     }
     case "coordinator_incentives": {

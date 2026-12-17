@@ -20,7 +20,7 @@ vi.mock("@/lib/loading/loading-context", () => ({
 }));
 vi.mock("@/app/(app)/team/actions", () => ({
   updateTeamMember: vi.fn(),
-  updateUserRole: vi.fn(),
+  updateUserRoles: vi.fn(),
   deleteTeamMember: vi.fn(),
 }));
 
@@ -40,7 +40,7 @@ function member(overrides: Partial<TeamMember> & Pick<TeamMember, "id" | "full_n
   return {
     phone: null,
     role,
-    roles: [role],
+    roles: overrides.roles ?? [role],
     created_at: "2026-01-01T00:00:00Z",
     email: `${overrides.id}@bsssolar.test`,
     ...overrides,
@@ -54,6 +54,13 @@ const TEAM: TeamMember[] = [
   member({ id: "ravee-1", full_name: "Ravee Kumar", email: "ravi@bsssolar.invalid" }),
   member({ id: "eng-1", full_name: "Anil Kumar", role: "service_engineer" }),
   member({ id: "sup-1", full_name: "Shyam Prakash", role: "supervisor" }),
+  // Out on a ticket: works as an engineer, also coordinates.
+  member({
+    id: "faisal-1",
+    full_name: "Faisal Hameed",
+    role: "service_engineer",
+    roles: ["coordinator", "service_engineer"],
+  }),
 ];
 
 function renderTable(viewer: { id: string; role: "admin" | "superadmin" }, profiles = TEAM) {
@@ -100,13 +107,14 @@ describe("TeamTable — the Edit control", () => {
     expect(within(first).getByRole("button", { name: "Edit Ravee Kumar" })).toBeInTheDocument();
   });
 
-  it("leaves the role editor as it was: a locked badge for the Super Admin, a picker for coordinators and engineers", () => {
+  it("keeps the Super Admin's seat a locked badge, and offers a roles editor for coordinators and engineers", () => {
     renderTable(ADMIN);
     expect(within(rowOf("BSS SuperAdmin")).getByText("Super Admin")).toBeInTheDocument();
-    expect(within(rowOf("BSS SuperAdmin")).queryByRole("combobox")).toBeNull();
-    expect(within(rowOf("Ravee Kumar")).getByRole("combobox")).toBeInTheDocument();
-    expect(within(rowOf("Anil Kumar")).getByRole("combobox")).toBeInTheDocument();
-    expect(within(rowOf("Shyam Prakash")).getByRole("combobox")).toHaveTextContent("Supervisor");
+    expect(editorIn("BSS SuperAdmin")).toBeNull();
+    expect(editorIn("Ravee Kumar")).toBeInTheDocument();
+    expect(editorIn("Anil Kumar")).toBeInTheDocument();
+    expect(within(rowOf("Shyam Prakash")).getByText("Supervisor")).toBeInTheDocument();
+    expect(editorIn("Shyam Prakash")).toBeInTheDocument();
   });
 
   it("filters by every role, the supervisor included", async () => {
@@ -117,31 +125,56 @@ describe("TeamTable — the Edit control", () => {
   });
 });
 
-describe("TeamTable — the role picker", () => {
-  const pickerIn = (name: string) => within(rowOf(name)).queryByRole("combobox");
+/** The pencil that opens the roles editor in `name`'s row. */
+const editorIn = (name: string) =>
+  within(rowOf(name)).queryByRole("button", { name: `Change roles of ${name}` });
+
+describe("TeamTable — roles", () => {
+  it("shows a badge for every role held, marking the one worked in", () => {
+    renderTable(ADMIN);
+    const row = within(rowOf("Faisal Hameed"));
+    expect(row.getByText("Coordinator")).toBeInTheDocument();
+    const working = row.getByText("Service Engineer");
+    expect(working).toHaveAttribute("title", "Working as Service Engineer now");
+    expect(row.getByText("Coordinator")).not.toHaveAttribute("title");
+  });
+
+  it("filters by the roles held, not only the role worked in (client mode)", async () => {
+    const user = userEvent.setup();
+    // Server mode filters in the database (`profilesRepository.page`, roles @> {role}).
+    render(<TeamTable profiles={TEAM} viewer={ADMIN} />);
+    // The role filter is the first select, in the toolbar.
+    const [roleFilter] = screen.getAllByRole("combobox");
+    await user.click(roleFilter);
+    await user.click(await screen.findByRole("option", { name: "Coordinator" }));
+    // Faisal works as an engineer just now, but he coordinates too.
+    expect(screen.getByText("Faisal Hameed")).toBeInTheDocument();
+    expect(screen.getByText("Ravee Kumar")).toBeInTheDocument();
+    expect(screen.queryByText("Anil Kumar")).toBeNull();
+  });
 
   it("shows an admin another admin's role as a plain badge — demoting them would open them to Delete", () => {
     renderTable(ADMIN);
-    expect(pickerIn("Meera Pillai")).toBeNull();
+    expect(editorIn("Meera Pillai")).toBeNull();
     const badge = within(rowOf("Meera Pillai")).getByText("Admin");
     expect(badge).toHaveAttribute("title", ADMIN_ROLE_RESERVED);
   });
 
-  it("lets the Super Admin change an admin's role", () => {
+  it("lets the Super Admin change an admin's roles", () => {
     renderTable(SUPER);
-    expect(pickerIn("Meera Pillai")).toBeInTheDocument();
-    expect(pickerIn("BSS Admin")).toBeInTheDocument();
-    expect(pickerIn("Ravee Kumar")).toBeInTheDocument();
+    expect(editorIn("Meera Pillai")).toBeInTheDocument();
+    expect(editorIn("BSS Admin")).toBeInTheDocument();
+    expect(editorIn("Ravee Kumar")).toBeInTheDocument();
     // Their own seat stays locked.
-    expect(pickerIn("BSS SuperAdmin")).toBeNull();
+    expect(editorIn("BSS SuperAdmin")).toBeNull();
   });
 
-  it("offers a picker exactly where roleChangeAuthority allows, for every viewer and row", () => {
+  it("offers an editor exactly where roleChangeAuthority allows, for every viewer and row", () => {
     for (const viewer of [ADMIN, SUPER]) {
       const { unmount } = renderTable(viewer);
       for (const target of TEAM) {
         const allowed = roleChangeAuthority(viewer, target).allowed;
-        expect(pickerIn(target.full_name) !== null, `${viewer.role} → ${target.full_name}`).toBe(
+        expect(editorIn(target.full_name) !== null, `${viewer.role} → ${target.full_name}`).toBe(
           allowed,
         );
       }
@@ -149,7 +182,7 @@ describe("TeamTable — the role picker", () => {
     }
   });
 
-  it("offers no picker at all to a viewer who is not office staff", () => {
+  it("offers no editor at all to a viewer who is not office staff", () => {
     render(
       <TeamTable
         profiles={TEAM}
@@ -157,8 +190,13 @@ describe("TeamTable — the role picker", () => {
         server={{ total: TEAM.length, page: 1, pageSize: 10 }}
       />,
     );
-    for (const { full_name } of TEAM) expect(pickerIn(full_name), full_name).toBeNull();
+    for (const { full_name } of TEAM) expect(editorIn(full_name), full_name).toBeNull();
     expect(within(rowOf("Ravee Kumar")).getByText("Coordinator")).toBeInTheDocument();
+  });
+
+  it("makes the editor big enough to tap", () => {
+    renderTable(ADMIN);
+    expect(editorIn("Ravee Kumar")).toHaveClass("size-10");
   });
 });
 
@@ -168,6 +206,7 @@ describe("TeamTable — the Delete control", () => {
 
   it("lets an admin delete coordinators, engineers and supervisors — never another admin, themself or the Super Admin", () => {
     renderTable(ADMIN);
+    expect(deleteIn("Faisal Hameed")).toHaveAccessibleName("Delete Faisal Hameed");
     expect(deleteIn("Ravee Kumar")).toHaveAccessibleName("Delete Ravee Kumar");
     expect(deleteIn("Anil Kumar")).toHaveAccessibleName("Delete Anil Kumar");
     expect(deleteIn("Shyam Prakash")).toHaveAccessibleName("Delete Shyam Prakash");
@@ -260,12 +299,12 @@ describe("TeamTable — names and sign-in", () => {
     expect(within(rowOf("Ravee Kumar")).queryByText("(you)")).toBeNull();
   });
 
-  it("cannot change its own role: it is shown, not offered", () => {
+  it("cannot change its own roles: they are shown, not offered", () => {
     renderTable(ADMIN);
-    expect(within(rowOf("BSS Admin")).queryByRole("combobox")).toBeNull();
+    expect(editorIn("BSS Admin")).toBeNull();
     expect(within(rowOf("BSS Admin")).getByText("Admin")).toHaveAttribute(
       "title",
-      "You cannot change your own role.",
+      "You cannot change your own roles.",
     );
   });
 });

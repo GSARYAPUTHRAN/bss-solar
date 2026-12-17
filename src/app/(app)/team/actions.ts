@@ -5,22 +5,20 @@ import { redirect } from "next/navigation";
 import { requireAdmin, requireDeleter } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { profilesRepository } from "@/server/data";
-import { enumValue, str, text } from "@/server/form";
+import { str, text } from "@/server/form";
 import { fail, ok, type ActionResult } from "@/lib/result";
 import { withFlash } from "@/lib/flash";
 import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
+import { heldRolesLabel, holdsRole } from "@/lib/domain/role";
 import {
-  ROLE_LABELS,
-  isAssignableRole,
-  isSuperAdminRole,
-  isUserRole,
-} from "@/lib/domain/role";
-import {
+  OWN_ROLES_RESERVED,
   SUPERADMIN_IMMUTABLE,
   deletionBlocker,
+  parseHeldRoles,
   planTeamEdit,
   roleChangeAuthority,
   roleChangeBlocker,
+  sameRoles,
   teamDeleteAuthority,
   type TeamAuthPatch,
   type TeamProfilePatch,
@@ -35,6 +33,15 @@ import type { UserRole } from "@/lib/types";
  * recovery are SQL-only; see supabase/production-bootstrap.sql.
  */
 
+/**
+ * Add a member from /team/new: an Auth account (the service role — only Auth's
+ * admin API can create one), then their roles and phone written with the
+ * signed-in admin's OWN session, so the database's guard rules on the roles
+ * exactly as on any other change (`profilesRepository.updateMember`). Roles
+ * come from the form's checkbox group: field roles in any combination, or
+ * Admin alone (`parseHeldRoles`). A new account starts as a coordinator
+ * (`handle_new_user`); with other roles it works in the highest of them.
+ */
 export async function createTeamMember(formData: FormData) {
   await requireAdmin();
 
@@ -42,17 +49,13 @@ export async function createTeamMember(formData: FormData) {
   const email = text(formData.get("email"));
   const password = text(formData.get("password"));
   const phone = str(formData.get("phone"));
-  const role = enumValue<UserRole>(formData.get("role"), "coordinator");
 
-  // The profile row is written with the service-role client below, which bypasses
-  // RLS *and* leaves the DB guard inert (auth.uid() is null), so the SuperAdmin
-  // rule has to be enforced here.
-  if (!isUserRole(role) || !isAssignableRole(role)) {
-    redirect(
-      `/team/new?error=${encodeURIComponent(
-        isSuperAdminRole(role as UserRole) ? SUPERADMIN_IMMUTABLE : "Invalid role",
-      )}`,
-    );
+  // `role` is what the form posted before members could hold several roles (a
+  // page loaded before a deploy); it means that one role.
+  const posted = formData.getAll("roles");
+  const roles = parseHeldRoles(posted.length > 0 ? posted : formData.getAll("role"));
+  if (!roles.ok) {
+    redirect(`/team/new?error=${encodeURIComponent(roles.error)}`);
   }
   if (password.length < MIN_PASSWORD_LENGTH) {
     redirect(
@@ -82,20 +85,22 @@ export async function createTeamMember(formData: FormData) {
     );
   }
 
-  const updates: { phone?: string | null; role?: UserRole } = {};
+  const updates: { phone?: string | null; roles?: UserRole[] } = {};
   if (phone) updates.phone = phone;
-  if (role !== "coordinator") updates.role = role;
+  if (!sameRoles(roles.data, ["coordinator"])) updates.roles = roles.data;
 
   if (Object.keys(updates).length > 0) {
-    const { error: profileError } = await admin
-      .from("profiles")
-      .update(updates)
-      .eq("id", data.user.id);
+    const { error: profileError } = await profilesRepository.updateMember(
+      data.user.id,
+      updates,
+    );
     if (profileError) {
       // Roll back the just-created auth user so it isn't orphaned and the
       // email can be reused on retry.
       await admin.auth.admin.deleteUser(data.user.id);
-      redirect(`/team/new?error=${encodeURIComponent(profileError.message)}`);
+      redirect(
+        `/team/new?error=${encodeURIComponent(`Could not add the member: ${profileError}`)}`,
+      );
     }
   }
 
@@ -169,7 +174,7 @@ async function updateSignIn(
 
 /**
  * Edit a member's name, phone, e-mail or password from the Team page. Role is not
- * editable here (see `updateUserRole`, and the immutable Super Admin seat).
+ * editable here (see `updateUserRoles`, and the immutable Super Admin seat).
  *
  * Who may change what is `teamEditAuthority` (lib/domain/team.ts): an admin may
  * not touch another admin's login or the Super Admin at all. It is enforced here
@@ -252,37 +257,43 @@ export async function updateTeamMember(
 }
 
 /**
- * Change a member's role from the Team page. Whose role the viewer may change at
- * all is `roleChangeAuthority` (lib/domain/team.ts): never their own or the
- * Super Admin's, and another admin's only as the Super Admin — judged by the
- * role the database holds now. What the role may become is `roleChangeBlocker`.
+ * Change the roles a member holds, from the Team page's roles editor. Whose
+ * roles the viewer may change at all is `roleChangeAuthority`
+ * (lib/domain/team.ts): never their own (they switch between them from the
+ * header) or the Super Admin's, and another admin's only as the Super Admin —
+ * judged by the roles the database holds now, never by what the page showed.
+ * What the roles may become is `parseHeldRoles` (field roles together, or
+ * Admin alone) and `roleChangeBlocker` (the last admin, sales, open tickets).
+ *
+ * Written with the admin's own session, so the database's guard rules on it
+ * too. If the role the member works in is taken away, the database moves them
+ * to the first role left (coordinator, then supervisor, then service
+ * engineer); their open pages catch up the next time they look.
  */
-export async function updateUserRole(
+export async function updateUserRoles(
   userId: string,
-  role: UserRole,
+  posted: readonly string[],
 ): Promise<ActionResult> {
   const me = await requireAdmin();
 
-  if (!isUserRole(role)) return fail("Invalid role");
+  const roles = parseHeldRoles(posted);
+  if (!roles.ok) return roles;
 
-  // Never let anyone demote themselves (would risk an admin lock-out).
-  if (userId === me.id && role !== me.role) {
-    return fail("You cannot change your own role.");
-  }
+  // Nobody edits their own roles (an admin could lock themself out).
+  if (userId === me.id) return fail(OWN_ROLES_RESERVED);
 
   const target = await profilesRepository.byId(userId);
   if (!target) return fail("That team member no longer exists.");
-  if (target.role === role) return ok(undefined);
 
   // The seat is immutable from the app, in both directions and for everyone.
-  if (isSuperAdminRole(role) || isSuperAdminRole(target.role)) {
-    return fail(SUPERADMIN_IMMUTABLE);
-  }
+  if (holdsRole(target.roles, "superadmin")) return fail(SUPERADMIN_IMMUTABLE);
 
-  // Only the Super Admin may change an admin's role: otherwise an admin could
-  // demote another admin and then delete them or change their login.
+  // Only the Super Admin may change an admin's roles: otherwise an admin could
+  // make another admin a coordinator and then delete them or change their login.
   const authority = roleChangeAuthority(me, target);
   if (!authority.allowed) return fail(authority.reason);
+
+  if (sameRoles(target.roles, roles.data)) return ok(undefined);
 
   // Never strand anything: the last administrator, the sales a coordinator logs
   // or merely shares (a partner on someone else's sale counts), or an
@@ -293,14 +304,14 @@ export async function updateUserRole(
   ]);
   const blocker = roleChangeBlocker({
     name: target.full_name,
-    from: target.role,
-    to: role,
+    from: target.roles,
+    to: roles.data,
     adminCount,
     owned,
   });
   if (blocker) return fail(blocker);
 
-  const { error } = await profilesRepository.setRole(userId, role);
+  const { error } = await profilesRepository.updateMember(userId, { roles: roles.data });
   if (error) return fail(error);
 
   revalidatePath("/team");
@@ -347,7 +358,7 @@ export async function deleteTeamMember(formData: FormData) {
   // The SuperAdmin account cannot be removed from the app either. Unreachable
   // today (the seat holds one member and they cannot delete themselves), but the
   // rule should not depend on that coincidence.
-  if (isSuperAdminRole(target.role)) {
+  if (holdsRole(target.roles, "superadmin")) {
     redirect(
       `/team?error=${encodeURIComponent(
         "The Super Admin account cannot be deleted here.",
@@ -355,8 +366,10 @@ export async function deleteTeamMember(formData: FormData) {
     );
   }
 
-  // An admin may delete coordinators and engineers, never another admin (the
-  // database's `profiles_delete` policy says the same).
+  // An admin may delete members whose roles are all field roles, never another
+  // admin — judged by every role held, whatever they work in now (the
+  // database's `profiles_delete` policy says the same, but the delete below
+  // goes through Auth's admin API, which no policy sees).
   const authority = teamDeleteAuthority(me, target);
   if (!authority.allowed) {
     redirect(`/team?error=${encodeURIComponent(authority.reason)}`);
@@ -389,6 +402,7 @@ export async function deleteTeamMember(formData: FormData) {
         full_name: target.full_name,
         phone: target.phone,
         role: target.role,
+        roles: target.roles,
         created_at: target.created_at,
       },
       deleted_by: me.id,
@@ -447,7 +461,7 @@ export async function deleteTeamMember(formData: FormData) {
   redirect(
     withFlash(
       "/team",
-      `${target.full_name} (${ROLE_LABELS[target.role]}) was deleted.`,
+      `${target.full_name} (${heldRolesLabel(target.roles)}) was deleted.`,
     ),
   );
 }

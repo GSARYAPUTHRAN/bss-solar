@@ -79,6 +79,44 @@ describe("updateSession (route protection)", () => {
   );
 });
 
+describe("updateSession (the path a guard may send back to)", () => {
+  /** A request header the proxy forwards to the page, as Next encodes it. */
+  const forwarded = (res: Response, name: string) =>
+    res.headers.get(`x-middleware-request-${name}`);
+
+  it("tells the page which path (with its query) is being opened", async () => {
+    withUser({ id: "u1" });
+    const res = await updateSession(req("/work-orders/abc?tab=payments"));
+    expect(forwarded(res, "x-bss-path")).toBe("/work-orders/abc?tab=payments");
+  });
+
+  it("overwrites whatever path the browser claims", async () => {
+    withUser({ id: "u1" });
+    const res = await updateSession(
+      new NextRequest("http://localhost:3000/tickets", { headers: { "x-bss-path": "https://evil.example" } }),
+    );
+    expect(forwarded(res, "x-bss-path")).toBe("/tickets");
+  });
+
+  it("keeps it when the session's cookies are refreshed on the way", async () => {
+    mocked.mockImplementation((_url, _key, options) => {
+      const cookies = (options as unknown as { cookies: { setAll: (c: unknown[]) => void } }).cookies;
+      return {
+        auth: {
+          getUser: async () => {
+            cookies.setAll([{ name: "sb-token", value: "fresh", options: {} }]);
+            return { data: { user: { id: "u1" } } };
+          },
+        },
+      } as never;
+    });
+    const res = await updateSession(req("/projects?status=active"));
+    expect(forwarded(res, "x-bss-path")).toBe("/projects?status=active");
+    expect(forwarded(res, "cookie")).toContain("sb-token=fresh");
+    expect(res.cookies.get("sb-token")?.value).toBe("fresh");
+  });
+});
+
 describe("public path rules", () => {
   it("matches whole path segments, not string prefixes", () => {
     expect(isPublicPath("/login")).toBe(true);

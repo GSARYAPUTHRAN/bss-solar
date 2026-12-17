@@ -100,6 +100,7 @@ beforeEach(() => {
   vi.mocked(profilesRepository.byId).mockResolvedValue({
     id: "eng-2",
     role: "service_engineer",
+    roles: ["service_engineer"],
     full_name: "Anil",
   } as Profile);
   tickets.summary.mockResolvedValue(summary());
@@ -251,11 +252,36 @@ describe("createTicket — the service desk (office and supervisors)", () => {
     await expect(raise({ assigned_to: "" })).rejects.toThrow(
       encodeURIComponent("Choose the service engineer who will handle this ticket."),
     );
-    vi.mocked(profilesRepository.byId).mockResolvedValue({ id: "c", role: "coordinator" } as Profile);
+    vi.mocked(profilesRepository.byId).mockResolvedValue({
+      id: "c",
+      role: "coordinator",
+      roles: ["coordinator"],
+    } as Profile);
+    await expect(raise({ assigned_to: "c" })).rejects.toThrow(
+      encodeURIComponent("Tickets can only be assigned to a service engineer."),
+    );
+    // Working as an engineer is not enough: it is the roles held that count.
+    vi.mocked(profilesRepository.byId).mockResolvedValue({
+      id: "c",
+      role: "service_engineer",
+      roles: ["coordinator"],
+    } as Profile);
     await expect(raise({ assigned_to: "c" })).rejects.toThrow(
       encodeURIComponent("Tickets can only be assigned to a service engineer."),
     );
     expect(tickets.create).not.toHaveBeenCalled();
+  });
+
+  it("assigns a member who also coordinates, while they work as a coordinator", async () => {
+    vi.mocked(requireTicketRaiser).mockResolvedValue(SUPERVISOR);
+    vi.mocked(profilesRepository.byId).mockResolvedValue({
+      id: "eng-2",
+      role: "coordinator",
+      roles: ["coordinator", "service_engineer"],
+      full_name: "Faisal",
+    } as Profile);
+    await expect(raise({ assigned_to: "eng-2" })).rejects.toThrow(/^REDIRECT:/);
+    expect(tickets.create).toHaveBeenCalled();
   });
 });
 

@@ -148,6 +148,21 @@ describe("describeDeletion", () => {
     expect(describeDeletion(member({ role }))).toBe(label);
   });
 
+  it("names every role a member held, in rank order", () => {
+    expect(
+      describeDeletion(member({ role: "service_engineer", roles: ["service_engineer", "coordinator"] })),
+    ).toBe("Team member — Rahul Menon (Coordinator and Service Engineer)");
+  });
+
+  it("falls back to the one role of a snapshot from before members held several", () => {
+    expect(describeDeletion(member({ role: "supervisor", roles: undefined }))).toBe(
+      "Team member — Rahul Menon (Supervisor)",
+    );
+    expect(describeDeletion(member({ role: "supervisor", roles: ["owner", 7] }))).toBe(
+      "Team member — Rahul Menon (Supervisor)",
+    );
+  });
+
   it("does not print a role it does not know", () => {
     expect(describeDeletion(member({ role: "owner" }))).toBe("Team member — Rahul Menon");
     expect(describeDeletion(member({ full_name: null, role: null }))).toBe("Team member — Unknown");

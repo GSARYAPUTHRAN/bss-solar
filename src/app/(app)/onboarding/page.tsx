@@ -29,7 +29,7 @@ import {
 import { KSEB_FEES } from "@/lib/domain/kseb";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
 import { PLAN_LABEL_MAX } from "@/lib/domain/plan";
-import { ROLE_LABELS, WORK_ORDER_OWNER_ROLES } from "@/lib/domain/role";
+import { ROLE_LABELS, WORK_ORDER_OWNER_ROLES, holdsAnyRole, rankedRole } from "@/lib/domain/role";
 
 export const metadata = { title: "Onboarding — Import Projects" };
 
@@ -110,10 +110,14 @@ const REQUIRED = new Set<string>(REQUIRED_IMPORT_HEADERS);
 export default async function OnboardingPage() {
   await requireAdmin();
   const members = await profilesRepository.list();
-  // import_projects refuses any other owner, so never offer one.
-  const coordinators = members
-    .filter((m) => WORK_ORDER_OWNER_ROLES.includes(m.role))
-    .map((m) => ({ value: m.id, label: `${m.full_name} · ${ROLE_LABELS[m.role]}` }));
+  // import_projects refuses any other owner, so never offer one. Owners are
+  // judged by the roles they hold, whichever they work in now.
+  const coordinators = members.flatMap((m) => {
+    const shown = rankedRole(m.roles);
+    return shown && holdsAnyRole(m.roles, WORK_ORDER_OWNER_ROLES)
+      ? [{ value: m.id, label: `${m.full_name} · ${ROLE_LABELS[shown]}` }]
+      : [];
+  });
 
   return (
     <Page size="wide">
