@@ -25,7 +25,9 @@ import type {
  *     them all (`coordinatorIds`) and each hears it once; a person's incentive
  *     is theirs alone (`incentive.updated` and `incentive.paid` keep a single
  *     `coordinatorId`);
- *   - links are in-app paths (the DB rejects anything else).
+ *   - links are in-app paths (the DB rejects anything else);
+ *   - a dedupe key makes an alert once-only per recipient: the scheduled
+ *     feasibility alerts, and "documents ready" (once per project).
  */
 
 export type NotificationCategory = "sales" | "project" | "payment" | "service" | "kseb";
@@ -49,6 +51,8 @@ export const NOTIFICATION_TYPES = {
   "project.commissioned": { label: "Plant commissioned", push: true, category: "project" },
   "project.cancelled": { label: "Project cancelled or refunded", push: true, category: "project" },
   "project.reinstated": { label: "Project reinstated", push: true, category: "project" },
+  "project.documents_ready": { label: "Documents ready to hand over", push: true, category: "project" },
+  "project.documents_handed_over": { label: "Documents handed over", push: true, category: "project" },
   "payment.recorded": { label: "Payment recorded", push: true, category: "payment" },
   "incentive.updated": { label: "Incentive updated", push: true, category: "payment" },
   "incentive.paid": { label: "Incentive instalment paid", push: true, category: "payment" },
@@ -196,6 +200,23 @@ export type NotificationEvent = Actor &
         previous: ProjectCancellation;
       }
     | {
+        /** Commissioned (a custom plan handed over) and fully paid: once per project. */
+        type: "project.documents_ready";
+        coordinatorIds: readonly string[];
+        projectId: string;
+        clientName: string;
+        planType: PlanType;
+      }
+    | {
+        type: "project.documents_handed_over";
+        actorName: string;
+        coordinatorIds: readonly string[];
+        projectId: string;
+        clientName: string;
+        /** The day the office recorded. */
+        handedOverOn: string;
+      }
+    | {
         type: "payment.recorded";
         coordinatorIds: readonly string[];
         workOrderId: string;
@@ -341,6 +362,8 @@ export function audienceFor(event: NotificationEvent): Audience {
     case "project.commissioned":
     case "project.cancelled":
     case "project.reinstated":
+    case "project.documents_ready":
+    case "project.documents_handed_over":
     case "feasibility.expiring":
     case "feasibility.expired":
       return { office: true, supervisors: false, users: [...event.coordinatorIds] };
@@ -386,7 +409,10 @@ export interface NotificationMessage {
   title: string;
   body: string | null;
   link: string | null;
-  /** Makes scheduled alerts idempotent per recipient; null for one-offs. */
+  /**
+   * Makes an alert idempotent per recipient (the scheduled feasibility alerts,
+   * "documents ready" once per project); null for one-offs.
+   */
   dedupeKey: string | null;
   /**
    * Present (and true) only for an alert that must not slip by: its push stays
@@ -584,6 +610,25 @@ export function describe(event: NotificationEvent): NotificationMessage {
       return plain(
         "Project reinstated",
         `${event.clientName} is back in the pipeline (was ${event.previous}).`,
+        `/projects/${event.projectId}`,
+      );
+    case "project.documents_ready":
+      return {
+        title: "Documents ready to hand over",
+        body: `${event.clientName} — ${
+          event.planType === "custom" ? "handed over" : "commissioned"
+        } and fully paid. Hand over every invoice and certificate.`,
+        link: `/projects/${event.projectId}`,
+        // Once per project: settlement can come and go (a refund, a payment
+        // corrected), the reminder is sent the first time only.
+        dedupeKey: `project.documents_ready:${event.projectId}`,
+      };
+    case "project.documents_handed_over":
+      return plain(
+        "Documents handed over",
+        `${event.clientName} — invoices and certificates handed over on ${formatDate(
+          event.handedOverOn,
+        )} (by ${event.actorName})`,
         `/projects/${event.projectId}`,
       );
     case "payment.recorded":

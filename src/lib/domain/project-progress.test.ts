@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  commissionsProject,
   completionStamp,
   FEASIBILITY_CAPTURE_STAGE,
   isNewlyCompleted,
@@ -155,5 +156,57 @@ describe("progressEvents", () => {
     expect(progressEvents({ ...change, completedStage: null, commissioned: false })).toEqual(
       [],
     );
+  });
+});
+
+describe("commissionsProject", () => {
+  const steps = [
+    { id: "m1", stage: "site_feasibility_survey", sort_order: 1, status: "completed" },
+    { id: "m2", stage: "kseb_feasibility_clearance", sort_order: 2, status: "in_progress" },
+    { id: "m3", stage: "plant_commissioning", sort_order: 3, status: "pending" },
+  ] as const;
+
+  it("is the change that completes the last open step", () => {
+    const lastOpen = [steps[0], { ...steps[1], status: "completed" as const }, steps[2]];
+    expect(
+      commissionsProject({ milestones: lastOpen, milestoneId: "m3", status: "completed", isCompleted: false }),
+    ).toBe(true);
+  });
+
+  it("is not an earlier step, or a status short of completed", () => {
+    expect(
+      commissionsProject({ milestones: [...steps], milestoneId: "m2", status: "completed", isCompleted: false }),
+    ).toBe(false);
+    const lastOpen = [steps[0], { ...steps[1], status: "completed" as const }, steps[2]];
+    expect(
+      commissionsProject({ milestones: lastOpen, milestoneId: "m3", status: "in_progress", isCompleted: false }),
+    ).toBe(false);
+  });
+
+  it("is not a re-save on a project that is commissioned already", () => {
+    const done = steps.map((m) => ({ ...m, status: "completed" as const }));
+    expect(
+      commissionsProject({ milestones: done, milestoneId: "m3", status: "completed", isCompleted: true }),
+    ).toBe(false);
+  });
+
+  it("completes a custom plan's only step", () => {
+    expect(
+      commissionsProject({
+        milestones: [{ id: "h", stage: "plant_commissioning", sort_order: 9, status: "in_progress" }],
+        milestoneId: "h",
+        status: "completed",
+        isCompleted: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("is nothing for an unknown milestone or none at all", () => {
+    expect(
+      commissionsProject({ milestones: [...steps], milestoneId: "gone", status: "completed", isCompleted: false }),
+    ).toBe(false);
+    expect(
+      commissionsProject({ milestones: [], milestoneId: "m1", status: "completed", isCompleted: false }),
+    ).toBe(false);
   });
 });

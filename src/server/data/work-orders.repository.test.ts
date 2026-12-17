@@ -248,7 +248,7 @@ describe("workOrdersRepository.byId", () => {
     );
     expect(columns).toContain("profile:profiles!work_order_coordinators_coordinator_id_fkey(id, full_name)");
     expect(columns).toContain(
-      "projects(id, current_stage, is_completed, completed_at, cancellation, cancelled_on, cancellation_remarks)",
+      "projects(id, current_stage, is_completed, completed_at, cancellation, cancelled_on, cancellation_remarks,\n    documents_handed_over_on)",
     );
     // The KSEB feasibility date travels with the order (the clock starts at the sale).
     expect(columns).toContain("feasibility_date");

@@ -20,6 +20,7 @@ import {
   type IncentiveSetting,
 } from "@/lib/domain/project-settings";
 import {
+  isDocumentsFilter,
   isFeasibilityFilter,
   isIncentiveFilter,
   isPlanFilter,
@@ -29,6 +30,8 @@ import {
 } from "@/lib/domain/project-list";
 import { deleteRolesLabel } from "@/lib/domain/role";
 import { oneToOne } from "./embeds";
+import type { PlantEquipment } from "@/lib/domain/equipment";
+import type { DocumentsHandoverInput } from "@/lib/domain/documents-handover";
 import type {
   CoordinatorIncentive,
   IncentivePayment,
@@ -53,7 +56,9 @@ function isProjectStage(value: string | undefined): value is ProjectStage {
 // coordinator_incentives row.
 const PROJECT_COLUMNS = `id, work_order_id, current_stage, is_completed,
   started_at, completed_at, created_at, updated_at, feasibility_date,
-  cancellation, cancelled_on, cancelled_by, cancellation_remarks`;
+  cancellation, cancelled_on, cancelled_by, cancellation_remarks,
+  stage_entered_at, panel_brand, inverter_brand,
+  documents_handed_over_on, documents_handed_over_by, documents_note`;
 
 const WORK_ORDER_COLUMNS = `id, coordinator_id, client_name, client_phone, address,
   plant_capacity, plan_type, plant_capacity_kw, advance_amount, total_cost, order_date, status,
@@ -87,11 +92,14 @@ const SELECT_DETAIL = `${PROJECT_COLUMNS},
   work_order:work_orders!projects_work_order_id_fkey(${WORK_ORDER_COLUMNS},
     ${coordinatorsEmbed(true)}),
   cancelled_by_profile:profiles!projects_cancelled_by_fkey(full_name),
+  documents_by_profile:profiles!projects_documents_handed_over_by_fkey(full_name),
   milestones:project_milestones(id, project_id, stage, sort_order, status, notes, completed_at)`;
 
 const SELECT_BRIEF = `id, work_order_id, is_completed, completed_at, feasibility_date,
   cancellation, cancelled_on, cancellation_remarks,
+  panel_brand, inverter_brand, documents_handed_over_on,
   work_order:work_orders!projects_work_order_id_fkey(client_name, plan_type, order_date,
+    total_cost, advance_amount,
     ${coordinatorsEmbed(false)})`;
 
 /** The work order as the project page shows it (its coordinators are on the project). */
@@ -132,6 +140,8 @@ export type ProjectDetail = Omit<
   coordinators: ProjectCoordinator[];
   /** Who recorded the cancellation, as far as the viewer may read profiles. */
   cancelled_by_name: string | null;
+  /** Who marked the documents handed over, as far as the viewer may read profiles. */
+  documents_handed_over_by_name: string | null;
   milestones: ProjectMilestone[];
 };
 
@@ -147,10 +157,16 @@ export interface ProjectBrief
     | "cancellation"
     | "cancelled_on"
     | "cancellation_remarks"
+    | "panel_brand"
+    | "inverter_brand"
+    | "documents_handed_over_on"
   > {
   client_name: string;
   plan_type: PlanType;
   order_date: string;
+  /** The contract (with the ledger, whether the sale is fully paid). */
+  total_cost: number;
+  advance_amount: number | null;
   coordinators: SaleCoordinator[];
 }
 
@@ -279,16 +295,25 @@ function mapCoordinators(members: readonly MemberRow[] | null | undefined): Proj
     }));
 }
 
-type DetailRow = Omit<ProjectDetail, "work_order" | "coordinators" | "cancelled_by_name"> & {
+type DetailRow = Omit<
+  ProjectDetail,
+  "work_order" | "coordinators" | "cancelled_by_name" | "documents_handed_over_by_name"
+> & {
   work_order: (ProjectWorkOrder & { coordinators: MemberRow[] | null }) | null;
   cancelled_by_profile: { full_name: string } | { full_name: string }[] | null;
+  documents_by_profile?: { full_name: string } | { full_name: string }[] | null;
 };
 
-type BriefRow = Omit<ProjectBrief, "client_name" | "plan_type" | "order_date" | "coordinators"> & {
+type BriefRow = Omit<
+  ProjectBrief,
+  "client_name" | "plan_type" | "order_date" | "total_cost" | "advance_amount" | "coordinators"
+> & {
   work_order: {
     client_name: string;
     plan_type: PlanType;
     order_date: string;
+    total_cost: Money | null;
+    advance_amount: Money | null;
     coordinators: MemberRow[] | null;
   } | null;
 };
@@ -345,7 +370,7 @@ export const projectsRepository = {
   async page(params: PageParams): Promise<PageResult<ProjectListRow>> {
     const supabase = await createClient();
     const [from, to] = rangeFor(params.page, params.pageSize);
-    const { status, stage, coordinator, financing, feasibility, incentive, plan } =
+    const { status, stage, coordinator, financing, feasibility, incentive, plan, documents } =
       params.filters;
     // A person from the URL: anything that is not a uuid would only make
     // Postgres reject the whole query.
@@ -423,6 +448,10 @@ export const projectsRepository = {
         }
       }
 
+      // Commissioned, live and fully paid, the invoices and certificates not
+      // handed over yet (the view works it out).
+      if (isDocumentsFilter(documents)) query = query.eq("documents_pending", true);
+
       // The incentive columns are the caller's own (RLS): the office sees every
       // coordinator's, so it may narrow to one person; a coordinator only ever
       // sees theirs. "Unpaid" is instalments short of the agreed amount.
@@ -493,13 +522,15 @@ export const projectsRepository = {
       .maybeSingle();
     if (!data) return null;
 
-    const { work_order, cancelled_by_profile, ...project } = data as unknown as DetailRow;
+    const { work_order, cancelled_by_profile, documents_by_profile, ...project } =
+      data as unknown as DetailRow;
     const { coordinators, ...workOrder } = work_order ?? { coordinators: null };
     return {
       ...project,
       work_order: work_order ? (workOrder as ProjectWorkOrder) : null,
       coordinators: mapCoordinators(coordinators),
       cancelled_by_name: oneToOne(cancelled_by_profile)?.full_name ?? null,
+      documents_handed_over_by_name: oneToOne(documents_by_profile)?.full_name ?? null,
     };
   },
 
@@ -525,6 +556,9 @@ export const projectsRepository = {
       client_name: work_order.client_name,
       plan_type: work_order.plan_type,
       order_date: work_order.order_date,
+      total_cost: amount(work_order.total_cost),
+      advance_amount:
+        work_order.advance_amount === null ? null : amount(work_order.advance_amount),
       coordinators: mapCoordinators(work_order.coordinators),
     };
   },
@@ -606,6 +640,47 @@ export const projectsRepository = {
     if (error) return { error: error.message };
     if (!data || data.length === 0) {
       return { error: "Project progress was not saved — office staff only." };
+    }
+    return { error: null };
+  },
+
+  /**
+   * The plant's panel and inverter brands (null clears one). The database
+   * refuses padded, blank or over-long names, and commissioning a solar plant
+   * without both.
+   */
+  async setEquipment(id: string, equipment: PlantEquipment): Promise<WriteResult> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("projects")
+      .update({ panel_brand: equipment.panel_brand, inverter_brand: equipment.inverter_brand })
+      .eq("id", id)
+      .select("id");
+    if (error) return { error: error.message };
+    if (!data || data.length === 0) {
+      return { error: "Project not found, or you cannot edit it." };
+    }
+    return { error: null };
+  },
+
+  /**
+   * Record the invoices and certificates handover (null undoes it: the day and
+   * the note cleared). Who did it is stamped by the database from the session —
+   * never sent from here.
+   */
+  async setDocumentsHandover(
+    id: string,
+    handover: DocumentsHandoverInput | null,
+  ): Promise<WriteResult> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("projects")
+      .update(handover ?? { documents_handed_over_on: null, documents_note: null })
+      .eq("id", id)
+      .select("id");
+    if (error) return { error: error.message };
+    if (!data || data.length === 0) {
+      return { error: "Project not found, or you cannot edit it." };
     }
     return { error: null };
   },

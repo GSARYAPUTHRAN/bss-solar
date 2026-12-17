@@ -17,6 +17,11 @@ import { notify } from "@/server/notifications";
 import { fail, ok, type ActionResult } from "@/lib/result";
 import { todayISO } from "@/lib/format";
 import { withFlash } from "@/lib/flash";
+import {
+  becameDocumentsReady,
+  documentsReadyEvent,
+  type DocumentsFacts,
+} from "@/lib/domain/documents-handover";
 import { collectibleBalance, paymentSummary, withLedger } from "@/lib/domain/payment";
 import type { Profile } from "@/lib/types";
 
@@ -76,6 +81,38 @@ function announce(
 }
 
 /**
+ * A payment or write-off that settles a commissioned, live project makes its
+ * invoices and certificates due: the office and everyone on the sale hear it
+ * (once per project — the event's dedupe key). `balanceAfter` is the balance
+ * the written change leaves.
+ */
+function announceDocumentsReady(
+  actor: Profile,
+  { workOrder, ledger }: Extract<LoadedContract, { ok: true }>,
+  balanceAfter: number,
+) {
+  const project = workOrder.project;
+  if (!project) return;
+  const facts = (balanceDue: number): DocumentsFacts => ({
+    isCompleted: Boolean(project.is_completed),
+    cancellation: project.cancellation ?? null,
+    balanceDue,
+    handedOverOn: project.documents_handed_over_on ?? null,
+  });
+  const before = paymentSummary(withLedger(workOrder, ledger)).balanceDue;
+  if (!becameDocumentsReady(facts(before), facts(balanceAfter))) return;
+  notify(
+    documentsReadyEvent({
+      actorId: actor.id,
+      projectId: project.id,
+      coordinatorIds: workOrder.coordinators.map((member) => member.id),
+      clientName: workOrder.client_name,
+      planType: workOrder.plan_type,
+    }),
+  );
+}
+
+/**
  * Check a new entry against the ledger and store it. Shared by recording a
  * payment, KSEB fee or refund and by writing a balance off: the caps are the
  * same, so the two cannot drift apart.
@@ -100,6 +137,7 @@ async function addEntry(
   if (error) return fail(error);
 
   announce(actor, contract, entry);
+  announceDocumentsReady(actor, contract, allowed.data.balanceAfter);
   revalidateLedger(workOrder.id, workOrder.project?.id ?? null);
   return ok({ message: recordedMessage(entry, allowed.data.balanceAfter) });
 }
@@ -138,7 +176,7 @@ export async function updatePayment(
   _prev: PaymentFormState,
   formData: FormData,
 ): Promise<PaymentFormState> {
-  await requireAdmin();
+  const profile = await requireAdmin();
 
   const id = text(formData.get("id"));
   const existing = await paymentsRepository.byId(id);
@@ -166,6 +204,8 @@ export async function updatePayment(
   const { error } = await paymentsRepository.update(id, parsed.data);
   if (error) return fail(error);
 
+  // A corrected amount can settle the sale too.
+  announceDocumentsReady(profile, contract, allowed.data.balanceAfter);
   revalidateLedger(workOrder.id, workOrder.project?.id ?? null);
   return ok({ message: isWriteOff ? "Write-off updated." : "Payment updated." });
 }

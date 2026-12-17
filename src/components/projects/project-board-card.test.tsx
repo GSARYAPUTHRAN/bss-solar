@@ -177,3 +177,29 @@ describe("ProjectBoardCard — status", () => {
     );
   });
 });
+
+describe("ProjectBoardCard — days in stage", () => {
+  it("shows how long the project has been in its stage", () => {
+    render(card(projectListRow({ days_in_stage: 3 })));
+    expect(screen.getByText("3 days in stage")).toBeInTheDocument();
+  });
+
+  it("turns amber from a week and red from two", () => {
+    render(card(projectListRow({ days_in_stage: 8 })));
+    expect(screen.getByText("8 days in stage").closest("[data-slot=badge]")!.className).toMatch(
+      /amber/,
+    );
+  });
+
+  it("is red at two weeks", () => {
+    render(card(projectListRow({ days_in_stage: 14 })));
+    expect(screen.getByText("14 days in stage").closest("[data-slot=badge]")!.className).toMatch(
+      /red/,
+    );
+  });
+
+  it("says nothing on a commissioned or closed project (the view gives no count)", () => {
+    render(card(projectListRow({ days_in_stage: null, is_completed: true })));
+    expect(screen.queryByText(/in stage/i)).not.toBeInTheDocument();
+  });
+});

@@ -78,6 +78,29 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   dialog says so).
   The dashboard has a *Cancelled / Refunded* tile, and the lists filter on both.
 - **Project Tracker** — Kanban board (default view) plus a filterable list. Approving a work order creates an active project that auto-seeds the 9 KSEB/ANERT milestones with per-milestone status and notes. A solar sale approved with its KSEB feasibility date starts at *Material Dispatch*: the survey, KSEB registration and feasibility clearance steps are marked done, dated the feasibility day.
+- **Days in stage** — every live project shows how long it has been in its current stage
+  (IST calendar days since the database last restamped `projects.stage_entered_at`): a chip
+  on the board card, "· 12 days" after the stage in the list plus a sortable *In stage*
+  column, and "In this stage for 12 days" on the current milestone ("Waiting for handover ·
+  12 days" for a custom plan). Amber from **7 days**, red from **14**. Nothing is counted
+  once the project is commissioned, cancelled or refunded.
+- **Plant equipment** — the office records the plant's **panel and inverter brands** on the
+  project page (suggestions are the owner's brand lists in `lib/domain/equipment.ts`, empty
+  until the owner sends them, plus every brand already on record; a brand typed in another
+  case is stored in the recorded spelling). Everyone on the sale reads them. **A solar plant
+  cannot be commissioned without both** — when only the last step is left, *Complete Next
+  Milestone* opens a dialog that asks for the two brands and commissions the plant in one go,
+  and the database refuses it too ("Record the panel and inverter brands before
+  commissioning"). A custom plan may carry either or neither; plants commissioned before
+  this rule keep working without them. Once recorded on a commissioned plant a brand can be
+  corrected, not cleared.
+- **Invoices & certificates handover** — once a plant is commissioned (a custom plan handed
+  over) **and fully paid**, the project page says *Ready to hand over*, the office and every
+  coordinator on the sale get a one-time "Documents ready to hand over" notification, and the
+  dashboard counts it under *Documents to hand over* (the list filter
+  `?documents=pending`). The office marks the day it was done (never a future day) with an
+  optional note; everyone on the sale is told, and a mistaken record can be undone. Nothing
+  is due on a cancelled or refunded project.
 - **Payments ledger** — the booking advance (with its own method, date and reference), then
   **any number of dated entries** against a project, each with its method (cash, UPI, bank
   transfer, cheque, loan disbursement…) and reference. An entry is one of: a **contract
@@ -117,7 +140,8 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   `/notifications` inbox, live updates over Supabase Realtime, and **browser push** to phones
   and PCs (new work order, approval, payment recorded, ticket raised / assigned / rescheduled /
   started / completed, feasibility expiring or expired, incentive set or paid, being added to
-  a sale, a project cancelled, refunded or reinstated). Supervisors and the client's
+  a sale, a project cancelled, refunded or reinstated, its documents ready to hand over or
+  handed over). Supervisors and the client's
   coordinators hear how each service ticket moves. Being taken off a sale appears in the bell and the
   inbox only — it sends no push. Each person gets only what concerns them — every
   coordinator on a shared sale, never someone who is not on it. On iPhone, push works once
@@ -319,6 +343,7 @@ public/brand/                  # Official logo assets from bsssolar.com
 | Work Orders | Everything + delete (one, or in bulk from *Find duplicates*) | Create/read/update, approve, change who shares a sale, **+ delete** (one, or in bulk)¹ | Create + read/**edit** the sales they are on (details, not amounts or status after approval); add partners to their own *pending* order | — |
 | Projects | Everything + delete | Read/update all, approve, cancel / refund / reinstate, **+ delete**¹ | Read the sales they are on (a cancelled or refunded one stays visible, read-only) | — |
 | Project Milestones | Update | Update | Read their sales' | — |
+| Plant equipment & documents handover | Record / correct brands, mark / undo the handover | Same | Read their sales' | — |
 | Payments ledger | Record/edit + delete, write off a balance | Record/edit, write off a balance, **+ delete**¹ | Read their sales' | — |
 | Feasibility | Set | Set | Enter it on the work orders they log or are on; read-only once the office has reviewed the order (they may still add a missing one) | — |
 | Incentives | Set, record / edit / remove instalments, delete an incentive | Same, **delete an incentive**¹ | Read **their own** only, never a partner's | — |

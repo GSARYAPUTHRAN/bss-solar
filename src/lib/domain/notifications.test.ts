@@ -124,6 +124,23 @@ const EVENTS: { [K in EmittedNotificationType]: EventOf<K> } = {
     clientName: "Anil Kumar",
     previous: "refunded",
   },
+  "project.documents_ready": {
+    type: "project.documents_ready",
+    actorId: "admin-1",
+    coordinatorIds: ["coord-1"],
+    projectId: "pr-1",
+    clientName: "Anil Kumar",
+    planType: "solar",
+  },
+  "project.documents_handed_over": {
+    type: "project.documents_handed_over",
+    actorId: "admin-1",
+    actorName: "Office",
+    coordinatorIds: ["coord-1"],
+    projectId: "pr-1",
+    clientName: "Anil Kumar",
+    handedOverOn: "2026-12-15",
+  },
   "payment.recorded": {
     type: "payment.recorded",
     actorId: "admin-1",
@@ -248,6 +265,7 @@ const VARIANTS: NotificationEvent[] = [
   { ...EVENTS["project.cancelled"], cancellation: "refunded", remarks: null },
   { ...EVENTS["project.cancelled"], remarks: "x".repeat(500) },
   { ...EVENTS["project.reinstated"], previous: "cancelled" },
+  { ...EVENTS["project.documents_ready"], planType: "custom" },
   { ...EVENTS["payment.recorded"], projectId: null, balanceDue: 0 },
   { ...EVENTS["payment.recorded"], balanceDue: -100 },
   { ...EVENTS["payment.recorded"], balanceDue: 0, cancellation: "cancelled" },
@@ -421,6 +439,8 @@ describe("audienceFor", () => {
     ["project.commissioned", office(["coord-1"])],
     ["project.cancelled", office(["coord-1"])],
     ["project.reinstated", office(["coord-1"])],
+    ["project.documents_ready", office(["coord-1"])],
+    ["project.documents_handed_over", office(["coord-1"])],
     ["payment.recorded", only(["coord-1"])],
     ["incentive.updated", only(["coord-1"])],
     ["incentive.paid", only(["coord-1"])],
@@ -468,6 +488,11 @@ describe("audienceFor", () => {
       "project.commissioned": { ...EVENTS["project.commissioned"], coordinatorIds: TEAM },
       "project.cancelled": { ...EVENTS["project.cancelled"], coordinatorIds: TEAM },
       "project.reinstated": { ...EVENTS["project.reinstated"], coordinatorIds: TEAM },
+      "project.documents_ready": { ...EVENTS["project.documents_ready"], coordinatorIds: TEAM },
+      "project.documents_handed_over": {
+        ...EVENTS["project.documents_handed_over"],
+        coordinatorIds: TEAM,
+      },
       "payment.recorded": { ...EVENTS["payment.recorded"], coordinatorIds: TEAM },
       "feasibility.expiring": { ...EVENTS["feasibility.expiring"], coordinatorIds: TEAM },
       "feasibility.expired": { ...EVENTS["feasibility.expired"], coordinatorIds: TEAM },
@@ -483,6 +508,8 @@ describe("audienceFor", () => {
       "project.commissioned": true,
       "project.cancelled": true,
       "project.reinstated": true,
+      "project.documents_ready": true,
+      "project.documents_handed_over": true,
       "payment.recorded": false,
       "feasibility.expiring": true,
       "feasibility.expired": true,
@@ -651,10 +678,11 @@ describe("describe — invariants for every event", () => {
     for (const event of VARIANTS) expect(describeEvent(event)).toEqual(describeEvent(event));
   });
 
-  it("dedupes only the scheduled feasibility alerts", () => {
+  it("dedupes only the scheduled feasibility alerts and the once-per-project documents reminder", () => {
     for (const event of VARIANTS) {
-      const scheduled = event.type.startsWith("feasibility.");
-      if (scheduled) expect(describeEvent(event).dedupeKey).toEqual(expect.any(String));
+      const once =
+        event.type.startsWith("feasibility.") || event.type === "project.documents_ready";
+      if (once) expect(describeEvent(event).dedupeKey).toEqual(expect.any(String));
       else expect(describeEvent(event).dedupeKey).toBeNull();
     }
   });
@@ -739,6 +767,44 @@ describe("describe — content per type", () => {
     expect(describeEvent({ ...EVENTS["project.cancelled"], remarks }).body).toBe(
       `Anil Kumar — ${remarks}`,
     );
+  });
+
+  it("project.documents_ready is keyed on the project, so it is sent once per project", () => {
+    expect(describeEvent(EVENTS["project.documents_ready"])).toEqual({
+      title: "Documents ready to hand over",
+      body: "Anil Kumar — commissioned and fully paid. Hand over every invoice and certificate.",
+      link: "/projects/pr-1",
+      dedupeKey: "project.documents_ready:pr-1",
+    });
+    expect(
+      describeEvent({ ...EVENTS["project.documents_ready"], planType: "custom" }).body,
+    ).toBe("Anil Kumar — handed over and fully paid. Hand over every invoice and certificate.");
+    // The same project from another path (a payment, a milestone) shares the key.
+    expect(
+      describeEvent({ ...EVENTS["project.documents_ready"], actorId: null }).dedupeKey,
+    ).toBe("project.documents_ready:pr-1");
+  });
+
+  it("project.documents_handed_over says when and who", () => {
+    expect(describeEvent(EVENTS["project.documents_handed_over"])).toEqual({
+      title: "Documents handed over",
+      body: `Anil Kumar — invoices and certificates handed over on ${formatDate("2026-12-15")} (by Office)`,
+      link: "/projects/pr-1",
+      dedupeKey: null,
+    });
+  });
+
+  it("catalogues the documents events as pushed project events", () => {
+    expect(NOTIFICATION_TYPES["project.documents_ready"]).toEqual({
+      label: "Documents ready to hand over",
+      push: true,
+      category: "project",
+    });
+    expect(NOTIFICATION_TYPES["project.documents_handed_over"]).toEqual({
+      label: "Documents handed over",
+      push: true,
+      category: "project",
+    });
   });
 
   it("project.reinstated says what it was", () => {

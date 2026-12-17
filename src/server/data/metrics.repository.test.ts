@@ -59,6 +59,7 @@ describe("metricsRepository.dashboard", () => {
       outstandingAmount: 120000,
       feasibilityExpiring: 1,
       feasibilityExpired: 4,
+      documentsPending: 1,
       incentivePending: 17500,
       cancelledProjects: 3,
       refundedProjects: 2,

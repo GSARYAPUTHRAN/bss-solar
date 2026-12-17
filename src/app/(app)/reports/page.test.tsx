@@ -45,6 +45,7 @@ const METRICS: DashboardMetrics = {
   outstandingAmount: 120000,
   feasibilityExpiring: 1,
   feasibilityExpired: 4,
+  documentsPending: 5,
   incentivePending: 17500,
   cancelledProjects: 3,
   refundedProjects: 2,

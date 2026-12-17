@@ -21,6 +21,7 @@ import type { PlanType, ProjectListRow } from "@/lib/types";
  * URL filter names/values are shared with other pages (dashboard tiles link to
  * them): /projects?view=list&feasibility=expiring|expired|not_set
  * &financing=loan|self&incentive=pending|partly_paid|paid&status=…&plan=solar|custom
+ * &documents=pending
  *
  * A project is active, commissioned (or handed over), cancelled, or refunded.
  * Cancelled and refunded projects leave the active and commissioned counts and
@@ -36,6 +37,8 @@ export const PROJECT_SORT_COLUMNS = [
   "balance_due",
   "feasibility_days_left",
   "incentive_total",
+  // Days in the current stage (none once commissioned or cancelled: last).
+  "days_in_stage",
 ] as const;
 export type ProjectSortColumn = (typeof PROJECT_SORT_COLUMNS)[number];
 
@@ -86,6 +89,14 @@ export type FeasibilityFilter = (typeof FEASIBILITY_FILTERS)[number];
 export const INCENTIVE_FILTERS = ["pending", "partly_paid", "paid"] as const;
 export type IncentiveFilter = (typeof INCENTIVE_FILTERS)[number];
 
+/**
+ * `pending`: commissioned (a custom plan handed over), live and fully paid,
+ * with the invoices and certificates not handed over yet — the view's
+ * `documents_pending`.
+ */
+export const DOCUMENTS_FILTERS = ["pending"] as const;
+export type DocumentsFilter = (typeof DOCUMENTS_FILTERS)[number];
+
 /** Every list filter the projects page reads from the URL. */
 export const PROJECT_LIST_FILTER_KEYS = [
   "status",
@@ -95,6 +106,7 @@ export const PROJECT_LIST_FILTER_KEYS = [
   "feasibility",
   "incentive",
   "plan",
+  "documents",
 ];
 
 function oneOf<T extends string>(values: readonly T[]) {
@@ -106,6 +118,25 @@ export const isProjectStatusFilter = oneOf(PROJECT_STATUS_FILTERS);
 export const isFeasibilityFilter = oneOf(FEASIBILITY_FILTERS);
 export const isIncentiveFilter = oneOf(INCENTIVE_FILTERS);
 export const isPlanFilter = oneOf(PLAN_FILTERS);
+export const isDocumentsFilter = oneOf(DOCUMENTS_FILTERS);
+
+export const DOCUMENTS_FILTER_LABELS: Record<DocumentsFilter, string> = {
+  pending: "Documents to hand over",
+};
+
+/**
+ * The documents filter as a row predicate — the client-side twin of the
+ * repository's `documents_pending = true`.
+ */
+export function matchesDocumentsFilter(
+  row: Pick<ProjectListRow, "documents_pending">,
+  filter: DocumentsFilter,
+): boolean {
+  switch (filter) {
+    case "pending":
+      return row.documents_pending === true;
+  }
+}
 
 export const FEASIBILITY_FILTER_LABELS: Record<FeasibilityFilter, string> = {
   expiring: `Expiring (≤ ${FEASIBILITY_WARNING_DAYS} days)`,

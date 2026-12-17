@@ -56,7 +56,8 @@ const SELECT = `id, coordinator_id, client_name, client_phone, address,
     coordinator_id, sort_order, created_at,
     profile:profiles!work_order_coordinators_coordinator_id_fkey(id, full_name)
   ),
-  projects(id, current_stage, is_completed, completed_at, cancellation, cancelled_on, cancellation_remarks)`;
+  projects(id, current_stage, is_completed, completed_at, cancellation, cancelled_on, cancellation_remarks,
+    documents_handed_over_on)`;
 
 /**
  * The linked project as the work order's page sees it: where it is, and — once
@@ -64,7 +65,12 @@ const SELECT = `id, coordinator_id, client_name, client_phone, address,
  * on the order it came from).
  */
 export type WorkOrderProject = NonNullable<WorkOrder["project"]> &
-  Partial<Pick<Project, "completed_at" | "cancelled_on" | "cancellation_remarks">>;
+  Partial<
+    Pick<
+      Project,
+      "completed_at" | "cancelled_on" | "cancellation_remarks" | "documents_handed_over_on"
+    >
+  >;
 
 /** A work order with its coordinators and (richer) project. A `WorkOrder` still. */
 export type WorkOrderDetail = Omit<WorkOrder, "project"> & {
