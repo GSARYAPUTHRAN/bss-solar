@@ -60,7 +60,8 @@ export function RoleSwitcher({ role, roles }: { role: UserRole; roles: readonly 
             className="h-10 gap-1.5 px-2.5 md:h-9"
             aria-label={`Working as ${label}. Switch role`}
           >
-            <Repeat className="size-4 text-muted-foreground" aria-hidden />
+            {/* Left out below 400px: a 360px phone has no room for it beside the bell. */}
+            <Repeat className="size-4 text-muted-foreground max-[400px]:hidden" aria-hidden />
             <span className="hidden text-muted-foreground lg:inline">Working as</span>
             <span className="font-medium sm:hidden">{SHORT_LABELS[role]}</span>
             <span className="hidden font-medium sm:inline">{label}</span>
