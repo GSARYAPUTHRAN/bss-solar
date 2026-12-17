@@ -85,6 +85,23 @@ describe("who raises what", () => {
     expect(await screen.findByRole("option", { name: "Anand Kumar — 3kW" })).toBeInTheDocument();
   });
 
+  it("with no engineer on the team, points the office to add one — and tells a supervisor to ask the office", async () => {
+    vi.mocked(profilesRepository.serviceEngineers).mockResolvedValue([]);
+    vi.mocked(projectsRepository.options).mockResolvedValue([]);
+    const { unmount } = render(await NewTicketPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getByRole("link", { name: /add engineer/i })).toHaveAttribute("href", "/team/new");
+    unmount();
+
+    // /team/new is the office's: a supervisor would be bounced back to the tickets.
+    as("supervisor");
+    render(await NewTicketPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.queryByRole("link", { name: /add engineer/i })).not.toBeInTheDocument();
+    expect(
+      screen.getByText("No service engineers yet. Ask the office to add one to the team."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /create ticket/i })).toBeDisabled();
+  });
+
   it("a coordinator raises a request for their client: no engineer, no date, a complaint required", async () => {
     as("coordinator");
     render(await NewTicketPage({ searchParams: Promise.resolve({ project_id: "p1" }) }));

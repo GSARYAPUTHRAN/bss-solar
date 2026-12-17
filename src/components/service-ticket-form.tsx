@@ -77,10 +77,13 @@ function defaultMppt(t: ServiceTicket): MpptReading[] {
 export function ServiceTicketForm({
   ticket,
   engineers,
+  canAddEngineer = false,
 }: {
   ticket: ServiceTicket;
-  /** Assignable service engineers (office edits only). */
+  /** Assignable service engineers. */
   engineers: ServiceEngineer[];
+  /** The viewer may add an engineer to the team when there is none (the office). */
+  canAddEngineer?: boolean;
 }) {
   const [spv, setSpv] = useState<SpvStringReading[]>(defaultSpvStrings(ticket));
   const [mppt, setMppt] = useState<MpptReading[]>(defaultMppt(ticket));
@@ -165,6 +168,7 @@ export function ServiceTicketForm({
               engineers={engineers}
               defaultValue={ticket.assigned_to}
               current={ticket.assignee}
+              canAddEngineer={canAddEngineer}
             />
             <p className="text-xs text-muted-foreground">
               Required while the ticket is open. Reassigning an open ticket

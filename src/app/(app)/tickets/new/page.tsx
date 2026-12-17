@@ -102,7 +102,11 @@ export default async function NewTicketPage({
                 : undefined
             }
           >
-            <EngineerPicker engineers={engineers} required />
+            <EngineerPicker
+              engineers={engineers}
+              required
+              canAddEngineer={isOfficeRole(profile.role)}
+            />
           </FormField>
 
           <FormField
