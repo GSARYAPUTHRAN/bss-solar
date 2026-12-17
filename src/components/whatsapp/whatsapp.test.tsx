@@ -16,7 +16,7 @@ const STEP: ClientUpdateLink = {
   label: "Material Dispatch (Panels & Structure) complete",
   href: "https://wa.me/919847011111?text=Dispatched",
 };
-const NO_MOBILE = "The client's phone number on file is not a mobile number, so WhatsApp cannot reach it.";
+const NO_MOBILE = "Could not read a mobile number from the client's phone, so WhatsApp cannot be opened.";
 
 describe("WhatsAppClientMenu", () => {
   it("lists the messages in order, each opening the chat in a new tab", async () => {
