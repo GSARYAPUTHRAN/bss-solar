@@ -574,9 +574,19 @@ Then make sure the team's accounts exist, **Check file**, and bulk-import. See
   notification bell and inbox, the bulk import (including *Check file*), the office's
   deletes (a sale from its work order or project page, a project, a ledger entry, an
   incentive, team members — and who is offered Delete on which row), *Find duplicates*
-  (on a desktop and a 360px phone), and the commissioned-but-unpaid dashboard KPI. Every
-  spec owns the data it changes — it deletes only what it created — so the suite can be
-  re-run without resetting the database.
+  (on a desktop and a 360px phone), the commissioned-but-unpaid dashboard KPI, and the
+  team-feedback flows: the supervisor's service desk (every ticket with its age, assign
+  and move, no delete), coordinators following and raising their clients' tickets (and
+  the bell it rings), a solar sale from its required KSEB feasibility date through
+  approval at Material Dispatch, the board's days-in-stage chip, commissioning with the
+  panel and inverter brands (and the ticket filters by brand), to the invoices and
+  certificates handover and its WhatsApp message. Every spec owns the data it changes —
+  it deletes only what it created — so the suite can be re-run without resetting the
+  database.
+- The **integration** suite counts some seed rows exactly (the one sale Rahul and Priya
+  share, the people who can own a sale), so it expects a freshly seeded stack: after an
+  E2E run against the same local Supabase, `npx supabase db reset` before
+  `npm run test:integration`. (CI runs the two suites on separate stacks.)
 
 > `E2E_PORT=3711 npm run test:e2e` runs the suite on another port if 3100 is taken.
 - CI (`.github/workflows/ci.yml`) runs all of the above on every PR. See
