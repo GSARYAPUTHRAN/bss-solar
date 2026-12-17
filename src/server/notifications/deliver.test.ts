@@ -91,11 +91,25 @@ const expiring: EventOf<"feasibility.expiring"> = {
   type: "feasibility.expiring",
   actorId: null,
   coordinatorIds: ["coord-1"],
+  workOrderId: "wo-1",
   projectId: "pr-1",
   clientName: "Anil Kumar",
   daysLeft: 7,
   validUntil: "2026-01-31",
   threshold: 7,
+};
+
+/** Three days left: urgent — it stays on screen. */
+const lastDays: EventOf<"feasibility.expiring"> = { ...expiring, daysLeft: 3, threshold: 3 };
+
+const expired: EventOf<"feasibility.expired"> = {
+  type: "feasibility.expired",
+  actorId: null,
+  coordinatorIds: ["coord-1"],
+  workOrderId: "wo-1",
+  projectId: null,
+  clientName: "Anil Kumar",
+  validUntil: "2026-01-31",
 };
 
 let consoleError: MockInstance<typeof console.error>;
@@ -203,7 +217,7 @@ describe("deliver — recipients and rows", () => {
     const { store, written } = fakeStore();
     await deliver(expiring, { store, push: null });
     expect(written).toHaveLength(4);
-    for (const row of written) expect(row.dedupe_key).toBe("feasibility.expiring:pr-1:2026-01-31:d7");
+    for (const row of written) expect(row.dedupe_key).toBe("feasibility.expiring:wo-1:2026-01-31:d7");
   });
 
   it("propagates storage failures (notify() is the layer that swallows)", async () => {
@@ -246,13 +260,45 @@ describe("deliver — push", () => {
       title: message.title,
       body: message.body,
       url: "/projects/pr-1",
-      tag: "feasibility.expiring:pr-1:2026-01-31:d7",
+      tag: "feasibility.expiring:wo-1:2026-01-31:d7",
     });
     expect(send.mock.calls[0][2].vapidDetails).toEqual({
       subject: PUSH.subject,
       publicKey: PUSH.publicKey,
       privateKey: PUSH.privateKey,
     });
+  });
+
+  it("marks an urgent alert's push urgent — the last days and the expiry", async () => {
+    for (const event of [lastDays, expired]) {
+      const { store } = fakeStore({ subscriptions: { "coord-1": [sub("coord-1")] } });
+      const send = okSender();
+      await deliver(event, { store, push: PUSH, send });
+      const message = describeEvent(event);
+      expect(JSON.parse(send.mock.calls[0][1])).toEqual({
+        title: message.title,
+        body: message.body,
+        url: message.link,
+        tag: message.dedupeKey,
+        urgent: true,
+      });
+    }
+  });
+
+  it("sends a pending work order's alert to the work order", async () => {
+    const { store } = fakeStore({ subscriptions: { "coord-1": [sub("coord-1")] } });
+    const send = okSender();
+    await deliver(expired, { store, push: PUSH, send });
+    expect(JSON.parse(send.mock.calls[0][1]).url).toBe("/work-orders/wo-1");
+  });
+
+  it("leaves every other push without the urgent flag", async () => {
+    for (const event of [expiring, approved]) {
+      const { store } = fakeStore({ subscriptions: { "coord-1": [sub("coord-1")] } });
+      const send = okSender();
+      await deliver(event, { store, push: PUSH, send });
+      expect(JSON.parse(send.mock.calls[0][1])).not.toHaveProperty("urgent");
+    }
   });
 
   it("does not tag one-off notifications (each one shows on the device)", async () => {
@@ -264,7 +310,7 @@ describe("deliver — push", () => {
 
   it("does not re-buzz recipients whose alert was already in the inbox", async () => {
     const { store, written } = fakeStore({
-      existing: ["admin-1|feasibility.expiring:pr-1:2026-01-31:d7", "coord-1|feasibility.expiring:pr-1:2026-01-31:d7"],
+      existing: ["admin-1|feasibility.expiring:wo-1:2026-01-31:d7", "coord-1|feasibility.expiring:wo-1:2026-01-31:d7"],
       subscriptions: {
         "admin-1": [sub("admin-1")],
         "admin-2": [sub("admin-2")],
@@ -286,7 +332,7 @@ describe("deliver — push", () => {
 
   it("skips push entirely when every row was a duplicate", async () => {
     const { store } = fakeStore({
-      existing: [...OFFICE, "coord-1"].map((id) => `${id}|feasibility.expiring:pr-1:2026-01-31:d7`),
+      existing: [...OFFICE, "coord-1"].map((id) => `${id}|feasibility.expiring:wo-1:2026-01-31:d7`),
     });
     const send = okSender();
     const report = await deliver(expiring, { store, push: PUSH, send });

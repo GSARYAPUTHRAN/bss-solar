@@ -126,6 +126,11 @@ self.addEventListener("push", (event) => {
     options.tag = tag;
     options.renotify = true;
   }
+  if (payload.urgent === true) {
+    // An urgent alert (a feasibility about to expire) stays on screen until
+    // the person taps or dismisses it.
+    options.requireInteraction = true;
+  }
 
   event.waitUntil(self.registration.showNotification(title, options));
 });

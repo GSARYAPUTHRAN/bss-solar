@@ -393,16 +393,15 @@ describe("delivering a scheduled alert", () => {
   };
 
   it("is not sent again after the user clears it with Clear read", async () => {
-    // The daily cron's renewal alert, for Sneha alone (no office recipients).
+    // The daily cron's "expired" alert, for Sneha alone (no office recipients).
     const event: NotificationEvent = {
-      type: "feasibility.extended",
+      type: "feasibility.expired",
       actorId: null,
       coordinatorIds: [USERS.sneha.id],
+      workOrderId: randomUUID(),
       projectId: randomUUID(),
       clientName: `Dedupe ${uniqueTag()}`,
-      renewals: 1,
       validUntil: "2026-11-09",
-      extensionCost: 1000,
     };
     const store = { ...serviceRoleStore(), officeIds: async () => [] };
     const send = vi.fn<PushSender>().mockResolvedValue({ statusCode: 201 });
