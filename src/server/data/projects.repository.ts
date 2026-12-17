@@ -397,11 +397,9 @@ export const projectsRepository = {
         query = query.eq("financing_type", financing);
       }
 
-      // Only an active project has a running clock to expire or to be missing,
-      // and a custom plan has no feasibility date to miss; renewal fees BSS has
-      // borne stay with a project after it is commissioned or cancelled, so
-      // "extended" includes those (it drills down from the dashboard's
-      // extension-cost total, which counts every project).
+      // Only an active project has a running clock to be expiring, expired or
+      // missing, and a custom plan has no feasibility date to miss. Days-left
+      // goes negative once the deadline has passed (KSEB never renews it).
       if (isFeasibilityFilter(feasibility)) {
         if (feasibility === "expiring") {
           query = query
@@ -410,7 +408,12 @@ export const projectsRepository = {
             .gte("feasibility_days_left", 0)
             .lte("feasibility_days_left", FEASIBILITY_WARNING_DAYS);
         }
-        if (feasibility === "extended") query = query.gt("feasibility_renewals", 0);
+        if (feasibility === "expired") {
+          query = query
+            .eq("is_completed", false)
+            .is("cancellation", null)
+            .lt("feasibility_days_left", 0);
+        }
         if (feasibility === "not_set") {
           query = query
             .eq("is_completed", false)

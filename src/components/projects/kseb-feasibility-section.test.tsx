@@ -67,6 +67,7 @@ describe("KsebFeasibilitySection", () => {
     expect(screen.queryByText("Renewals")).not.toBeInTheDocument();
     expect(screen.queryByText(/extension cost/i)).not.toBeInTheDocument();
     expect(screen.getByText(/is not renewed — commission the plant before the deadline/)).toBeInTheDocument();
+    expect(screen.getByText(/the date comes with the work order/i)).toBeInTheDocument();
   });
 
   it("says how long ago a live project's feasibility expired", () => {

@@ -122,7 +122,7 @@ export function KsebFeasibilitySection({
         <p className="mt-2 text-xs text-muted-foreground">
           KSEB feasibility is valid for {KSEB_FEES.feasibilityValidityDays} days
           and is not renewed — commission the plant before the deadline. The
-          date is captured automatically when
+          date comes with the work order; without one, it is captured when
           “{STAGE_LABELS[FEASIBILITY_CAPTURE_STAGE]}” is completed.
         </p>
       </div>

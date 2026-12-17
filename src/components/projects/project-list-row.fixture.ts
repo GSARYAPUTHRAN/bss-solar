@@ -65,6 +65,7 @@ export function projectListRow(overrides: Partial<ProjectListRow> = {}): Project
     kseb_fees_by_office: 0,
     amount_received: 20000,
     balance_due: 175000,
+    feasibility_expired: false,
     ...overrides,
   };
 }

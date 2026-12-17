@@ -3,6 +3,10 @@ import { ADVANCE_WITHOUT_AMOUNT_ERROR } from "@/lib/domain/advance";
 import { CAPACITY_PROBLEM } from "@/lib/domain/capacity";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
 import {
+  FEASIBILITY_LOCKED_ERROR,
+  FEASIBILITY_REQUIRED_ERROR,
+} from "@/lib/domain/work-order-feasibility";
+import {
   CONTRACT_TERMS_LOCKED_ERROR,
   PLAN_CHOICE_ERROR,
   PLAN_FIXED_ERROR,
@@ -30,6 +34,7 @@ const VALID = {
   notes: "",
   financing_type: "loan",
   loan_bank_name: "State Bank of India",
+  feasibility_date: "2026-09-20",
 };
 
 function errorOf(result: { ok: boolean } & ({ error: string } | { data: unknown })) {
@@ -57,6 +62,7 @@ describe("parseWorkOrderForm", () => {
         kseb_section: "Vytilla",
         financing_type: "loan",
         loan_bank_name: "State Bank of India",
+        feasibility_date: "2026-09-20",
       },
     });
   });
@@ -456,6 +462,89 @@ describe("parseWorkOrderForm", () => {
           lockedTerms: { ...stored, advance_paid_on: "2026-12-31" },
         });
         expect(res.ok && res.data.advance_paid_on).toBe("2026-12-31");
+      });
+    });
+  });
+
+  describe("the KSEB feasibility date", () => {
+    const { feasibility_date: _date, ...NO_DATE } = VALID;
+    void _date;
+    const dateOf = (fields: Record<string, string>, options = {}) => {
+      const res = parseWorkOrderForm(form(fields), TODAY, options);
+      return res.ok ? res.data.feasibility_date : `error: ${res.error}`;
+    };
+
+    it("takes a day that has happened — today at the latest, even before the order", () => {
+      expect(dateOf({ ...VALID, feasibility_date: TODAY })).toBe(TODAY);
+      expect(dateOf({ ...VALID, feasibility_date: "2026-08-01" })).toBe("2026-08-01");
+    });
+
+    it("refuses a day in the future, or one that is not a date", () => {
+      expect(dateOf({ ...VALID, feasibility_date: "2026-10-11" })).toBe(
+        "error: Feasibility date cannot be in the future.",
+      );
+      expect(dateOf({ ...VALID, feasibility_date: "2026-02-30" })).toBe(
+        "error: Feasibility date must be a valid date.",
+      );
+    });
+
+    it("is required for a new solar plant — blank or missing", () => {
+      for (const fields of [NO_DATE, { ...VALID, feasibility_date: "  " }]) {
+        expect(dateOf(fields, { requireFeasibilityDate: true })).toBe(
+          `error: ${FEASIBILITY_REQUIRED_ERROR}`,
+        );
+      }
+    });
+
+    it("is optional otherwise: blank clears it", () => {
+      expect(dateOf({ ...VALID, feasibility_date: "" })).toBeNull();
+      expect(
+        dateOf({ ...VALID, feasibility_date: "" }, { previousFeasibilityDate: "2026-09-01" }),
+      ).toBeNull();
+    });
+
+    it("keeps the stored date when an edit posts none", () => {
+      expect(dateOf(NO_DATE, { previousFeasibilityDate: "2026-09-01" })).toBe("2026-09-01");
+      expect(dateOf(NO_DATE)).toBeNull();
+    });
+
+    it("is dropped for a custom plan, which has no KSEB process — never required", () => {
+      const custom = { ...VALID, plan_type: "custom", plant_capacity: "Inverter + panel" };
+      expect(dateOf(custom)).toBeNull();
+      expect(dateOf({ ...custom, feasibility_date: "" }, { requireFeasibilityDate: true })).toBeNull();
+      // A future or broken date is not even looked at.
+      expect(dateOf({ ...custom, feasibility_date: "2999-01-01" })).toBeNull();
+    });
+
+    describe("when locked (a coordinator, once the office has reviewed the order)", () => {
+      const LOCKED = { feasibilityDateLocked: true, previousFeasibilityDate: "2026-09-01" };
+
+      it("keeps the stored date when the form leaves it out, or posts it unchanged", () => {
+        expect(dateOf(NO_DATE, LOCKED)).toBe("2026-09-01");
+        expect(dateOf({ ...VALID, feasibility_date: "2026-09-01" }, LOCKED)).toBe("2026-09-01");
+      });
+
+      it("refuses a change, or clearing it, and says to ask the office", () => {
+        for (const date of ["2026-09-02", ""]) {
+          expect(dateOf({ ...VALID, feasibility_date: date }, LOCKED)).toBe(
+            `error: ${FEASIBILITY_LOCKED_ERROR}`,
+          );
+        }
+      });
+
+      it("refuses a switch to a custom plan, which would clear it", () => {
+        expect(
+          dateOf({ ...NO_DATE, plan_type: "custom", plant_capacity: "1 panel" }, {
+            ...LOCKED,
+            previousPlan: "solar",
+          }),
+        ).toBe(`error: ${FEASIBILITY_LOCKED_ERROR}`);
+      });
+
+      it("does not judge the stored date by today's rules", () => {
+        expect(
+          dateOf(NO_DATE, { feasibilityDateLocked: true, previousFeasibilityDate: "2026-12-31" }),
+        ).toBe("2026-12-31");
       });
     });
   });

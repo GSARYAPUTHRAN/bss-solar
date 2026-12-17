@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  FEASIBILITY_FILTERS,
   PROJECT_STATUS_FILTERS,
   matchesCoordinator,
   matchesFeasibilityFilter,
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
-  type FeasibilityFilter,
   type IncentiveFilter,
 } from "@/lib/domain/project-list";
 import type { PageParams } from "@/lib/pagination";
@@ -112,6 +112,8 @@ function passes(row: Row, [op, col, ...args]: Call): boolean {
       return value != null && (value as number) > (args[0] as number);
     case "gte":
       return value != null && (value as number) >= (args[0] as number);
+    case "lt":
+      return value != null && (value as number) < (args[0] as number);
     case "lte":
       return value != null && (value as number) <= (args[0] as number);
     case "contains":
@@ -144,7 +146,6 @@ function listRow(id: string, over: Partial<ProjectListRow> = {}): ProjectListRow
     balance_due: 0,
     feasibility_date: null,
     feasibility_days_left: null,
-    feasibility_renewals: 0,
     coordinator_ids: [RAVI],
     incentive_count: 0,
     incentive_unpaid_count: 0,
@@ -165,18 +166,18 @@ const ROWS: ProjectListRow[] = [
   listRow("active-clock", {
     feasibility_date: "2026-09-25",
     feasibility_days_left: 3,
-    feasibility_renewals: 0,
     coordinator_ids: [RAVI, ABHIJITH],
   }),
   listRow("active-far", { feasibility_date: "2026-10-05", feasibility_days_left: 25 }),
-  listRow("active-extended", {
+  // Past its deadline: KSEB never renews a feasibility.
+  listRow("active-expired", {
     feasibility_date: "2026-08-01",
-    feasibility_days_left: 20,
-    feasibility_renewals: 1,
+    feasibility_days_left: -40,
+    feasibility_expired: true,
   }),
   listRow("done-paid", { is_completed: true }),
   listRow("done-unpaid", { is_completed: true, balance_due: 40000, coordinator_ids: [ABHIJITH] }),
-  listRow("done-extended", { is_completed: true, feasibility_date: "2026-01-01", feasibility_renewals: 2 }),
+  listRow("done-late", { is_completed: true, feasibility_date: "2026-01-01" }),
   listRow("cancelled", { cancellation: "cancelled", cancelled_on: "2026-10-01", balance_due: 15000 }),
   listRow("refunded", {
     cancellation: "refunded",
@@ -184,7 +185,6 @@ const ROWS: ProjectListRow[] = [
     feasibility_date: "2026-08-01",
     // The view leaves days-left null once a project is cancelled.
     feasibility_days_left: null,
-    feasibility_renewals: 1,
     coordinator_ids: [RAVI, MANOHAR],
   }),
   listRow("refunded-after-commissioning", {
@@ -256,7 +256,7 @@ describe("projectsRepository.page — filters agree with the row predicates", ()
     ]);
   });
 
-  it.each(["expiring", "extended", "not_set"] as FeasibilityFilter[])(
+  it.each(FEASIBILITY_FILTERS)(
     "feasibility=%s",
     async (feasibility) => {
       expect(idsOf(await filtered({ feasibility }))).toEqual(
@@ -270,8 +270,14 @@ describe("projectsRepository.page — filters agree with the row predicates", ()
     expect(notSet).not.toContain("custom");
     expect(notSet).not.toContain("cancelled");
     expect(notSet).toContain("active");
-    // Renewals BSS bore stay visible after the clock stopped.
-    expect(idsOf(await filtered({ feasibility: "extended" }))).toContain("refunded");
+    // Only a live project is expired: commissioning or a refund stops the clock.
+    expect(idsOf(await filtered({ feasibility: "expired" }))).toEqual(["active-expired"]);
+    expect(idsOf(await filtered({ feasibility: "expiring" }))).toEqual(["active-clock"]);
+  });
+
+  it("ignores the old 'extended' filter instead of failing the page", async () => {
+    await projectsRepository.page(params({ feasibility: "extended" }));
+    expect(filtersOf()).toEqual([]);
   });
 
   it("coordinator matches any member of the sale, not only the first", async () => {

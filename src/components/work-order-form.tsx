@@ -16,6 +16,7 @@ import {
 } from "@/components/work-orders/coordinators-field";
 import { AdvanceDetailsFields } from "@/components/work-orders/advance-details-fields";
 import { ContractTermsFields } from "@/components/work-orders/contract-terms-fields";
+import { FeasibilityDateField } from "@/components/work-orders/feasibility-date-field";
 import { FinancingFields } from "@/components/work-orders/financing-fields";
 import { PlanFields } from "@/components/work-orders/plan-fields";
 import { TOUCH_INPUT } from "@/components/work-orders/touch";
@@ -40,6 +41,11 @@ const OFFICE_TEAM_HINT =
  * The plan (solar plant or custom plan) is chosen here while the order has no
  * project; after that it is fixed and only shown.
  *
+ * A solar plant's KSEB feasibility date sits in the KSEB block: required when
+ * the order is logged (KSEB's 30 days start there), optional on an edit, and
+ * read-only for a coordinator once the office has reviewed the order
+ * (`feasibilityLocked`).
+ *
  * Only the booking advance is captured here — what was collected and, optionally,
  * how and when (those follow the advance's lock); every later collection is an
  * entry in the payments ledger on the project. Rules the browser can check
@@ -52,6 +58,7 @@ export function WorkOrderForm({
   workOrder,
   team,
   contractTermsLocked = false,
+  feasibilityLocked = false,
   error,
   cancelHref,
   submitLabel,
@@ -66,6 +73,8 @@ export function WorkOrderForm({
   };
   /** Show the total cost and advance read-only (see `canEditContractTerms`). */
   contractTermsLocked?: boolean;
+  /** Show the feasibility date read-only (see `feasibilityDateLocked`). */
+  feasibilityLocked?: boolean;
   error?: string;
   cancelHref: string;
   submitLabel: string;
@@ -160,6 +169,13 @@ export function WorkOrderForm({
             className={TOUCH_INPUT}
           />
         </FormField>
+        <FeasibilityDateField
+          defaultValue={wo?.feasibility_date}
+          defaultPlan={wo?.plan_type ?? "solar"}
+          today={todayISO()}
+          required={!wo}
+          locked={feasibilityLocked}
+        />
       </FormGrid>
 
       <FinancingFields

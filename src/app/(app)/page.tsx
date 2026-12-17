@@ -11,7 +11,7 @@ import {
   IndianRupee,
   ArrowRight,
   CalendarClock,
-  Repeat,
+  CalendarX,
   HandCoins,
 } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
@@ -132,24 +132,23 @@ export default async function DashboardPage() {
           hint="Balance due on commissioned plants"
           href="/projects?view=list&status=payment_pending"
         />
-        {/* Commission inside the validity, or BSS pays the next ₹1,000 renewal. */}
+        {/* KSEB never renews a feasibility: commission before the deadline. */}
         <StatCard
           label="Feasibility Expiring"
           value={metrics.feasibilityExpiring}
           icon={CalendarClock}
-          accent={ACCENT.red}
-          hint={`Validity ends within ${FEASIBILITY_WARNING_DAYS} days`}
+          accent={ACCENT.amber}
+          hint={`Deadline within ${FEASIBILITY_WARNING_DAYS} days`}
           href="/projects?view=list&feasibility=expiring"
         />
-        {/* Every project, commissioned ones too: a renewal fee stays a cost
-            after the clock stops, and the "extended" filter lists the same set. */}
+        {/* Live projects past the deadline: the office needs a fresh feasibility. */}
         <StatCard
-          label="Feasibility Extension Cost"
-          value={formatCurrency(metrics.feasibilityExtensionCost)}
-          icon={Repeat}
-          accent={ACCENT.amber}
-          hint="Renewal fees borne by BSS"
-          href="/projects?view=list&feasibility=extended"
+          label="Feasibility Expired"
+          value={metrics.feasibilityExpired}
+          icon={CalendarX}
+          accent={ACCENT.red}
+          hint="Past the 30-day deadline, not commissioned"
+          href="/projects?view=list&feasibility=expired"
         />
         <StatCard
           label="Incentives Pending"

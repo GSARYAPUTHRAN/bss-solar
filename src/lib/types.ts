@@ -129,6 +129,11 @@ export interface WorkOrderDetails {
   kseb_section: string | null;
   financing_type: FinancingType;
   loan_bank_name: string | null;
+  /**
+   * Date KSEB issued the feasibility (solar only): valid 30 days, never renewed.
+   * Kept equal to the project's by the database.
+   */
+  feasibility_date: string | null;
 }
 
 export interface WorkOrder extends WorkOrderDetails {
@@ -268,6 +273,12 @@ export interface WorkOrderListRow extends WorkOrderDetails, LedgerAggregates {
   /** The linked project's state; null while live or before approval. */
   cancellation: ProjectCancellation | null;
   cancelled_on: string | null;
+  /**
+   * Days to the feasibility deadline (negative once passed) while the clock
+   * runs: a pending order, or an approved one with a live project. Null
+   * otherwise, and without a date.
+   */
+  feasibility_days_left: number | null;
 }
 
 export interface TicketListRow {
@@ -378,6 +389,8 @@ export interface ProjectListRow extends LedgerAggregates {
   incentive_unpaid_count: number;
   incentive_unpaid_coordinator_ids: string[];
   incentive_paid_coordinator_ids: string[];
+  /** A live project past its feasibility deadline (2026-12-17). */
+  feasibility_expired: boolean | null;
 }
 
 export interface ProjectMilestone {
