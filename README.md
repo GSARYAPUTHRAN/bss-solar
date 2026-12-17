@@ -156,6 +156,8 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   with one-tap call / Google Maps links and the plant's panel and inverter brands. Each ticket
   shows its **age** — how long it has been open (amber after a day, red after three), or how
   long it took to close — and the service desk can filter the list by panel and inverter brand.
+- **Service-only plants** — plants BSS services but did not install (or installed before
+  the app). See [Service-only plants](#service-only-plants).
 - **Notifications** — a bell with an unread badge and a small panel on every page, a full
   `/notifications` inbox, live updates over Supabase Realtime, and **browser push** to phones
   and PCs (new work order, approval, payment recorded, ticket raised / assigned / rescheduled /
@@ -218,7 +220,9 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   completed per engineer and in total for a month or all time (routine / ad-hoc, charges
   billed), what each engineer has open, in progress and overdue now, a 12-month trend,
   **complaints by brand** (ad-hoc tickets per commissioned plant, for each panel and inverter
-  brand) and the list of visits, with a CSV download.
+  brand) and the list of visits, with a CSV download. The completed visits are split between
+  **BSS projects** and **service-only plants**; the CSV has each visit's consumer number and
+  kind of site. Complaints by brand stay BSS projects only.
 - **Scalable lists** — every list paginates, filters, sorts and searches **server-side** (URL-driven) via RLS-respecting Postgres views, so they hold up at large data volumes.
 - **Search by consumer number and phone** — every search box (work orders, projects list and
   board, service tickets for the desk and coordinators, an engineer's worklist) finds a client
@@ -232,6 +236,38 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   *Raise a ticket for "…"*; an engineer's search on *Active* offers *Search all tickets*.
 - **Installable app** — a web manifest and icons, so field staff can add it to their home screen.
 - **Light / dark theme** — system-aware with a toggle; preference persists.
+
+## Service-only plants
+
+Some clients call BSS to service a plant another installer put up, or one BSS installed
+before the app. These are **service-only plants**: recorded once, and found by name, phone or
+consumer number on every call after that. They are never BSS projects, so the sales
+pipeline, incentives and the *complaints by brand* rate leave them out.
+
+- **Who** — the service desk (the office and supervisors) records, edits and raises tickets
+  for them. Coordinators and service engineers never see the list (an engineer still gets the
+  site details of a ticket assigned to them). Deleting a plant recorded by mistake is for
+  the roles that delete (`DELETE_ROLES`), only while it has no tickets, and it is logged in
+  [the deletion log](#the-deletion-log).
+- **Where** — the office has a *BSS projects | Service-only plants* tab bar on *Projects*;
+  supervisors have *Service-only plants* in their menu (`/projects/service-plants`). Each
+  plant has a page with its details, a map link, who installed it, and every ticket with
+  what was reported, found and done.
+- **Raising a ticket** — the new-ticket form has one **site picker** for every viewer: search
+  a client's name, phone or consumer number (typed any which way). The desk sees BSS
+  projects and service-only plants; a coordinator only their own projects. Picking a site
+  that already has an open ticket shows a warning with a link to it. For a plant not on the
+  list, *Plant not installed by BSS — record it* opens the plant's fields in the same form:
+  the plant is recorded, then the ticket (ad-hoc by default). A consumer number that belongs
+  to a live BSS project, or to another plant, is refused with the name of that site.
+- **Moving a ticket** — *Move to another site* on a ticket (the desk) puts right a wrong pick,
+  or brings the tickets of two records of one plant together before the extra record is
+  deleted.
+- **Notifications** — a plant's ticket notifies the engineer, the office and the supervisors;
+  a plant has no sale, so no coordinator is told.
+- **Renaming** — the name is one constant, `SERVICE_PLANTS_TITLE` in
+  `src/lib/domain/service-plant.ts` (the tab, the menu entry and the page title), plus this
+  section.
 
 ## Getting Started
 
