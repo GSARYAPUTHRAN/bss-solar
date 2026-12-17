@@ -15,7 +15,10 @@ export interface PushMessage {
   body: string | null;
   /** In-app path opened when the notification is tapped. */
   url: string;
-  /** Collapses repeats of the same alert on the device. */
+  /**
+   * A newer push with the same tag replaces the one still on the device — one
+   * sale's feasibility countdown shows as a single notice.
+   */
   tag?: string;
   /** Keep it on screen until the person acts on it (`requireInteraction`). */
   urgent?: true;

@@ -1168,6 +1168,7 @@ describe("describe — content per type", () => {
       body: `Anil Kumar · deadline ${formatDate("2026-01-31")}. KSEB will not renew it.`,
       link: "/projects/pr-1",
       dedupeKey: "feasibility.expiring:wo-1:2026-01-31:d10",
+      pushTag: "feasibility:wo-1",
     });
     expect(describeEvent({ ...base, daysLeft: 1, threshold: 1 }).title).toBe(
       "Feasibility expires in 1 day — finish Anil Kumar's plant",
@@ -1184,8 +1185,28 @@ describe("describe — content per type", () => {
       body: `Anil Kumar · deadline ${formatDate("2026-01-31")}. KSEB will not renew it.`,
       link: "/projects/pr-1",
       dedupeKey: "feasibility.expired:wo-1:2026-01-31",
+      pushTag: "feasibility:wo-1",
       urgent: true,
     });
+  });
+
+  it("tags every feasibility push of one sale alike — each step replaces the last on the device", () => {
+    const expiring = EVENTS["feasibility.expiring"];
+    const tags = new Set([
+      describeEvent(expiring).pushTag,
+      describeEvent({ ...expiring, daysLeft: 3, threshold: 3 }).pushTag,
+      describeEvent({ ...expiring, daysLeft: 0, threshold: 0 }).pushTag,
+      describeEvent({ ...expiring, validUntil: "2026-03-02" }).pushTag,
+      describeEvent({ ...expiring, projectId: null }).pushTag,
+      describeEvent(EVENTS["feasibility.expired"]).pushTag,
+    ]);
+    expect(tags).toEqual(new Set(["feasibility:wo-1"]));
+    expect(describeEvent({ ...expiring, workOrderId: "wo-2" }).pushTag).toBe("feasibility:wo-2");
+    // Nothing else sets one: the dedupe key (or nothing) tags it.
+    for (const event of VARIANTS) {
+      if (event.type.startsWith("feasibility.")) continue;
+      expect(describeEvent(event)).not.toHaveProperty("pushTag");
+    }
   });
 
   it("links a pending work order's alert to the work order, a project's to the project", () => {

@@ -415,6 +415,14 @@ export interface NotificationMessage {
    */
   dedupeKey: string | null;
   /**
+   * The push's tag when it is not the dedupe key: a newer push with the same
+   * tag replaces the one still on the device. The feasibility ladder gives
+   * every step of one sale the same tag (its dedupe keys differ per step), so
+   * today's "expires in 2 days" takes the place of yesterday's "3 days" instead
+   * of piling up beside it.
+   */
+  pushTag?: string;
+  /**
    * Present (and true) only for an alert that must not slip by: its push stays
    * on screen until the person acts on it (`requireInteraction`).
    */
@@ -723,6 +731,7 @@ export function describe(event: NotificationEvent): NotificationMessage {
         // the feasibility date, the new deadline's alerts must not collide with
         // the old one's rows in UNIQUE (recipient_id, dedupe_key).
         dedupeKey: `feasibility.expiring:${event.workOrderId}:${event.validUntil}:d${event.threshold}`,
+        pushTag: feasibilityPushTag(event),
         ...(event.daysLeft <= FEASIBILITY_URGENT_DAYS ? { urgent: true as const } : {}),
       };
     case "feasibility.expired":
@@ -731,6 +740,7 @@ export function describe(event: NotificationEvent): NotificationMessage {
         body: feasibilityBody(event),
         link: feasibilityLink(event),
         dedupeKey: `feasibility.expired:${event.workOrderId}:${event.validUntil}`,
+        pushTag: feasibilityPushTag(event),
         urgent: true,
       };
   }
@@ -743,6 +753,11 @@ type FeasibilityEvent = Extract<
 
 function feasibilityBody(event: FeasibilityEvent): string {
   return `${event.clientName} · deadline ${formatDate(event.validUntil)}. KSEB will not renew it.`;
+}
+
+/** One per sale: each day's step replaces the last one on the device. */
+function feasibilityPushTag(event: FeasibilityEvent): string {
+  return `feasibility:${event.workOrderId}`;
 }
 
 /** The project once there is one; the work order while it waits for approval. */
