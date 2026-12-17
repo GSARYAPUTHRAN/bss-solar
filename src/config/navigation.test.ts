@@ -6,9 +6,11 @@ const ALL_ROLES: UserRole[] = ["coordinator", "service_engineer", "supervisor", 
 const hrefsFor = (role: UserRole) => navForRole(role).map((m) => m.href);
 
 describe("navForRole", () => {
-  it("gives admins every module but the supervisor's own way into the services report", () => {
+  it("gives admins every module but the supervisor's own ways into the services report and the plants", () => {
     expect(hrefsFor("admin")).toEqual(
-      MODULES.filter((m) => m.href !== "/reports/services").map((m) => m.href),
+      MODULES.filter(
+        (m) => m.href !== "/reports/services" && m.href !== "/projects/service-plants",
+      ).map((m) => m.href),
     );
     expect(hrefsFor("admin")).toEqual([
       "/",
@@ -36,12 +38,23 @@ describe("navForRole", () => {
     expect(hrefsFor("coordinator")).toEqual(["/work-orders", "/projects", "/tickets"]);
   });
 
-  it("gives supervisors the service tickets and the services report — nothing else", () => {
-    expect(hrefsFor("supervisor")).toEqual(["/tickets", "/reports/services"]);
+  it("gives supervisors the service tickets, the services report and the service-only plants — nothing else", () => {
+    expect(hrefsFor("supervisor")).toEqual([
+      "/tickets",
+      "/reports/services",
+      "/projects/service-plants",
+    ]);
     expect(navForRole("supervisor").map((m) => m.label)).toEqual([
       "Service Tickets",
       "Service report",
+      "Service-only plants",
     ]);
+  });
+
+  it("never offers coordinators or engineers the service-only plants", () => {
+    for (const role of ["coordinator", "service_engineer"] as const) {
+      expect(hrefsFor(role)).not.toContain("/projects/service-plants");
+    }
   });
 
   it("restricts service engineers to their service tickets", () => {

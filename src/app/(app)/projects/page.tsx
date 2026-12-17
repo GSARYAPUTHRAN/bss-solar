@@ -5,6 +5,7 @@ import { Page, PageHeader } from "@/components/layout";
 import { ProjectsBoard } from "@/components/projects-board";
 import { ProjectsTable } from "@/components/projects-table";
 import { ProjectsTabs } from "@/components/projects-tabs";
+import { ProjectsSectionNav } from "@/components/projects/projects-section-nav";
 import {
   CoordinatorIncentiveSummary,
   OfficeIncentiveSummary,
@@ -48,6 +49,9 @@ export default async function ProjectsPage({
         title="Project Tracker"
         description={`KSEB / ANERT installation pipeline${isOffice ? "" : " — sales you logged or share"}. Track milestones on the board, or browse every project in the list.`}
       />
+
+      {/* The office also services plants BSS did not install. */}
+      {isOffice && <ProjectsSectionNav current="projects" />}
 
       {incentives &&
         (isOffice ? (

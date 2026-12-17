@@ -3,6 +3,7 @@ import {
   isServiceEngineerRole,
   isSupervisorRole,
 } from "@/lib/domain/role";
+import { SERVICE_PLANTS_PATH, SERVICE_PLANTS_TITLE } from "@/lib/domain/service-plant";
 import type { UserRole } from "@/lib/types";
 
 /** Icon keys are resolved to components client-side (see nav-icons.tsx). */
@@ -12,6 +13,7 @@ export type NavIcon =
   | "work-orders"
   | "projects"
   | "tickets"
+  | "plants"
   | "team"
   | "onboarding";
 
@@ -69,6 +71,14 @@ export const MODULES: ModuleNav[] = [
     href: "/reports/services",
     label: "Service report",
     icon: "reports",
+    roles: ["supervisor"],
+  },
+  {
+    // The plants BSS services but did not install. The office reaches them
+    // from a tab on Projects; supervisors, who have no Projects, from here.
+    href: SERVICE_PLANTS_PATH,
+    label: SERVICE_PLANTS_TITLE,
+    icon: "plants",
     roles: ["supervisor"],
   },
   {
