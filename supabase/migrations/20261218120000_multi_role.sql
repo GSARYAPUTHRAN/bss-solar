@@ -4,9 +4,10 @@
 -- 1. profiles.roles: the roles a person HOLDS. profiles.role stays the role
 --    they are working in now — every policy, guard and page keeps reading it,
 --    so it is what they may do and see. Backfilled as {role}. Checks: at least
---    one role; the role worked in is held; an office role (admin, superadmin)
---    is held alone — coordinator, supervisor and service engineer combine;
---    the Super Admin holds that role alone and always works in it.
+--    one role and no NULL among them; the role worked in is held; an office
+--    role (admin, superadmin) is held alone — coordinator, supervisor and
+--    service engineer combine; the Super Admin holds that role alone and
+--    always works in it.
 --    canonical_roles() / ranked_role() order a set: superadmin, admin,
 --    coordinator, supervisor, service engineer.
 --
@@ -33,7 +34,11 @@
 --    and team guards, set_work_order_coordinators, the importer), who may
 --    hold a ticket, whose profile supervisors and coordinators read as an
 --    engineer, whom an Admin may delete. The directories keep their shape and
---    return each person's highest-ranked role.
+--    return each person's highest-ranked role. The checks made as a sale or a
+--    ticket is given to someone lock that person's profile row (FOR SHARE),
+--    so an office edit taking the role away at the same moment either waits
+--    for the assignment (and the guard then refuses the edit) or the
+--    assignment waits for the edit (and is refused) — never both.
 --
 -- 5. Tickets follow the role worked in: the engineer's own tickets are read
 --    through the assignment only while working as an engineer
@@ -41,7 +46,11 @@
 --    engineer sees, as a coordinator, the tickets of their own clients only.
 --
 -- Expand-only: the previous build writes `role` alone (the tidy rule above)
--- and reads the directories in the same shape. Idempotent; safe to re-run.
+-- and reads the directories in the same shape. Idempotent, but
+-- 20261218120100 and 20261218120200 redefine guard_service_ticket() and
+-- service_tickets_list after it: re-run it only followed by those two, in
+-- order. Its service_tickets_list is skipped once the view has their columns
+-- (a CREATE OR REPLACE VIEW with fewer columns is refused).
 -- ============================================================================
 
 begin;
@@ -71,9 +80,17 @@ begin
     alter table public.profiles add constraint profiles_roles_not_empty
       check (cardinality(roles) >= 1);
   end if;
+  -- IS TRUE: `role = any (roles)` is NULL — which a CHECK lets through — when
+  -- roles holds a NULL.
   if not exists (select 1 from pg_constraint where conname = 'profiles_role_is_held') then
     alter table public.profiles add constraint profiles_role_is_held
-      check (role = any (roles));
+      check ((role = any (roles)) is true);
+  end if;
+  -- No NULL among the roles. The guard below drops them; this holds without it
+  -- (a write with the triggers off).
+  if not exists (select 1 from pg_constraint where conname = 'profiles_roles_no_nulls') then
+    alter table public.profiles add constraint profiles_roles_no_nulls
+      check (array_position(roles, null) is null);
   end if;
   if not exists (select 1 from pg_constraint where conname = 'profiles_office_role_alone') then
     alter table public.profiles add constraint profiles_office_role_alone
@@ -287,11 +304,14 @@ create or replace function public.guard_work_order_owner()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if tg_op = 'INSERT' or new.coordinator_id is distinct from old.coordinator_id then
-    if not exists (
-      select 1 from profiles
-      where id = new.coordinator_id
-        and roles && '{coordinator,admin,superadmin}'::user_role[]
-    ) then
+    -- FOR SHARE: an office edit taking the owner's role away waits for this
+    -- sale, or this sale waits for the edit and then finds the role gone —
+    -- never both.
+    perform 1 from profiles
+     where id = new.coordinator_id
+       and roles && '{coordinator,admin,superadmin}'::user_role[]
+       for share;
+    if not found then
       raise exception 'A work order can only be owned by a coordinator or office staff'
         using errcode = '23514';
     end if;
@@ -316,12 +336,15 @@ begin
     raise exception 'Add or remove a coordinator instead of changing one'
       using errcode = '23514';
   end if;
-  if tg_op = 'INSERT' and not exists (
-    select 1 from profiles
-    where id = new.coordinator_id and roles && '{coordinator,admin,superadmin}'::user_role[]
-  ) then
-    raise exception 'A work order can only be owned by a coordinator or office staff'
-      using errcode = '23514';
+  if tg_op = 'INSERT' then
+    -- FOR SHARE, as in guard_work_order_owner().
+    perform 1 from profiles
+     where id = new.coordinator_id and roles && '{coordinator,admin,superadmin}'::user_role[]
+       for share;
+    if not found then
+      raise exception 'A work order can only be owned by a coordinator or office staff'
+        using errcode = '23514';
+    end if;
   end if;
   return new;
 end;
@@ -394,6 +417,12 @@ begin
     raise exception 'A sale can have at most % coordinators', max_sale_coordinators()
       using errcode = '22023';
   end if;
+
+  -- Everyone on the team as it will be is locked FOR SHARE (in id order, so
+  -- two calls never deadlock): an office edit taking away the role that lets
+  -- them share a sale waits for this change, or this change waits for it and
+  -- reads the roles left below.
+  perform 1 from profiles p where p.id = any (v_after) order by p.id for share;
 
   select string_agg(coalesce(p.full_name, u.x::text), ', ' order by u.ord) into v_problem
   from unnest(v_after) with ordinality u(x, ord)
@@ -506,15 +535,18 @@ create or replace function public.guard_service_ticket()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   -- (a) Only a service engineer can hold a ticket: someone who HOLDS the role,
-  --     whichever of their roles they are working in.
+  --     whichever of their roles they are working in. FOR SHARE: an office
+  --     edit taking the role away waits for this ticket, or this ticket waits
+  --     for the edit and then finds the role gone — never both.
   if new.assigned_to is not null
-     and (tg_op = 'INSERT' or new.assigned_to is distinct from old.assigned_to)
-     and not exists (
-       select 1 from profiles
-       where id = new.assigned_to and 'service_engineer' = any (roles)
-     ) then
-    raise exception 'A service ticket can only be assigned to a service engineer'
-      using errcode = '23514';
+     and (tg_op = 'INSERT' or new.assigned_to is distinct from old.assigned_to) then
+    perform 1 from profiles
+     where id = new.assigned_to and 'service_engineer' = any (roles)
+       for share;
+    if not found then
+      raise exception 'A service ticket can only be assigned to a service engineer'
+        using errcode = '23514';
+    end if;
   end if;
 
   -- (b) Field staff move the status; the rest of the sheet belongs to those who
@@ -619,39 +651,50 @@ create policy ticket_select on public.service_tickets for select using (
 
 -- A DEFINER view: it reads the base tables as its owner, so the WHERE clause
 -- is the access rule (ticket_select's, plus the supervisor) — keep the two in
--- step. Signed-in users only.
-create or replace view public.service_tickets_list
-with (security_invoker = false) as
-select
-  t.id, t.ticket_no, t.ticket_type, t.status, t.scheduled_date, t.service_date,
-  t.total, t.created_at, t.project_id,
-  wo.client_name,
-  t.assigned_to,
-  eng.full_name as assignee_name,
-  -- 2026-12-17
-  t.updated_at,
-  t.closed_at,
-  t.created_by,
-  creator.full_name as created_by_name,
-  wo.client_phone,
-  wo.address,
-  wo.plant_capacity,
-  wo.consumer_number,
-  wo.kseb_section,
-  pr.panel_brand,
-  pr.inverter_brand
-from service_tickets t
-left join projects pr on pr.id = t.project_id
-left join work_orders wo on wo.id = pr.work_order_id
-left join profiles eng on eng.id = t.assigned_to
-left join profiles creator on creator.id = t.created_by
-where (select is_admin())
-   or (select is_supervisor())
-   or (t.assigned_to = (select auth.uid()) and (select is_service_engineer()))
-   or t.project_id in (select my_project_ids());
+-- step. Signed-in users only. Left alone once 20261218120200 has appended the
+-- site columns (re-running this file after it: that file's view is the one in
+-- force, with the same rule).
+do $$
+begin
+  if not exists (
+    select 1 from pg_attribute
+    where attrelid = to_regclass('public.service_tickets_list')
+      and attname = 'service_plant_id' and not attisdropped
+  ) then
+    create or replace view public.service_tickets_list
+    with (security_invoker = false) as
+    select
+      t.id, t.ticket_no, t.ticket_type, t.status, t.scheduled_date, t.service_date,
+      t.total, t.created_at, t.project_id,
+      wo.client_name,
+      t.assigned_to,
+      eng.full_name as assignee_name,
+      -- 2026-12-17
+      t.updated_at,
+      t.closed_at,
+      t.created_by,
+      creator.full_name as created_by_name,
+      wo.client_phone,
+      wo.address,
+      wo.plant_capacity,
+      wo.consumer_number,
+      wo.kseb_section,
+      pr.panel_brand,
+      pr.inverter_brand
+    from service_tickets t
+    left join projects pr on pr.id = t.project_id
+    left join work_orders wo on wo.id = pr.work_order_id
+    left join profiles eng on eng.id = t.assigned_to
+    left join profiles creator on creator.id = t.created_by
+    where (select is_admin())
+       or (select is_supervisor())
+       or (t.assigned_to = (select auth.uid()) and (select is_service_engineer()))
+       or t.project_id in (select my_project_ids());
 
-revoke all on public.service_tickets_list from anon, authenticated, service_role;
-grant select on public.service_tickets_list to authenticated;
+    revoke all on public.service_tickets_list from anon, authenticated, service_role;
+    grant select on public.service_tickets_list to authenticated;
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 5. The importer: coordinators by the roles they hold
@@ -705,11 +748,14 @@ begin
   if p_rows is null or jsonb_typeof(p_rows) <> 'array' then
     raise exception 'p_rows must be a JSON array' using errcode = '22023';
   end if;
-  if not exists (
-    select 1 from profiles
-    where id = p_default_coordinator
-      and roles && '{coordinator,admin,superadmin}'::user_role[]
-  ) then
+  -- The people a batch names are locked FOR SHARE as they are checked (see
+  -- set_work_order_coordinators()): an office edit taking their role away
+  -- waits for the import, or the import waits for it and reads the roles left.
+  perform 1 from profiles
+   where id = p_default_coordinator
+     and roles && '{coordinator,admin,superadmin}'::user_role[]
+     for share;
+  if not found then
     raise exception 'The default coordinator must be a coordinator or office account'
       using errcode = '22023';
   end if;
@@ -736,6 +782,7 @@ begin
         if cardinality(v_ids) <> (select count(distinct u.x) from unnest(v_ids) as u(x)) then
           raise exception 'A coordinator is listed twice';
         end if;
+        perform 1 from profiles p where p.id = any (v_ids) order by p.id for share;
         select string_agg(coalesce(p.full_name, u.x::text), ', ' order by u.ord) into v_problem
         from unnest(v_ids) with ordinality u(x, ord)
         left join profiles p on p.id = u.x
@@ -752,7 +799,8 @@ begin
           from auth.users u
           join profiles p on p.id = u.id
           where lower(u.email) = v_email
-            and p.roles && '{coordinator,admin,superadmin}'::user_role[];
+            and p.roles && '{coordinator,admin,superadmin}'::user_role[]
+          for share of p;
           if v_ids is null then
             raise exception 'coordinator_email "%" is not a coordinator or office account', v_email;
           end if;

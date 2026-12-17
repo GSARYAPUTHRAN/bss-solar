@@ -78,9 +78,10 @@ alter default privileges in schema public
 -- ============ PROFILES (extends auth.users) ============
 -- `roles` are the roles a person HOLDS; `role` is the one they are working in
 -- now — every policy, guard and page reads it, so it is what they may do and
--- see. At least one role; the role worked in is held; an office role (admin,
--- superadmin) is held alone — coordinator, supervisor and service engineer
--- combine; the Super Admin holds that role alone and always works in it.
+-- see. At least one role, and no NULL among them; the role worked in is held;
+-- an office role (admin, superadmin) is held alone — coordinator, supervisor
+-- and service engineer combine; the Super Admin holds that role alone and
+-- always works in it.
 -- guard_profile_role() keeps the roles once each, in rank order.
 create table profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -90,7 +91,8 @@ create table profiles (
   roles user_role[] not null default '{coordinator}',
   created_at timestamptz not null default now(),
   constraint profiles_roles_not_empty check (cardinality(roles) >= 1),
-  constraint profiles_role_is_held check (role = any (roles)),
+  constraint profiles_roles_no_nulls check (array_position(roles, null) is null),
+  constraint profiles_role_is_held check ((role = any (roles)) is true),
   constraint profiles_office_role_alone
     check (not (roles && '{admin,superadmin}'::user_role[]) or cardinality(roles) = 1),
   constraint profiles_superadmin_alone
@@ -1491,11 +1493,14 @@ create or replace function guard_work_order_owner()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if tg_op = 'INSERT' or new.coordinator_id is distinct from old.coordinator_id then
-    if not exists (
-      select 1 from profiles
-      where id = new.coordinator_id
-        and roles && '{coordinator,admin,superadmin}'::user_role[]
-    ) then
+    -- FOR SHARE: an office edit taking the owner's role away waits for this
+    -- sale, or this sale waits for the edit and then finds the role gone —
+    -- never both.
+    perform 1 from profiles
+     where id = new.coordinator_id
+       and roles && '{coordinator,admin,superadmin}'::user_role[]
+       for share;
+    if not found then
       raise exception 'A work order can only be owned by a coordinator or office staff'
         using errcode = '23514';
     end if;
@@ -1612,12 +1617,15 @@ begin
     raise exception 'Add or remove a coordinator instead of changing one'
       using errcode = '23514';
   end if;
-  if tg_op = 'INSERT' and not exists (
-    select 1 from profiles
-    where id = new.coordinator_id and roles && '{coordinator,admin,superadmin}'::user_role[]
-  ) then
-    raise exception 'A work order can only be owned by a coordinator or office staff'
-      using errcode = '23514';
+  if tg_op = 'INSERT' then
+    -- FOR SHARE, as in guard_work_order_owner().
+    perform 1 from profiles
+     where id = new.coordinator_id and roles && '{coordinator,admin,superadmin}'::user_role[]
+       for share;
+    if not found then
+      raise exception 'A work order can only be owned by a coordinator or office staff'
+        using errcode = '23514';
+    end if;
   end if;
   return new;
 end;
@@ -2149,15 +2157,18 @@ create or replace function guard_service_ticket()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   -- (a) Only a service engineer can hold a ticket: someone who HOLDS the role,
-  --     whichever of their roles they are working in.
+  --     whichever of their roles they are working in. FOR SHARE: an office
+  --     edit taking the role away waits for this ticket, or this ticket waits
+  --     for the edit and then finds the role gone — never both.
   if new.assigned_to is not null
-     and (tg_op = 'INSERT' or new.assigned_to is distinct from old.assigned_to)
-     and not exists (
-       select 1 from profiles
-       where id = new.assigned_to and 'service_engineer' = any (roles)
-     ) then
-    raise exception 'A service ticket can only be assigned to a service engineer'
-      using errcode = '23514';
+     and (tg_op = 'INSERT' or new.assigned_to is distinct from old.assigned_to) then
+    perform 1 from profiles
+     where id = new.assigned_to and 'service_engineer' = any (roles)
+       for share;
+    if not found then
+      raise exception 'A service ticket can only be assigned to a service engineer'
+        using errcode = '23514';
+    end if;
   end if;
 
   -- (b) Field staff move the status; the rest of the sheet — and which site
@@ -3124,6 +3135,12 @@ begin
       using errcode = '22023';
   end if;
 
+  -- Everyone on the team as it will be is locked FOR SHARE (in id order, so
+  -- two calls never deadlock): an office edit taking away the role that lets
+  -- them share a sale waits for this change, or this change waits for it and
+  -- reads the roles left below.
+  perform 1 from profiles p where p.id = any (v_after) order by p.id for share;
+
   select string_agg(coalesce(p.full_name, u.x::text), ', ' order by u.ord) into v_problem
   from unnest(v_after) with ordinality u(x, ord)
   left join profiles p on p.id = u.x
@@ -3514,11 +3531,14 @@ begin
   if p_rows is null or jsonb_typeof(p_rows) <> 'array' then
     raise exception 'p_rows must be a JSON array' using errcode = '22023';
   end if;
-  if not exists (
-    select 1 from profiles
-    where id = p_default_coordinator
-      and roles && '{coordinator,admin,superadmin}'::user_role[]
-  ) then
+  -- The people a batch names are locked FOR SHARE as they are checked (see
+  -- set_work_order_coordinators()): an office edit taking their role away
+  -- waits for the import, or the import waits for it and reads the roles left.
+  perform 1 from profiles
+   where id = p_default_coordinator
+     and roles && '{coordinator,admin,superadmin}'::user_role[]
+     for share;
+  if not found then
     raise exception 'The default coordinator must be a coordinator or office account'
       using errcode = '22023';
   end if;
@@ -3545,6 +3565,7 @@ begin
         if cardinality(v_ids) <> (select count(distinct u.x) from unnest(v_ids) as u(x)) then
           raise exception 'A coordinator is listed twice';
         end if;
+        perform 1 from profiles p where p.id = any (v_ids) order by p.id for share;
         select string_agg(coalesce(p.full_name, u.x::text), ', ' order by u.ord) into v_problem
         from unnest(v_ids) with ordinality u(x, ord)
         left join profiles p on p.id = u.x
@@ -3561,7 +3582,8 @@ begin
           from auth.users u
           join profiles p on p.id = u.id
           where lower(u.email) = v_email
-            and p.roles && '{coordinator,admin,superadmin}'::user_role[];
+            and p.roles && '{coordinator,admin,superadmin}'::user_role[]
+          for share of p;
           if v_ids is null then
             raise exception 'coordinator_email "%" is not a coordinator or office account', v_email;
           end if;

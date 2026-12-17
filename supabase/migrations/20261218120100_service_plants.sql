@@ -233,15 +233,18 @@ create or replace function public.guard_service_ticket()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   -- (a) Only a service engineer can hold a ticket: someone who HOLDS the role,
-  --     whichever of their roles they are working in.
+  --     whichever of their roles they are working in. FOR SHARE: an office
+  --     edit taking the role away waits for this ticket, or this ticket waits
+  --     for the edit and then finds the role gone — never both.
   if new.assigned_to is not null
-     and (tg_op = 'INSERT' or new.assigned_to is distinct from old.assigned_to)
-     and not exists (
-       select 1 from profiles
-       where id = new.assigned_to and 'service_engineer' = any (roles)
-     ) then
-    raise exception 'A service ticket can only be assigned to a service engineer'
-      using errcode = '23514';
+     and (tg_op = 'INSERT' or new.assigned_to is distinct from old.assigned_to) then
+    perform 1 from profiles
+     where id = new.assigned_to and 'service_engineer' = any (roles)
+       for share;
+    if not found then
+      raise exception 'A service ticket can only be assigned to a service engineer'
+        using errcode = '23514';
+    end if;
   end if;
 
   -- (b) Field staff move the status; the rest of the sheet — and which site
