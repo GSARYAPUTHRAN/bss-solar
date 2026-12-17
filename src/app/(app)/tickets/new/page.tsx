@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { FormSelect } from "@/components/form-select";
 import { EngineerPicker } from "@/components/tickets/engineer-picker";
+import { TOUCH_INPUT, TOUCH_SELECT } from "@/components/work-orders/touch";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
 import { CANCELLATION } from "@/lib/domain/cancellation";
 import { canManageTickets, isOfficeRole } from "@/lib/domain/role";
@@ -137,7 +138,8 @@ export default async function NewTicketPage({
 
 /**
  * A coordinator's request: which client, what kind of visit, and what is
- * wrong. The service desk assigns the engineer and the date.
+ * wrong. The service desk assigns the engineer and the date. Coordinators
+ * raise these on a phone, so every control is a 40px tap target there.
  */
 function RaiseRequestForm({
   projects,
@@ -166,6 +168,7 @@ function RaiseRequestForm({
             projectId={projectId}
             emptyHint="None of your clients has a project yet."
             required
+            selectClassName={TOUCH_SELECT}
           />
 
           <FormField label="Ticket type" htmlFor="ticket_type">
@@ -174,6 +177,7 @@ function RaiseRequestForm({
               name="ticket_type"
               defaultValue="adhoc"
               options={TICKET_TYPE_OPTIONS}
+              className={TOUCH_SELECT}
             />
           </FormField>
 
@@ -192,10 +196,14 @@ function RaiseRequestForm({
           </FormField>
 
           <FormActions>
-            <Button variant="outline" asChild>
+            <Button variant="outline" className={TOUCH_INPUT} asChild>
               <Link href={backHref}>Cancel</Link>
             </Button>
-            <SubmitButton loadingText="Raising…" disabled={projects.length === 0}>
+            <SubmitButton
+              loadingText="Raising…"
+              disabled={projects.length === 0}
+              className={TOUCH_INPUT}
+            >
               Raise ticket
             </SubmitButton>
           </FormActions>
@@ -210,11 +218,14 @@ function ProjectField({
   projectId,
   emptyHint,
   required = false,
+  selectClassName,
 }: {
   projects: ProjectOption[];
   projectId?: string;
   emptyHint: string;
   required?: boolean;
+  /** The picker's size (the coordinators' form is sized for a phone). */
+  selectClassName?: string;
 }) {
   return (
     <FormField
@@ -229,6 +240,7 @@ function ProjectField({
         defaultValue={projectId}
         placeholder="Select a project"
         required={required}
+        className={selectClassName}
         // plant_capacity is the plan label: a capacity, or what a custom
         // plan sold. A cancelled or refunded project says so.
         options={projects.map((p) => ({
