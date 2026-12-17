@@ -203,6 +203,9 @@ describe("BulkImportForm — which button was pressed", () => {
     setCsv(CSV);
     await user.click(screen.getByRole("button", { name: /check file/i }));
     await user.click(screen.getByRole("button", { name: /^import projects$/i }));
+    // React runs form actions one after another: the second is only called once
+    // the first has settled, which on a loaded machine is after the click returns.
+    await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
     expect(posted(0).get("intent")).toBe("check");
     expect(posted(1).get("intent")).toBe("import");
   });
