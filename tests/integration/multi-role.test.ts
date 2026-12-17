@@ -713,6 +713,14 @@ describe("checks on another person read the roles they hold", () => {
 describe("tickets follow the role worked in", () => {
   const visible = async (db: pg.Client, relation: string, ticketNo: string) =>
     allowed(await as(db, FAISAL, `select 1 from public.${relation} where ticket_no = $1`, [ticketNo])).rowCount;
+  // Every way an assigned ticket reaches its engineer: the table (RLS), the
+  // desk's list view and the worklist RPC (security definer, so it filters on
+  // its own).
+  const ASSIGNED_PATHS = ["service_tickets", "service_tickets_list", "engineer_tickets()"];
+  const worklist = async (db: pg.Client, who: string) =>
+    allowed(await as(db, who, "select ticket_no from public.engineer_tickets() order by ticket_no")).rows.map(
+      (r) => r.ticket_no as string,
+    );
 
   it("shows an engineer's assigned ticket only while they work as an engineer", async () => {
     await rolledBack(async (db) => {
@@ -721,23 +729,32 @@ describe("tickets follow the role worked in", () => {
         "insert into public.service_tickets (ticket_no, project_id, ticket_type, status, assigned_to) values ($1, $2, 'adhoc', 'scheduled', $3)",
         [`MR-${tag}`, FAISAL_PROJECT, VINEETH],
       );
-      for (const relation of ["service_tickets", "service_tickets_list"]) {
+      for (const relation of ASSIGNED_PATHS) {
         expect(await visible(db, relation, FAISAL_TICKET), relation).toBe(0);
+      }
+      for (const relation of ["service_tickets", "service_tickets_list"]) {
         expect(await visible(db, relation, `MR-${tag}`), relation).toBe(1);
       }
+      // Working as a coordinator, he has no worklist at all.
+      expect(await worklist(db, FAISAL)).toEqual([]);
       const asCoordinator = allowed(
         await as(db, FAISAL, "update public.service_tickets set status = 'in_progress' where ticket_no = $1", [FAISAL_TICKET]),
       );
       expect(asCoordinator.rowCount).toBe(0);
 
       allowed(await as(db, FAISAL, "select public.switch_role('service_engineer')"));
-      for (const relation of ["service_tickets", "service_tickets_list"]) {
+      for (const relation of ASSIGNED_PATHS) {
         expect(await visible(db, relation, FAISAL_TICKET), relation).toBe(1);
       }
+      // His worklist is his own job only — not the coordinator's ticket given to Vineeth.
+      expect(await worklist(db, FAISAL)).toEqual([FAISAL_TICKET]);
       const asEngineer = allowed(
         await as(db, FAISAL, "update public.service_tickets set status = 'in_progress' where ticket_no = $1", [FAISAL_TICKET]),
       );
       expect(asEngineer.rowCount).toBe(1);
+
+      allowed(await as(db, FAISAL, "select public.switch_role('coordinator')"));
+      expect(await worklist(db, FAISAL)).toEqual([]);
     });
   });
 
@@ -747,6 +764,7 @@ describe("tickets follow the role worked in", () => {
         await as(db, VINEETH, "select ticket_no from public.service_tickets_list where assigned_to = $1", [VINEETH]),
       );
       expect(mine.rows.map((r) => r.ticket_no)).toContain(OTHER_TICKET);
+      expect(await worklist(db, VINEETH)).toContain(OTHER_TICKET);
     });
   });
 });
