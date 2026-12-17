@@ -18,6 +18,7 @@ import { Separator } from "@/components/ui/separator";
 import { CoordinatorNames } from "@/components/coordinator-names";
 import {
   CancellationBadge,
+  FeasibilityBadge,
   FinancingBadge,
   PlanBadge,
   WorkOrderStatusBadge,
@@ -33,11 +34,12 @@ import { CoordinatorsDialog } from "@/components/work-orders/coordinators-dialog
 import { DeleteSaleButton } from "@/components/work-orders/delete-sale-button";
 import { KsebFeesEstimate } from "@/components/work-orders/kseb-fees-estimate";
 import { cn } from "@/lib/utils";
-import { formatDate } from "@/lib/format";
+import { formatDate, todayISO } from "@/lib/format";
 import { isSaleCoordinator, teamAuthority } from "@/lib/domain/coordinators";
 import { amount, ledgerTotals, withLedger } from "@/lib/domain/payment";
 import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
 import { linkedProjectNote } from "@/lib/domain/work-order-list";
+import { workOrderFeasibility } from "@/lib/domain/work-order-feasibility";
 
 export const metadata = { title: "Work Order" };
 
@@ -76,6 +78,8 @@ export default async function WorkOrderDetailPage({
   const totals = ledgerTotals(payments);
   const paymentSource = withLedger(wo, payments);
   const projectNote = project ? linkedProjectNote(project, wo.plan_type) : null;
+  // The clock runs from the sale: before approval too, until commissioning.
+  const feasibility = workOrderFeasibility(wo, todayISO());
 
   return (
     <Page size="narrow">
@@ -165,6 +169,25 @@ export default async function WorkOrderDetailPage({
           <Field label="Order date" value={formatDate(wo.order_date)} />
           <Field label="KSEB consumer number" value={wo.consumer_number} />
           <Field label="KSEB section" value={wo.kseb_section} />
+          {wo.plan_type === "solar" && (
+            <Field
+              label="KSEB feasibility date"
+              className="sm:col-span-2"
+              value={
+                wo.feasibility_date ? (
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>{formatDate(wo.feasibility_date)}</span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      deadline {formatDate(feasibility.validUntil)}
+                    </span>
+                    {feasibility.daysLeft !== null && <FeasibilityBadge status={feasibility} />}
+                  </span>
+                ) : (
+                  "Not recorded yet"
+                )
+              }
+            />
+          )}
           <Field
             label="Financing"
             value={

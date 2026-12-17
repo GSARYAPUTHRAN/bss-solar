@@ -64,6 +64,8 @@ function row(overrides: Partial<WorkOrderListRow> = {}): WorkOrderListRow {
     kseb_section: null,
     financing_type: "self",
     loan_bank_name: null,
+    feasibility_date: null,
+    feasibility_days_left: null,
     payments_total: 80000,
     payment_count: 1,
     last_payment_on: "2026-09-10",
@@ -190,6 +192,44 @@ describe("WorkOrdersTable — a cancelled or refunded sale", () => {
     const capacity = cellUnder("Panel Co", "Capacity");
     expect(capacity).toHaveTextContent("Inverter + panel");
     expect(within(capacity).getByText("Custom plan")).toBeInTheDocument();
+  });
+});
+
+describe("WorkOrdersTable — the feasibility countdown", () => {
+  it("counts down on a pending sale and a live one, in the status", () => {
+    renderTable([
+      row({
+        client_name: "Pending Co",
+        status: "pending",
+        project_id: null,
+        current_stage: null,
+        feasibility_date: "2026-11-20",
+        feasibility_days_left: 3,
+      }),
+      row({ client_name: "Live Co", feasibility_date: "2026-12-01", feasibility_days_left: 14 }),
+    ]);
+    expect(within(cellUnder("Pending Co", "Status")).getByText("Expiring · 3 days left")).toBeInTheDocument();
+    expect(
+      within(cellUnder("Live Co", "Status")).getByText("Feasibility valid · 14 days left"),
+    ).toBeInTheDocument();
+  });
+
+  it("says how long ago it expired", () => {
+    renderTable([
+      row({ client_name: "Late Co", feasibility_date: "2026-11-01", feasibility_days_left: -16 }),
+    ]);
+    expect(within(cellUnder("Late Co", "Status")).getByText("Expired 16 days ago")).toBeInTheDocument();
+  });
+
+  it("shows nothing once the clock has stopped, or with no date", () => {
+    renderTable([
+      // The view gives no days left for a commissioned, cancelled or rejected sale.
+      row({ client_name: "Done Co", is_completed: true, feasibility_date: "2026-11-01" }),
+      row({ client_name: "No Date Co", feasibility_date: null }),
+    ]);
+    for (const client of ["Done Co", "No Date Co"]) {
+      expect(within(cellUnder(client, "Status")).queryByText(/feasibility|expir/i)).toBeNull();
+    }
   });
 });
 

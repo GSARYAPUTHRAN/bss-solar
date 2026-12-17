@@ -65,10 +65,12 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   *refunded* with remarks (for a refund: how much, when, how) and can **reinstate** it. It
   leaves the active pipeline, the dashboard KPIs and "payment pending"; the payments ledger
   is never rewritten, the money already collected stays on record, the KSEB feasibility
-  clock stops on the day it was cancelled (renewal fees already paid still count), and its
-  milestones are frozen until it is reinstated (with an optional new feasibility date).
+  deadline stops counting on the day it was cancelled (no more expiry alerts), and its
+  milestones are frozen until it is reinstated (with an optional new feasibility date — a
+  project reopened on an old date whose deadline has passed comes back expired, and the
+  dialog says so).
   The dashboard has a *Cancelled / Refunded* tile, and the lists filter on both.
-- **Project Tracker** — Kanban board (default view) plus a filterable list. Approving a work order creates an active project that auto-seeds the 9 KSEB/ANERT milestones with per-milestone status and notes.
+- **Project Tracker** — Kanban board (default view) plus a filterable list. Approving a work order creates an active project that auto-seeds the 9 KSEB/ANERT milestones with per-milestone status and notes. A solar sale approved with its KSEB feasibility date starts at *Material Dispatch*: the survey, KSEB registration and feasibility clearance steps are marked done, dated the feasibility day.
 - **Payments ledger** — the booking advance (with its own method, date and reference), then
   **any number of dated entries** against a project, each with its method (cash, UPI, bank
   transfer, cheque, loan disbursement…) and reference. An entry is one of: a **contract
@@ -80,12 +82,19 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   derived in Postgres, so a **commissioned plant with money still outstanding** is a
   first-class, queryable state: a dashboard KPI, a `Commissioned · payment pending`
   filter, and a badge wherever the project is shown.
-- **KSEB feasibility & fees** — the feasibility date is captured (automatically when the
-  *KSEB Feasibility Clearance* milestone completes). It is valid for **30 days**; every
-  further 30-day period until commissioning costs BSS another **₹1,000**, shown per project
-  and on the dashboard, with alerts when a week is left, again on the last day, and when a
-  new period starts. The customer-paid
-  fees are itemised too: feasibility **₹1,000** + registration **₹1,000 per kW + 18% GST**.
+- **KSEB feasibility & fees** — the feasibility date is entered when a solar work order is
+  logged (required; a coordinator can no longer change it once the office has reviewed the
+  order, the office can always correct it). Older projects without one capture it when the
+  *KSEB Feasibility Clearance* milestone completes. KSEB's rule: a feasibility is valid for
+  **30 days** from its date and is **never renewed** — the plant must be commissioned by
+  the deadline. Work orders, projects, the board and the list show the days left ("Expiring"
+  in the last 10 days, "Expired N days ago" after), the lists filter on *expiring*,
+  *expired* and *not set*, and the dashboard counts both. A daily alert (08:00 IST) goes to
+  the office and every coordinator on the sale — pending work orders included — at
+  **10, 7, 5, 3, 2 and 1 days left and on the deadline day**, and once more the day after it
+  expires; from 3 days left the push stays on screen until it is opened or dismissed. The
+  customer-paid fees are itemised too: feasibility **₹1,000** + registration **₹1,000 per
+  kW + 18% GST**.
 - **Coordinator incentives** — the office agrees an incentive **per coordinator** on a
   project (each can get a different amount) and records it **in instalments**, each with its
   date and an optional note; what is left is *pending*. Coordinators see only their own
@@ -98,7 +107,7 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
 - **Notifications** — a bell with an unread badge and a small panel on every page, a full
   `/notifications` inbox, live updates over Supabase Realtime, and **browser push** to phones
   and PCs (new work order, approval, payment recorded, ticket assigned / started / completed,
-  feasibility expiring or extended, incentive set or paid, being added to a sale, a project
+  feasibility expiring or expired, incentive set or paid, being added to a sale, a project
   cancelled, refunded or reinstated). Being taken off a sale appears in the bell and the
   inbox only — it sends no push. Each person gets only what concerns them — every
   coordinator on a shared sale, never someone who is not on it. On iPhone, push works once
@@ -299,7 +308,7 @@ public/brand/                  # Official logo assets from bsssolar.com
 | Projects | Everything + delete | Read/update all, approve, cancel / refund / reinstate, **+ delete**¹ | Read the sales they are on (a cancelled or refunded one stays visible, read-only) | — |
 | Project Milestones | Update | Update | Read their sales' | — |
 | Payments ledger | Record/edit + delete, write off a balance | Record/edit, write off a balance, **+ delete**¹ | Read their sales' | — |
-| Feasibility | Set | Set | Read their sales' | — |
+| Feasibility | Set | Set | Enter it on the work orders they log or are on; read-only once the office has reviewed the order (they may still add a missing one) | — |
 | Incentives | Set, record / edit / remove instalments, delete an incentive | Same, **delete an incentive**¹ | Read **their own** only, never a partner's | — |
 | Reports (monthly + services) | View + download | View + download | — | — |
 | Service Tickets | Full CRUD | Full CRUD | Read tickets on their sales' projects | Read + set *in progress* / *completed* on **their own** only |

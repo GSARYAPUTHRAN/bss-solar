@@ -51,12 +51,12 @@ const SELECT = `id, coordinator_id, client_name, client_phone, address,
   plan_type, plant_capacity, plant_capacity_kw, advance_amount, advance_method,
   advance_paid_on, advance_reference, total_cost, order_date,
   status, consumer_number, notes, kseb_section, financing_type, loan_bank_name,
-  created_at, updated_at,
+  feasibility_date, created_at, updated_at,
   coordinators:work_order_coordinators!work_order_coordinators_work_order_id_fkey(
     coordinator_id, sort_order, created_at,
     profile:profiles!work_order_coordinators_coordinator_id_fkey(id, full_name)
   ),
-  projects(id, current_stage, is_completed, cancellation, cancelled_on, cancellation_remarks)`;
+  projects(id, current_stage, is_completed, completed_at, cancellation, cancelled_on, cancellation_remarks)`;
 
 /**
  * The linked project as the work order's page sees it: where it is, and — once
@@ -64,7 +64,7 @@ const SELECT = `id, coordinator_id, client_name, client_phone, address,
  * on the order it came from).
  */
 export type WorkOrderProject = NonNullable<WorkOrder["project"]> &
-  Partial<Pick<Project, "cancelled_on" | "cancellation_remarks">>;
+  Partial<Pick<Project, "completed_at" | "cancelled_on" | "cancellation_remarks">>;
 
 /** A work order with its coordinators and (richer) project. A `WorkOrder` still. */
 export type WorkOrderDetail = Omit<WorkOrder, "project"> & {
@@ -129,6 +129,11 @@ export interface WorkOrderDetailsInput {
   financing_type: FinancingType;
   /** Null unless `financing_type` is "loan". */
   loan_bank_name: string | null;
+  /**
+   * The KSEB feasibility date (solar only — the database refuses one on a
+   * custom plan). Copied to the project, and from it, by trigger.
+   */
+  feasibility_date: string | null;
 }
 
 /**

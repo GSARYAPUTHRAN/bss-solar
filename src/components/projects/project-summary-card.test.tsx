@@ -53,6 +53,7 @@ function project(over: Partial<ProjectDetail> = {}): ProjectDetail {
       kseb_section: null,
       financing_type: "self",
       loan_bank_name: null,
+      feasibility_date: null,
       created_at: "2026-08-01T05:00:00Z",
       updated_at: "2026-08-01T05:00:00Z",
     },

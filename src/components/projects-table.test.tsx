@@ -329,6 +329,40 @@ describe("ProjectsTable — columns", () => {
     expect(cellUnder("Soon", "Feasibility")).toHaveTextContent("Expiring · 4 days left");
   });
 
+  it("filters to expired feasibility, offered beside expiring and not set (no renewals)", async () => {
+    const dated = (id: string, client_name: string, days: number | null, extra = {}) =>
+      projectListRow({
+        id,
+        client_name,
+        feasibility_date: "2026-07-01",
+        feasibility_valid_until: "2026-07-31",
+        feasibility_days_left: days,
+        ...extra,
+      });
+    renderTable([
+      dated("1", "Late", -3, { feasibility_expired: true }),
+      dated("2", "Soon", 4),
+      dated("3", "Done", null, { is_completed: true }),
+    ]);
+    const user = userEvent.setup();
+    await user.click(
+      screen.getAllByRole("combobox").find((c) => c.textContent === "Any feasibility")!,
+    );
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual([
+      "Any feasibility",
+      "Expiring (≤ 10 days)",
+      "Feasibility expired",
+      "Feasibility not set",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Feasibility expired" }));
+    expect(
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => within(r).getAllByRole("cell")[0].textContent),
+    ).toEqual([expect.stringContaining("Late")]);
+  });
+
   it("says nothing is due on a cancelled project, whatever its ledger shows", () => {
     renderTable([projectListRow({ cancellation: "refunded", balance_due: 175000 })]);
     const cell = cellUnder("Anand Kumar", "Payment");

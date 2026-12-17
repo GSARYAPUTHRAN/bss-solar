@@ -37,7 +37,8 @@ vi.mock("@/app/(app)/payments/actions", () => ({
 import { requireWorkOrderRole } from "@/lib/auth";
 import { profilesRepository, workOrdersRepository } from "@/server/data";
 import { paymentsRepository } from "@/server/data/payments.repository";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, todayISO } from "@/lib/format";
+import { addDays } from "@/lib/domain/dates";
 import type { Payment, Profile } from "@/lib/types";
 import type { WorkOrderDetail } from "@/server/data/work-orders.repository";
 import WorkOrderDetailPage from "./page";
@@ -283,3 +284,54 @@ describe("the work order's page — deleting", () => {
   });
 });
 
+
+describe("the work order's page — the KSEB feasibility date", () => {
+  const today = todayISO();
+
+  it("shows the date, its deadline and the days left while the order is pending", async () => {
+    const date = addDays(today, -27);
+    await renderPage(RAHUL, {
+      ...WORK_ORDER,
+      status: "pending",
+      project: null,
+      feasibility_date: date,
+    } as WorkOrderDetail);
+    const value = valueOf("KSEB feasibility date");
+    expect(value).toHaveTextContent(formatDate(date));
+    expect(value).toHaveTextContent(`deadline ${formatDate(addDays(date, 30))}`);
+    expect(within(value).getByText("Expiring · 3 days left")).toBeInTheDocument();
+  });
+
+  it("counts down on a live project, and says how long ago it expired", async () => {
+    const date = addDays(today, -32);
+    await renderPage(ADMIN, {
+      ...WORK_ORDER,
+      feasibility_date: date,
+      project: { id: "proj-1", current_stage: "material_dispatch", is_completed: false, cancellation: null },
+    } as WorkOrderDetail);
+    expect(within(valueOf("KSEB feasibility date")).getByText("Expired 2 days ago")).toBeInTheDocument();
+  });
+
+  it("shows the deadline without a countdown once the plant is commissioned", async () => {
+    const date = addDays(today, -60);
+    await renderPage(ADMIN, { ...WORK_ORDER, feasibility_date: date } as WorkOrderDetail);
+    const value = valueOf("KSEB feasibility date");
+    expect(value).toHaveTextContent(`deadline ${formatDate(addDays(date, 30))}`);
+    expect(within(value).queryByText(/left|expired|expires/i)).toBeNull();
+  });
+
+  it("says when it has not been recorded", async () => {
+    await renderPage(ADMIN, { ...WORK_ORDER, feasibility_date: null } as WorkOrderDetail);
+    expect(valueOf("KSEB feasibility date")).toHaveTextContent("Not recorded yet");
+  });
+
+  it("is not shown for a custom plan, which has no KSEB process", async () => {
+    await renderPage(ADMIN, {
+      ...WORK_ORDER,
+      plan_type: "custom",
+      plant_capacity: "Inverter + panel",
+      feasibility_date: null,
+    } as WorkOrderDetail);
+    expect(screen.queryByText("KSEB feasibility date")).toBeNull();
+  });
+});

@@ -19,7 +19,7 @@ import type { PlanType, ProjectListRow } from "@/lib/types";
  * nothing depends on the time a page happens to hydrate.
  *
  * URL filter names/values are shared with other pages (dashboard tiles link to
- * them): /projects?view=list&feasibility=expiring|extended|not_set
+ * them): /projects?view=list&feasibility=expiring|expired|not_set
  * &financing=loan|self&incentive=pending|partly_paid|paid&status=…&plan=solar|custom
  *
  * A project is active, commissioned (or handed over), cancelled, or refunded.
@@ -68,7 +68,14 @@ export const PROJECT_STATUS_FILTER_LABELS: Record<ProjectStatusFilter, string> =
 export const PLAN_FILTERS = PLAN_TYPES;
 export type PlanFilter = PlanType;
 
-export const FEASIBILITY_FILTERS = ["expiring", "extended", "not_set"] as const;
+/**
+ * `expiring`: a live project within the last 10 days of its feasibility;
+ * `expired`: a live project past its deadline (KSEB never renews it);
+ * `not_set`: a live solar project without a date. The old `extended` value
+ * (renewals BSS paid for) is gone with the renewals: an old link carrying it
+ * is ignored, like any unknown value.
+ */
+export const FEASIBILITY_FILTERS = ["expiring", "expired", "not_set"] as const;
 export type FeasibilityFilter = (typeof FEASIBILITY_FILTERS)[number];
 
 /**
@@ -102,7 +109,7 @@ export const isPlanFilter = oneOf(PLAN_FILTERS);
 
 export const FEASIBILITY_FILTER_LABELS: Record<FeasibilityFilter, string> = {
   expiring: `Expiring (≤ ${FEASIBILITY_WARNING_DAYS} days)`,
-  extended: "Extended (BSS paid)",
+  expired: "Feasibility expired",
   not_set: "Feasibility not set",
 };
 
@@ -117,7 +124,6 @@ export type FeasibilityColumns = Pick<
   ProjectListRow,
   | "is_completed"
   | "feasibility_date"
-  | "feasibility_renewals"
   | "feasibility_valid_until"
   | "feasibility_days_left"
   | "cancellation"
@@ -148,12 +154,10 @@ export function listRowFeasibility(row: FeasibilityColumns): FeasibilityStatus {
  * repository's SQL filter (projects.repository.ts), for the board and for
  * client-mode tables.
  *
- * Only an active project has a running clock, so only it can be expiring or
- * missing its date; a cancelled or refunded project has none, and a custom plan
- * has no feasibility date to miss. "extended" was every project on which BSS
- * had borne a renewal fee; KSEB no longer renews a feasibility, so the view
- * reports no renewals and it selects nothing (the dashboard's extension cost,
- * which drills down to it, is always 0).
+ * Only an active project has a running clock, so only it can be expiring,
+ * expired or missing its date; a commissioned, cancelled or refunded project has
+ * none (the view leaves its days-left null), and a custom plan has no
+ * feasibility date to miss.
  */
 export function matchesFeasibilityFilter(
   row: FeasibilityColumns,
@@ -168,8 +172,13 @@ export function matchesFeasibilityFilter(
         row.feasibility_days_left >= 0 &&
         row.feasibility_days_left <= FEASIBILITY_WARNING_DAYS
       );
-    case "extended":
-      return (row.feasibility_renewals ?? 0) > 0;
+    case "expired":
+      return (
+        !row.is_completed &&
+        row.cancellation == null &&
+        row.feasibility_days_left !== null &&
+        row.feasibility_days_left < 0
+      );
     case "not_set":
       return (
         !row.is_completed &&

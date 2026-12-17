@@ -21,7 +21,7 @@ const METRICS: DashboardMetrics = {
   commissionedUnpaid: 2,
   outstandingAmount: 120000,
   feasibilityExpiring: 1,
-  feasibilityExtensionCost: 3000,
+  feasibilityExpired: 4,
   incentivePending: 17500,
   cancelledProjects: 3,
   refundedProjects: 2,
@@ -114,6 +114,25 @@ describe("Dashboard — pipeline tiles", () => {
       "href",
       "/projects?view=list&incentive=pending",
     );
+  });
+});
+
+describe("Dashboard — feasibility", () => {
+  it("counts the last ten days before the deadline as expiring", async () => {
+    await renderDashboard({ feasibilityExpiring: 6 });
+    const expiring = tile(/^feasibility expiring$/i);
+    expect(expiring).toHaveTextContent("6");
+    expect(expiring).toHaveTextContent("Deadline within 10 days");
+    expect(expiring).toHaveAttribute("href", "/projects?view=list&feasibility=expiring");
+  });
+
+  it("has a tile for the expired ones instead of an extension cost — KSEB never renews", async () => {
+    await renderDashboard({ feasibilityExpired: 4 });
+    const expired = tile(/^feasibility expired$/i);
+    expect(expired).toHaveTextContent("4");
+    expect(expired).toHaveAttribute("href", "/projects?view=list&feasibility=expired");
+    expect(screen.queryByText(/extension cost/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/renewal/i)).not.toBeInTheDocument();
   });
 });
 

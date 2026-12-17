@@ -55,7 +55,6 @@ function viewRow(
     return {
       ...common,
       feasibility_date: null,
-      feasibility_renewals: null,
       feasibility_valid_until: null,
       feasibility_days_left: null,
     };
@@ -64,7 +63,6 @@ function viewRow(
   return {
     ...common,
     feasibility_date: feasibilityDate,
-    feasibility_renewals: 0,
     feasibility_valid_until: validUntil,
     feasibility_days_left:
       isCompleted || cancellation !== null ? null : diffDays(TODAY, validUntil),
@@ -221,17 +219,30 @@ describe("matchesFeasibilityFilter", () => {
     expect(matchesFeasibilityFilter(viewRow(addDays(TODAY, -31)), "expiring")).toBe(false);
   });
 
-  it("selects nothing as extended — KSEB never renews a feasibility", () => {
+  it("selects live projects past the deadline as expired, from the day after it", () => {
+    expect(matchesFeasibilityFilter(expired, "expired")).toBe(true);
+    expect(matchesFeasibilityFilter(viewRow(addDays(TODAY, -31)), "expired")).toBe(true);
+    expect(matchesFeasibilityFilter(viewRow(addDays(TODAY, -30)), "expired")).toBe(false);
+    for (const row of [expiring, onTrack, notSet]) {
+      expect(matchesFeasibilityFilter(row, "expired")).toBe(false);
+    }
+  });
+
+  it("never selects a commissioned or cancelled project as expired, however late", () => {
     for (const row of [
-      expiring,
-      expired,
-      onTrack,
-      notSet,
       viewRow(addDays(TODAY, -90), `${TODAY}T06:00:00Z`),
       viewRow(addDays(TODAY, -90), null, { cancellation: "refunded" }),
+      viewRow(addDays(TODAY, -90), null, { cancellation: "cancelled" }),
+      // A row that still carries the days-left it had before it was cancelled.
+      { ...viewRow(addDays(TODAY, -90)), cancellation: "cancelled" as const },
     ]) {
-      expect(matchesFeasibilityFilter(row, "extended")).toBe(false);
+      expect(matchesFeasibilityFilter(row, "expired")).toBe(false);
     }
+  });
+
+  it("no longer knows the old 'extended' filter (an old link is ignored)", () => {
+    expect(isFeasibilityFilter("extended")).toBe(false);
+    expect(FEASIBILITY_FILTERS).toEqual(["expiring", "expired", "not_set"]);
   });
 
   it("selects active projects with no date", () => {
@@ -274,12 +285,12 @@ describe("matchesFeasibilityFilter", () => {
     }
   });
 
-  it("agrees with the badge for every expiring row", () => {
+  it("agrees with the badge for every expiring and expired row", () => {
     for (let offset = -100; offset <= 10; offset++) {
       const row = viewRow(addDays(TODAY, offset));
-      expect(matchesFeasibilityFilter(row, "expiring")).toBe(
-        listRowFeasibility(row).state === "expiring",
-      );
+      for (const state of ["expiring", "expired"] as const) {
+        expect(matchesFeasibilityFilter(row, state)).toBe(listRowFeasibility(row).state === state);
+      }
     }
   });
 });

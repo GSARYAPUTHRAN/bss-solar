@@ -183,13 +183,21 @@ describe("the office lists", () => {
 });
 
 describe("projectsRepository.page feasibility filters", () => {
-  it("'extended' includes commissioned projects (the dashboard's extension cost counts them)", async () => {
-    await projectsRepository.page(params({ filters: { feasibility: "extended" } }));
-    const filters = filtersOf(rowsQuery());
-    expect(filters).toEqual([["gt", "feasibility_renewals", 0]]);
+  it("'expired' is a live project past its deadline", async () => {
+    await projectsRepository.page(params({ filters: { feasibility: "expired" } }));
+    expect(filtersOf(rowsQuery())).toEqual([
+      ["eq", "is_completed", false],
+      ["is", "cancellation", null],
+      ["lt", "feasibility_days_left", 0],
+    ]);
   });
 
-  it.each(["expiring", "not_set"])("'%s' only selects active projects", async (feasibility) => {
+  it("ignores the old 'extended' value (renewals are gone)", async () => {
+    await projectsRepository.page(params({ filters: { feasibility: "extended" } }));
+    expect(filtersOf(rowsQuery())).toEqual([]);
+  });
+
+  it.each(["expiring", "expired", "not_set"])("'%s' only selects active projects", async (feasibility) => {
     await projectsRepository.page(params({ filters: { feasibility } }));
     expect(filtersOf(rowsQuery())).toContainEqual(["eq", "is_completed", false]);
   });

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireWorkOrderRole } from "@/lib/auth";
 import { canEditContractTerms } from "@/lib/domain/payment";
+import { feasibilityDateLocked } from "@/lib/domain/work-order-feasibility";
 import { workOrdersRepository } from "@/server/data";
 import { updateWorkOrder } from "../../actions";
 import { Page, PageHeader, Section } from "@/components/layout";
@@ -12,7 +13,7 @@ export const metadata = { title: "Edit Work Order" };
  * Open to coordinators for their own orders (RLS returns nothing for anyone
  * else, so an unauthorised id 404s) as well as to the office. Once the office
  * has reviewed an order, a coordinator sees its total cost and advance
- * read-only.
+ * read-only, and its KSEB feasibility date too once one is set.
  */
 export default async function EditWorkOrderPage({
   params,
@@ -41,6 +42,7 @@ export default async function EditWorkOrderPage({
           action={updateWorkOrder}
           workOrder={wo}
           contractTermsLocked={!canEditContractTerms(profile.role, wo.status)}
+          feasibilityLocked={feasibilityDateLocked(profile.role, wo)}
           error={error}
           cancelHref={`/work-orders/${wo.id}`}
           submitLabel="Save Changes"

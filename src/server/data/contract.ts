@@ -1,10 +1,10 @@
-import type { Payment, WorkOrder } from "@/lib/types";
+import type { Payment } from "@/lib/types";
 import { paymentsRepository } from "./payments.repository";
-import { workOrdersRepository } from "./work-orders.repository";
+import { workOrdersRepository, type WorkOrderDetail } from "./work-orders.repository";
 
 /** A work order with its payments ledger, or why it could not be read. */
 export type LoadedContract =
-  | { ok: true; workOrder: WorkOrder; ledger: Payment[] }
+  | { ok: true; workOrder: WorkOrderDetail; ledger: Payment[] }
   | { ok: false; error: string };
 
 /**

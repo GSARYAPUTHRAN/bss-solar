@@ -67,7 +67,7 @@ const REMARKS_PLACEHOLDER = "Why — and for a refund: how much was returned, wh
  * existing record (`mode="edit"`). Office only — the page decides whether to
  * render it, the action and RLS decide again.
  *
- * The date is the day the feasibility clock stops. Left blank on a NEW
+ * The date is the day the feasibility deadline stops counting. Left blank on a NEW
  * cancellation it is today; left blank when editing it keeps what was recorded,
  * even "not recorded" (an import that never knew), so correcting the remarks
  * never invents a date.
@@ -213,7 +213,7 @@ function CancellationForm({
           mode === "edit" && cancelledOn === null
             ? "Not recorded — leave blank to keep it that way."
             : hasClock
-              ? "The day the feasibility clock stops."
+              ? "From this day the feasibility deadline no longer counts."
               : mode === "edit"
                 ? "Leave blank to keep the recorded date."
                 : "Defaults to today."
