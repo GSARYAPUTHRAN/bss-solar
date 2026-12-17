@@ -108,24 +108,31 @@ export async function runFeasibilityAlerts(
 }
 
 /**
- * The office recipient list is identical for every event in a run: look it up
- * once instead of once per event. A failed lookup is not cached.
+ * The office and supervisor recipient lists are identical for every event in a
+ * run: look each up once instead of once per event. A failed lookup is not
+ * cached.
  */
 export function withCachedOfficeIds(store: NotificationStore): NotificationStore {
-  let office: Promise<string[]> | null = null;
   return {
     ...store,
-    officeIds() {
-      office ??= store.officeIds().catch((error: unknown) => {
-        office = null;
-        throw error;
-      });
-      return office;
-    },
+    officeIds: cachedLookup(() => store.officeIds()),
+    supervisorIds: cachedLookup(() => store.supervisorIds()),
   };
 }
 
-/** Production delivery for one cron run (service role, shared office lookup). */
+/** One lookup shared by every caller; a failure is forgotten so the next call retries. */
+function cachedLookup(lookup: () => Promise<string[]>): () => Promise<string[]> {
+  let pending: Promise<string[]> | null = null;
+  return () => {
+    pending ??= lookup().catch((error: unknown) => {
+      pending = null;
+      throw error;
+    });
+    return pending;
+  };
+}
+
+/** Production delivery for one cron run (service role, shared office and supervisor lookups). */
 export function cronDeliverer(): (event: NotificationEvent) => Promise<DeliveryReport> {
   const store = withCachedOfficeIds(serviceRoleStore());
   return (event) => deliver(event, { store });

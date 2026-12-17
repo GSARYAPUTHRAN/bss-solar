@@ -1,5 +1,5 @@
 import { formatCurrency, formatDate } from "@/lib/format";
-import { STAGE_LABELS, TICKET_STATUS_LABELS } from "@/lib/constants";
+import { STAGE_LABELS, TICKET_STATUS_LABELS, TICKET_TYPE_LABELS } from "@/lib/constants";
 import { coordinatorsLabel } from "./coordinators";
 import { feasibilityStatus, FEASIBILITY_WARNING_DAYS } from "./kseb";
 import { isActiveTicket } from "./ticket-workflow";
@@ -9,6 +9,7 @@ import type {
   ProjectCancellation,
   ProjectStage,
   TicketStatus,
+  TicketType,
 } from "@/lib/types";
 
 /**
@@ -18,7 +19,8 @@ import type {
  *
  * Rules that hold for every type:
  *   - the actor never notifies themselves;
- *   - "office" means every admin and the SuperAdmin;
+ *   - "office" means every admin and the SuperAdmin; "supervisors" every
+ *     supervisor (the service desk hears of every ticket raised and moved);
  *   - a sale is shared by one or more coordinators: events about the sale name
  *     them all (`coordinatorIds`) and each hears it once; a person's incentive
  *     is theirs alone (`incentive.updated` and `incentive.paid` keep a single
@@ -54,6 +56,8 @@ export const NOTIFICATION_TYPES = {
   "ticket.unassigned": { label: "Service ticket reassigned", push: true, category: "service" },
   "ticket.status_changed": { label: "Service ticket updated", push: true, category: "service" },
   "ticket.updated": { label: "Service ticket changed by the office", push: true, category: "service" },
+  "ticket.created": { label: "New service ticket", push: true, category: "service" },
+  "ticket.progress": { label: "Service ticket progress", push: true, category: "service" },
   "feasibility.expiring": { label: "Feasibility expiring", push: true, category: "kseb" },
   "feasibility.expired": { label: "Feasibility expired", push: true, category: "kseb" },
   // Retired 2026-12-17 (KSEB no longer renews a feasibility): never emitted
@@ -85,6 +89,20 @@ interface Actor {
 
 /** What the office changed on a ticket an engineer holds (`ticket.updated`). */
 export type TicketUpdateReason = "rescheduled" | "cancelled" | "reopened" | "status_changed";
+
+/**
+ * How a ticket moved, as the supervisors and the client's coordinators hear it
+ * (`ticket.progress`): an engineer put on it, a visit date set or moved, work
+ * started, done, called off or reopened.
+ */
+export type TicketProgressChange =
+  | "assigned"
+  | "scheduled"
+  | "rescheduled"
+  | "in_progress"
+  | "completed"
+  | "cancelled"
+  | "reopened";
 
 export type NotificationEvent = Actor &
   (
@@ -249,6 +267,32 @@ export type NotificationEvent = Actor &
         stillAssigned: boolean;
       }
     | {
+        type: "ticket.created";
+        actorName: string;
+        ticketId: string;
+        ticketNo: string | null;
+        clientName: string | null;
+        ticketType: TicketType;
+        /** The coordinators of the ticket's sale: it is their client. */
+        coordinatorIds: readonly string[];
+        /** Raised outside the office (a coordinator or a supervisor): the office hears too. */
+        notifyOffice: boolean;
+      }
+    | {
+        type: "ticket.progress";
+        actorName: string;
+        ticketId: string;
+        ticketNo: string | null;
+        clientName: string | null;
+        /** The coordinators of the ticket's sale. */
+        coordinatorIds: readonly string[];
+        change: TicketProgressChange;
+        /** Who holds it after the change. */
+        engineerName?: string | null;
+        /** The visit date after the change. */
+        scheduledDate?: string | null;
+      }
+    | {
         type: "feasibility.expiring";
         coordinatorIds: readonly string[];
         /** The sale: the clock runs from it, before approval too (dedupe key). */
@@ -277,6 +321,8 @@ export type NotificationEvent = Actor &
 export interface Audience {
   /** Every admin + the SuperAdmin. */
   office: boolean;
+  /** Every supervisor (the service desk). */
+  supervisors: boolean;
   users: string[];
 }
 
@@ -284,41 +330,54 @@ export function audienceFor(event: NotificationEvent): Audience {
   switch (event.type) {
     case "work_order.submitted":
     case "ticket.status_changed":
-      return { office: true, users: [] };
+      return { office: true, supervisors: false, users: [] };
     case "work_order.assigned":
     case "work_order.approved":
     case "work_order.rejected":
     case "project.milestone_completed":
     case "payment.recorded":
-      return { office: false, users: [...event.coordinatorIds] };
+      return { office: false, supervisors: false, users: [...event.coordinatorIds] };
     case "work_order.updated":
     case "project.commissioned":
     case "project.cancelled":
     case "project.reinstated":
     case "feasibility.expiring":
     case "feasibility.expired":
-      return { office: true, users: [...event.coordinatorIds] };
+      return { office: true, supervisors: false, users: [...event.coordinatorIds] };
     case "work_order.coordinator_added":
-      return { office: event.notifyOffice, users: [...event.addedIds] };
+      return { office: event.notifyOffice, supervisors: false, users: [...event.addedIds] };
     case "work_order.coordinator_removed":
-      return { office: false, users: [...event.removedIds] };
+      return { office: false, supervisors: false, users: [...event.removedIds] };
     case "incentive.updated":
     case "incentive.paid":
-      return { office: false, users: [event.coordinatorId] };
+      return { office: false, supervisors: false, users: [event.coordinatorId] };
     case "ticket.assigned":
     case "ticket.unassigned":
     case "ticket.updated":
-      return { office: false, users: [event.engineerId] };
+      return { office: false, supervisors: false, users: [event.engineerId] };
+    case "ticket.created":
+      return {
+        office: event.notifyOffice,
+        supervisors: true,
+        users: [...event.coordinatorIds],
+      };
+    case "ticket.progress":
+      return { office: false, supervisors: true, users: [...event.coordinatorIds] };
   }
 }
 
 /** Unique recipient ids for an audience, never including the actor. */
 export function resolveRecipients(
   audience: Audience,
-  context: { officeIds: readonly string[]; actorId: string | null },
+  context: {
+    officeIds: readonly string[];
+    supervisorIds: readonly string[];
+    actorId: string | null;
+  },
 ): string[] {
   const ids = new Set<string>(audience.users.filter(Boolean));
   if (audience.office) context.officeIds.forEach((id) => ids.add(id));
+  if (audience.supervisors) context.supervisorIds.forEach((id) => ids.add(id));
   if (context.actorId) ids.delete(context.actorId);
   return [...ids];
 }
@@ -376,6 +435,34 @@ function remarkSnippet(remarks: string | null): string | null {
   return chars.length > REMARKS_SNIPPET_MAX
     ? `${chars.slice(0, REMARKS_SNIPPET_MAX).join("").trimEnd()}…`
     : text;
+}
+
+type TicketProgressEvent = Extract<NotificationEvent, { type: "ticket.progress" }>;
+
+function ticketProgressTitle(event: TicketProgressEvent): string {
+  const subject = ticketSubject(event.ticketNo);
+  switch (event.change) {
+    case "assigned":
+      return event.engineerName
+        ? `${subject} assigned to ${event.engineerName}`
+        : `${subject} was assigned`;
+    case "scheduled":
+      return event.scheduledDate
+        ? `${subject} scheduled for ${formatDate(event.scheduledDate)}`
+        : `${subject} was scheduled`;
+    case "rescheduled":
+      return event.scheduledDate
+        ? `${subject} moved to ${formatDate(event.scheduledDate)}`
+        : `${subject} was rescheduled`;
+    case "in_progress":
+      return `${subject} is in progress`;
+    case "completed":
+      return `${subject} was completed`;
+    case "cancelled":
+      return `${subject} was cancelled`;
+    case "reopened":
+      return `${subject} was reopened`;
+  }
 }
 
 type PaymentRecordedEvent = Extract<NotificationEvent, { type: "payment.recorded" }>;
@@ -554,6 +641,28 @@ export function describe(event: NotificationEvent): NotificationMessage {
         [event.clientName, visitNote(event)].filter(Boolean).join(" · "),
         // Off their list, the ticket page is closed to them (as for unassigned).
         event.stillAssigned ? `/tickets/${event.ticketId}` : "/tickets",
+      );
+    case "ticket.created":
+      return plain(
+        event.ticketNo ? `New service ticket ${event.ticketNo}` : "New service ticket",
+        [event.clientName, TICKET_TYPE_LABELS[event.ticketType], `raised by ${event.actorName}`]
+          .filter(Boolean)
+          .join(" · "),
+        `/tickets/${event.ticketId}`,
+      );
+    case "ticket.progress":
+      return plain(
+        ticketProgressTitle(event),
+        [
+          event.clientName,
+          event.change === "assigned" && event.scheduledDate
+            ? `visit on ${formatDate(event.scheduledDate)}`
+            : null,
+          `by ${event.actorName}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        `/tickets/${event.ticketId}`,
       );
     case "feasibility.expiring":
       return {

@@ -23,6 +23,7 @@ const PUSH: PushConfig = {
 };
 
 const OFFICE = ["admin-1", "admin-2", "super-1"];
+const SUPERVISORS = ["sup-1", "sup-2"];
 
 function sub(userId: string, n = 1): StoredSubscription {
   return {
@@ -41,6 +42,7 @@ function sub(userId: string, n = 1): StoredSubscription {
 function fakeStore(
   opts: {
     officeIds?: string[];
+    supervisorIds?: string[];
     existing?: string[];
     subscriptions?: Record<string, StoredSubscription[]>;
   } = {},
@@ -49,6 +51,9 @@ function fakeStore(
   const written: NewNotification[] = [];
   const store = {
     officeIds: vi.fn<NotificationStore["officeIds"]>(async () => opts.officeIds ?? OFFICE),
+    supervisorIds: vi.fn<NotificationStore["supervisorIds"]>(
+      async () => opts.supervisorIds ?? SUPERVISORS,
+    ),
     insert: vi.fn<NotificationStore["insert"]>(async (rows) => {
       const fresh = rows.filter(
         (r) => r.dedupe_key === null || !existing.has(`${r.recipient_id}|${r.dedupe_key}`),
@@ -128,6 +133,7 @@ describe("deliver — recipients and rows", () => {
     const report = await deliver(approved, { store, push: null });
 
     expect(store.officeIds).not.toHaveBeenCalled();
+    expect(store.supervisorIds).not.toHaveBeenCalled();
     const message = describeEvent(approved);
     expect(written).toEqual([
       {
@@ -157,6 +163,50 @@ describe("deliver — recipients and rows", () => {
     expect(written.map((r) => r.recipient_id).sort()).toEqual([...OFFICE].sort());
     expect(new Set(written.map((r) => r.title)).size).toBe(1);
     expect(report).toMatchObject({ recipients: 3, inserted: 3 });
+  });
+
+  it("fans a ticket raised by a coordinator out to the office, every supervisor and the sale's coordinators", async () => {
+    const { store, written } = fakeStore();
+    await deliver(
+      {
+        type: "ticket.created",
+        actorId: "coord-1",
+        actorName: "Rahul",
+        ticketId: "t-1",
+        ticketNo: "BSS-2612-1001",
+        clientName: "Anand Kumar",
+        ticketType: "adhoc",
+        coordinatorIds: ["coord-1", "coord-2"],
+        notifyOffice: true,
+      },
+      { store, push: null },
+    );
+    expect(store.supervisorIds).toHaveBeenCalledTimes(1);
+    // The coordinator who raised it is the actor: everyone else hears once.
+    expect(written.map((r) => r.recipient_id).sort()).toEqual(
+      [...OFFICE, ...SUPERVISORS, "coord-2"].sort(),
+    );
+  });
+
+  it("tells the supervisors and the coordinators — not the office — how a ticket moved", async () => {
+    const { store, written } = fakeStore();
+    await deliver(
+      {
+        type: "ticket.progress",
+        actorId: "sup-1",
+        actorName: "Shyam",
+        ticketId: "t-1",
+        ticketNo: "BSS-2612-1001",
+        clientName: "Anand Kumar",
+        coordinatorIds: ["coord-1"],
+        change: "assigned",
+        engineerName: "Suresh",
+        scheduledDate: null,
+      },
+      { store, push: null },
+    );
+    expect(store.officeIds).not.toHaveBeenCalled();
+    expect(written.map((r) => r.recipient_id).sort()).toEqual(["coord-1", "sup-2"]);
   });
 
   it("never notifies the actor, even when the actor is office staff", async () => {

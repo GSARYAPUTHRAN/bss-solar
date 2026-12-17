@@ -11,6 +11,9 @@ import {
   requiresAssignee,
   scheduleState,
   statusChangeError,
+  ticketCreatedEvent,
+  ticketProgressChange,
+  ticketProgressEvents,
   ticketUpdateEvents,
   type TicketUpdate,
 } from "./ticket-workflow";
@@ -99,9 +102,11 @@ describe("statusChangeError", () => {
     );
   });
 
-  it("gives the office full control", () => {
+  it("gives the office and supervisors full control", () => {
     expect(statusChangeError("admin", "completed", "open")).toBeNull();
     expect(statusChangeError("superadmin", "open", "cancelled")).toBeNull();
+    expect(statusChangeError("supervisor", "completed", "scheduled")).toBeNull();
+    expect(statusChangeError("supervisor", "open", "cancelled")).toBeNull();
   });
 
   it("rejects a no-op change for everyone", () => {
@@ -110,9 +115,11 @@ describe("statusChangeError", () => {
   });
 
   it("never lets a coordinator move a ticket", () => {
-    expect(statusChangeError("coordinator", "open", "in_progress")).toMatch(
-      /only service engineers and the office/i,
-    );
+    for (const to of ALL_STATUSES.filter((s) => s !== "open")) {
+      expect(statusChangeError("coordinator", "open", to)).toBe(
+        "Only service engineers, supervisors and the office can update tickets.",
+      );
+    }
   });
 });
 
@@ -342,10 +349,13 @@ describe("ticketUpdateEvents", () => {
   it("goes only to the engineer, and never back to whoever made the change", () => {
     const [event] = edit({ scheduledDate: "2026-10-15" });
     const officeIds = ["office", "admin-2"];
-    expect(resolveRecipients(audienceFor(event), { officeIds, actorId: "office" })).toEqual([
-      "eng-1",
-    ]);
-    expect(resolveRecipients(audienceFor(event), { officeIds, actorId: "eng-1" })).toEqual([]);
+    const supervisorIds = ["sup-1"];
+    expect(
+      resolveRecipients(audienceFor(event), { officeIds, supervisorIds, actorId: "office" }),
+    ).toEqual(["eng-1"]);
+    expect(
+      resolveRecipients(audienceFor(event), { officeIds, supervisorIds, actorId: "eng-1" }),
+    ).toEqual([]);
   });
 });
 
@@ -373,5 +383,181 @@ describe("engineer worklist scopes", () => {
       sort: "service_date",
       dir: "desc",
     });
+  });
+});
+
+describe("ticketCreatedEvent", () => {
+  const raised = (role: "coordinator" | "supervisor" | "admin" | "superadmin") =>
+    ticketCreatedEvent({
+      actor: { id: "who-1", full_name: "Rahul", role },
+      ticketId: "t1",
+      ticketNo: "BSS-2612-1001",
+      clientName: "Anand Kumar",
+      ticketType: "adhoc",
+      coordinatorIds: ["coord-1", "coord-2"],
+    });
+
+  it("announces the ticket to the client's coordinators and the supervisors", () => {
+    expect(raised("coordinator")).toEqual({
+      type: "ticket.created",
+      actorId: "who-1",
+      actorName: "Rahul",
+      ticketId: "t1",
+      ticketNo: "BSS-2612-1001",
+      clientName: "Anand Kumar",
+      ticketType: "adhoc",
+      coordinatorIds: ["coord-1", "coord-2"],
+      notifyOffice: true,
+    });
+  });
+
+  it("tells the office only when someone outside it raised the ticket", () => {
+    expect(raised("coordinator")).toMatchObject({ notifyOffice: true });
+    expect(raised("supervisor")).toMatchObject({ notifyOffice: true });
+    expect(raised("admin")).toMatchObject({ notifyOffice: false });
+    expect(raised("superadmin")).toMatchObject({ notifyOffice: false });
+  });
+
+  it("reaches everyone but whoever raised it", () => {
+    const event = ticketCreatedEvent({
+      actor: { id: "coord-1", full_name: "Rahul", role: "coordinator" },
+      ticketId: "t1",
+      ticketNo: null,
+      clientName: null,
+      ticketType: "routine_6m",
+      coordinatorIds: ["coord-1", "coord-2"],
+    });
+    expect(
+      resolveRecipients(audienceFor(event), {
+        officeIds: ["admin-1"],
+        supervisorIds: ["sup-1"],
+        actorId: "coord-1",
+      }).sort(),
+    ).toEqual(["admin-1", "coord-2", "sup-1"]);
+  });
+});
+
+describe("ticketProgressChange", () => {
+  const unchanged: TicketUpdate = {
+    actorId: "sup-1",
+    ticketId: "t1",
+    ticketNo: "BSS-2610-1001",
+    clientName: "Anand Kumar",
+    previousStatus: "scheduled",
+    status: "scheduled",
+    previousScheduledDate: "2026-10-12",
+    scheduledDate: "2026-10-12",
+    previousEngineerId: "eng-1",
+    engineerId: "eng-1",
+  };
+  const change = (overrides: Partial<TicketUpdate>) =>
+    ticketProgressChange({ ...unchanged, ...overrides });
+
+  it("is nothing when nothing the desk follows changed", () => {
+    expect(change({})).toBeNull();
+    // Clearing the visit date, or a move back to open, is not news.
+    expect(change({ scheduledDate: null })).toBeNull();
+    expect(change({ status: "open" })).toBeNull();
+  });
+
+  it("names a closed ticket's change first", () => {
+    expect(change({ status: "cancelled", engineerId: "eng-2" })).toBe("cancelled");
+    expect(change({ status: "completed", scheduledDate: "2026-10-20" })).toBe("completed");
+  });
+
+  it("reopens a closed ticket", () => {
+    expect(change({ previousStatus: "completed", status: "open" })).toBe("reopened");
+    expect(change({ previousStatus: "cancelled", status: "scheduled", engineerId: "eng-2" })).toBe(
+      "reopened",
+    );
+  });
+
+  it("is silent while a ticket stays closed — record keeping", () => {
+    expect(change({ previousStatus: "completed", status: "completed", engineerId: "eng-2" })).toBeNull();
+    expect(change({ previousStatus: "completed", status: "cancelled" })).toBeNull();
+  });
+
+  it("puts a new engineer before a new date", () => {
+    expect(change({ engineerId: "eng-2", scheduledDate: "2026-10-15" })).toBe("assigned");
+    expect(change({ previousEngineerId: null, engineerId: "eng-1" })).toBe("assigned");
+  });
+
+  it("announces work starting", () => {
+    expect(change({ status: "in_progress" })).toBe("in_progress");
+  });
+
+  it("tells a first visit date from a moved one", () => {
+    expect(change({ previousScheduledDate: null, scheduledDate: "2026-10-15" })).toBe("scheduled");
+    expect(change({ scheduledDate: "2026-10-15" })).toBe("rescheduled");
+  });
+});
+
+describe("ticketProgressEvents", () => {
+  const base = {
+    actorId: "sup-1",
+    actorName: "Shyam",
+    ticketId: "t1",
+    ticketNo: "BSS-2610-1001",
+    clientName: "Anand Kumar",
+    previousStatus: "open" as TicketStatus,
+    status: "scheduled" as TicketStatus,
+    previousScheduledDate: null,
+    scheduledDate: "2026-10-15",
+    previousEngineerId: null,
+    engineerId: "eng-1",
+    coordinatorIds: ["coord-1"],
+    engineerName: "Suresh",
+  };
+
+  it("tells the supervisors and the client's coordinators what moved", () => {
+    expect(ticketProgressEvents(base)).toEqual([
+      {
+        type: "ticket.progress",
+        actorId: "sup-1",
+        actorName: "Shyam",
+        ticketId: "t1",
+        ticketNo: "BSS-2610-1001",
+        clientName: "Anand Kumar",
+        coordinatorIds: ["coord-1"],
+        change: "assigned",
+        engineerName: "Suresh",
+        scheduledDate: "2026-10-15",
+      },
+    ]);
+  });
+
+  it("covers an engineer's own field moves too", () => {
+    const [started] = ticketProgressEvents({
+      ...base,
+      actorId: "eng-1",
+      actorName: "Suresh",
+      previousStatus: "scheduled",
+      status: "in_progress",
+      previousScheduledDate: "2026-10-15",
+      previousEngineerId: "eng-1",
+    });
+    expect(started).toMatchObject({ change: "in_progress", actorId: "eng-1" });
+  });
+
+  it("sends nothing when nothing changed", () => {
+    expect(
+      ticketProgressEvents({
+        ...base,
+        previousStatus: "scheduled",
+        previousScheduledDate: "2026-10-15",
+        previousEngineerId: "eng-1",
+      }),
+    ).toEqual([]);
+  });
+
+  it("never reaches the office or the engineer, only the desk and the sale", () => {
+    const [event] = ticketProgressEvents(base);
+    expect(
+      resolveRecipients(audienceFor(event), {
+        officeIds: ["admin-1"],
+        supervisorIds: ["sup-1", "sup-2"],
+        actorId: "sup-1",
+      }).sort(),
+    ).toEqual(["coord-1", "sup-2"]);
   });
 });

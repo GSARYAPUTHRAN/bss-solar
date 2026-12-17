@@ -386,14 +386,39 @@ describe("loadFeasibilityClocks", () => {
 });
 
 describe("withCachedOfficeIds", () => {
-  function store(officeIds: NotificationStore["officeIds"]): NotificationStore {
+  function store(
+    officeIds: NotificationStore["officeIds"],
+    supervisorIds: NotificationStore["supervisorIds"] = vi.fn(async () => []),
+  ): NotificationStore {
     return {
       officeIds,
+      supervisorIds,
       insert: vi.fn(async () => []),
       subscriptionsFor: vi.fn(async () => []),
       removeSubscriptions: vi.fn(async () => {}),
     };
   }
+
+  it("looks the supervisors up once per run too, apart from the office", async () => {
+    const office = vi.fn(async () => ["a1"]);
+    const supervisors = vi.fn(async () => ["sup-1"]);
+    const cached = withCachedOfficeIds(store(office, supervisors));
+    expect(await cached.supervisorIds()).toEqual(["sup-1"]);
+    expect(await cached.supervisorIds()).toEqual(["sup-1"]);
+    expect(await cached.officeIds()).toEqual(["a1"]);
+    expect(supervisors).toHaveBeenCalledTimes(1);
+    expect(office).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not cache a failed supervisor lookup", async () => {
+    const supervisors = vi
+      .fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce(new Error("blip"))
+      .mockResolvedValue(["sup-1"]);
+    const cached = withCachedOfficeIds(store(async () => [], supervisors));
+    await expect(cached.supervisorIds()).rejects.toThrow("blip");
+    expect(await cached.supervisorIds()).toEqual(["sup-1"]);
+  });
 
   it("looks the office up once per run", async () => {
     const lookup = vi.fn(async () => ["a1", "s1"]);

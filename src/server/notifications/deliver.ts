@@ -51,8 +51,15 @@ export async function deliver(
   };
 
   const audience = audienceFor(event);
-  const officeIds = audience.office ? await store.officeIds() : [];
-  const recipients = resolveRecipients(audience, { officeIds, actorId: event.actorId });
+  const [officeIds, supervisorIds] = await Promise.all([
+    audience.office ? store.officeIds() : [],
+    audience.supervisors ? store.supervisorIds() : [],
+  ]);
+  const recipients = resolveRecipients(audience, {
+    officeIds,
+    supervisorIds,
+    actorId: event.actorId,
+  });
   report.recipients = recipients.length;
   if (recipients.length === 0) return report;
 
