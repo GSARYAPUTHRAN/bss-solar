@@ -1,6 +1,7 @@
 import { Ban } from "lucide-react";
 import { Field, FieldGrid, Section } from "@/components/layout";
 import { CancellationBadge } from "@/components/status-badges";
+import type { ReinstateClockImpact } from "@/lib/domain/project-settings";
 import { formatDate } from "@/lib/format";
 import type { ProjectDetail } from "@/server/data/projects.repository";
 import { CancellationDialog, ReinstateDialog } from "./cancellation-dialog";
@@ -57,8 +58,8 @@ export function ProjectStatusSection({
   money: { received: number; balanceDue: number };
   /** Incentives set and not yet paid (the office's view of the whole sale). */
   unpaid: { count: number; total: number };
-  /** What reopening the feasibility clock on its old date would cost (see reinstateClockImpact). */
-  clockImpact: { feasibilityDate: string; costNow: number; costReopened: number } | null;
+  /** Whether reopening on the old feasibility date brings it back expired (see reinstateClockImpact). */
+  clockImpact: ReinstateClockImpact | null;
   className?: string;
 }) {
   const { cancellation, cancelled_on: cancelledOn, cancellation_remarks: remarks } = project;

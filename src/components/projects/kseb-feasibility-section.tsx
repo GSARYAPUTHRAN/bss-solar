@@ -36,6 +36,11 @@ function Line({
   );
 }
 
+/** "1 day", "12 days". */
+function dayCount(days: number): string {
+  return `${days} day${days === 1 ? "" : "s"}`;
+}
+
 function daysLeftLabel(
   status: FeasibilityStatus,
   stoppedBy: ProjectCancellation | null,
@@ -44,18 +49,18 @@ function daysLeftLabel(
     return stoppedBy ? `Stopped — project ${stoppedBy}` : "Closed at commissioning";
   }
   if (status.daysLeft === null) return "—";
-  if (status.daysLeft <= 0) return "Expires today";
-  return `${status.daysLeft} day${status.daysLeft === 1 ? "" : "s"}`;
+  if (status.daysLeft < 0) return `Expired ${dayCount(-status.daysLeft)} ago`;
+  if (status.daysLeft === 0) return "Expires today";
+  return dayCount(status.daysLeft);
 }
 
 /**
- * The KSEB side of a project: the feasibility validity clock (and what BSS has
- * paid to keep it alive), and what the customer owes KSEB — the feasibility fee
- * plus registration at ₹1,000 per kW + GST.
+ * The KSEB side of a project: the feasibility deadline (valid 30 days, never
+ * renewed), and what the customer owes KSEB — the feasibility fee plus
+ * registration at ₹1,000 per kW + GST.
  *
  * A custom plan has no KSEB process, so there is nothing to show but that. A
- * cancelled or refunded project's clock has stopped (`cancellation`): what is
- * shown is where it stopped, with the renewals BSS already bore.
+ * cancelled or refunded project's deadline no longer counts (`cancellation`).
  */
 export function KsebFeasibilitySection({
   feasibility,
@@ -111,22 +116,14 @@ export function KsebFeasibilitySection({
             label="Feasibility date"
             value={feasibilityDate ? formatDate(feasibilityDate) : "Not captured yet"}
           />
-          <Line label="Valid until" value={formatDate(feasibility.validUntil)} />
+          <Line label="Deadline" value={formatDate(feasibility.validUntil)} />
           <Line label="Days left" value={daysLeftLabel(feasibility, stoppedBy)} />
-          <Line label="Renewals" value={feasibility.renewals} />
-          <Line
-            label="BSS extension cost"
-            value={formatCurrency(feasibility.extensionCost)}
-            emphasis
-          />
         </dl>
         <p className="mt-2 text-xs text-muted-foreground">
-          Valid for {KSEB_FEES.feasibilityValidityDays} days. Each further{" "}
-          {KSEB_FEES.feasibilityValidityDays} days until commissioning or
-          cancellation costs BSS{" "}
-          {formatCurrency(KSEB_FEES.feasibilityRenewalFee)}. The date is captured
-          automatically when “{STAGE_LABELS[FEASIBILITY_CAPTURE_STAGE]}” is
-          completed.
+          KSEB feasibility is valid for {KSEB_FEES.feasibilityValidityDays} days
+          and is not renewed — commission the plant before the deadline. The
+          date is captured automatically when
+          “{STAGE_LABELS[FEASIBILITY_CAPTURE_STAGE]}” is completed.
         </p>
       </div>
 

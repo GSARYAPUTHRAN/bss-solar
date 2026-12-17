@@ -65,8 +65,8 @@ export const MILESTONE_STATUS: StatusRegistry<MilestoneStatus> = {
 export const FEASIBILITY_STATE: StatusRegistry<FeasibilityState> = {
   not_set: { label: "Feasibility not set", badgeClass: GRAY },
   on_track: { label: "Feasibility valid", badgeClass: EMERALD },
-  expiring: { label: "Feasibility expiring", badgeClass: RED },
-  extended: { label: "Feasibility extended", badgeClass: AMBER },
+  expiring: { label: "Feasibility expiring", badgeClass: AMBER },
+  expired: { label: "Feasibility expired", badgeClass: RED },
   closed: { label: "Feasibility closed", badgeClass: GRAY },
 };
 

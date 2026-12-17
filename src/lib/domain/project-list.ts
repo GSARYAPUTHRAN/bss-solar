@@ -5,7 +5,6 @@ import {
   classifyFeasibility,
   type FeasibilityStatus,
 } from "./kseb";
-import { amount } from "./payment";
 import { PLAN_TYPES } from "./plan";
 import { TONES, type StatusRegistry } from "./status";
 import type { PlanType, ProjectListRow } from "@/lib/types";
@@ -118,46 +117,30 @@ export type FeasibilityColumns = Pick<
   ProjectListRow,
   | "is_completed"
   | "feasibility_date"
-  | "feasibility_periods"
   | "feasibility_renewals"
   | "feasibility_valid_until"
   | "feasibility_days_left"
-  | "feasibility_extension_cost"
   | "cancellation"
   | "plan_type"
 >;
 
 /**
  * A view row's feasibility status, with the same states and precedence as
- * `feasibilityStatus` in kseb.ts (not_set → closed → expiring → extended →
+ * `feasibilityStatus` in kseb.ts (not_set → closed → expired → expiring →
  * on_track). project-list.test.ts pins the two together.
  */
 export function listRowFeasibility(row: FeasibilityColumns): FeasibilityStatus {
   if (!row.feasibility_date) {
-    return {
-      state: "not_set",
-      periods: null,
-      renewals: 0,
-      validUntil: null,
-      daysLeft: null,
-      extensionCost: 0,
-    };
+    return { state: "not_set", validUntil: null, daysLeft: null };
   }
 
-  const renewals = row.feasibility_renewals ?? 0;
-  const status = {
-    periods: row.feasibility_periods,
-    renewals,
-    validUntil: row.feasibility_valid_until,
-    extensionCost: amount(row.feasibility_extension_cost),
-  };
   // The view leaves days-left null once the plant is commissioned or the
-  // project cancelled / refunded.
+  // project cancelled / refunded; it goes negative once the deadline passed.
   const closed =
     row.is_completed || row.cancellation != null || row.feasibility_days_left === null;
   const daysLeft = closed ? null : row.feasibility_days_left;
-  const state = classifyFeasibility({ hasDate: true, closed, daysLeft, renewals });
-  return { ...status, state, daysLeft };
+  const state = classifyFeasibility({ hasDate: true, closed, daysLeft });
+  return { state, validUntil: row.feasibility_valid_until, daysLeft };
 }
 
 /**
@@ -167,10 +150,10 @@ export function listRowFeasibility(row: FeasibilityColumns): FeasibilityStatus {
  *
  * Only an active project has a running clock, so only it can be expiring or
  * missing its date; a cancelled or refunded project has none, and a custom plan
- * has no feasibility date to miss. "extended" is every project on which BSS has
- * borne a renewal fee, commissioned or cancelled ones included: the fee stays a
- * cost after the clock stops, and the dashboard's extension-cost total (which
- * counts every project) drills down to this filter.
+ * has no feasibility date to miss. "extended" was every project on which BSS
+ * had borne a renewal fee; KSEB no longer renews a feasibility, so the view
+ * reports no renewals and it selects nothing (the dashboard's extension cost,
+ * which drills down to it, is always 0).
  */
 export function matchesFeasibilityFilter(
   row: FeasibilityColumns,

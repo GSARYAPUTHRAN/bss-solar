@@ -21,8 +21,8 @@ const CHIP = "text-[10px]";
 /**
  * A project on the kanban board. Flags only what needs attention: a project
  * that was cancelled or refunded, a custom plan, a feasibility that is about to
- * lapse or already costing BSS renewals, and a commissioned plant that is not
- * fully paid.
+ * expire or already has (KSEB never renews it), and a commissioned plant that
+ * is not fully paid.
  *
  * The office (`showCoordinator`) sees everyone on the sale; a coordinator sees
  * who they share it with and their own incentive.
@@ -40,7 +40,7 @@ export function ProjectBoardCard({
   const progress = listRowProgress(p);
   const feasibility = listRowFeasibility(p);
   const flagFeasibility =
-    feasibility.state === "expiring" || feasibility.state === "extended";
+    feasibility.state === "expiring" || feasibility.state === "expired";
   const team = teamNote(p, { id: viewerId, office: showCoordinator });
   const done = completionLabel(p.plan_type);
 

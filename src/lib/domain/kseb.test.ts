@@ -3,8 +3,9 @@ import { addDays } from "./dates";
 import {
   FEASIBILITY_WARNING_DAYS,
   KSEB_FEES,
+  classifyFeasibility,
   customerKsebFees,
-  feasibilityPeriods,
+  feasibilityDeadline,
   feasibilityStatus,
   registrationFee,
 } from "./kseb";
@@ -18,11 +19,11 @@ describe("KSEB_FEES", () => {
     expect(KSEB_FEES).toEqual({
       feasibilityFee: 1000,
       feasibilityValidityDays: 30,
-      feasibilityRenewalFee: 1000,
       registrationFeePerKw: 1000,
       gstRate: 0.18,
     });
-    expect(FEASIBILITY_WARNING_DAYS).toBe(7);
+    // Expiring = the last ten days before the deadline (SQL feasibility_warning_days()).
+    expect(FEASIBILITY_WARNING_DAYS).toBe(10);
   });
 });
 
@@ -97,36 +98,19 @@ describe("customerKsebFees", () => {
   });
 });
 
-describe("feasibilityPeriods", () => {
-  it.each([
-    [0, 1],
-    [1, 1],
-    [29, 1],
-    [30, 1],
-    [31, 2],
-    [59, 2],
-    [60, 2],
-    [61, 3],
-    [90, 3],
-    [91, 4],
-    [365, 13],
-  ])("day %i of the clock is period %i", (elapsed, periods) => {
-    expect(feasibilityPeriods(START, day(elapsed))).toBe(periods);
+describe("feasibilityDeadline", () => {
+  it("is the feasibility date + 30 days", () => {
+    expect(feasibilityDeadline(START)).toBe("2026-01-31");
+    expect(feasibilityDeadline("2026-12-20")).toBe("2027-01-19");
   });
 
-  it("counts a future start as the first period", () => {
-    expect(feasibilityPeriods(START, day(-1))).toBe(1);
-    expect(feasibilityPeriods(START, day(-400))).toBe(1);
-  });
-
-  it("is calendar-aware across a leap year", () => {
-    // 2024-02-01 + 30 = 2024-03-02 (29-day February).
-    expect(feasibilityPeriods("2024-02-01", "2024-03-02")).toBe(1);
-    expect(feasibilityPeriods("2024-02-01", "2024-03-03")).toBe(2);
+  it("is calendar-aware across a leap February", () => {
+    expect(feasibilityDeadline("2024-02-01")).toBe("2024-03-02");
+    expect(feasibilityDeadline("2025-02-01")).toBe("2025-03-03");
   });
 
   it("throws on a malformed date", () => {
-    expect(() => feasibilityPeriods("2026-02-30", "2026-03-01")).toThrow(RangeError);
+    expect(() => feasibilityDeadline("2026-02-30")).toThrow(RangeError);
   });
 });
 
@@ -134,11 +118,8 @@ describe("feasibilityStatus — not set", () => {
   it.each([[null], [undefined], [""]])("is not_set for %j", (feasibilityDate) => {
     expect(feasibilityStatus({ feasibilityDate, today: "2026-10-10" })).toEqual({
       state: "not_set",
-      periods: null,
-      renewals: 0,
       validUntil: null,
       daysLeft: null,
-      extensionCost: 0,
     });
   });
 
@@ -154,97 +135,60 @@ describe("feasibilityStatus — not set", () => {
   });
 });
 
-describe("feasibilityStatus — active clock", () => {
+describe("feasibilityStatus — live project", () => {
   const at = (elapsed: number) =>
     feasibilityStatus({ feasibilityDate: START, today: day(elapsed) });
 
-  it("is on_track on the feasibility day itself, with the full validity left", () => {
-    expect(at(0)).toEqual({
-      state: "on_track",
-      periods: 1,
-      renewals: 0,
-      validUntil: "2026-01-31",
-      daysLeft: 30,
-      extensionCost: 0,
-    });
+  it("is on_track on the feasibility day itself, with the full 30 days left", () => {
+    expect(at(0)).toEqual({ state: "on_track", validUntil: "2026-01-31", daysLeft: 30 });
   });
 
-  it("stays on_track until more than 7 days are left", () => {
-    expect(at(22)).toMatchObject({ state: "on_track", daysLeft: 8 });
+  it("stays on_track while more than 10 days are left", () => {
+    expect(at(19)).toEqual({ state: "on_track", validUntil: "2026-01-31", daysLeft: 11 });
   });
 
-  it("is expiring with exactly 7 days left", () => {
-    expect(at(23)).toMatchObject({ state: "expiring", daysLeft: FEASIBILITY_WARNING_DAYS });
-  });
-
-  it("is expiring on the last valid day with 0 days left and no renewal yet", () => {
-    expect(at(30)).toEqual({
+  it("is expiring with exactly 10 days left", () => {
+    expect(at(20)).toEqual({
       state: "expiring",
-      periods: 1,
-      renewals: 0,
       validUntil: "2026-01-31",
-      daysLeft: 0,
-      extensionCost: 0,
+      daysLeft: FEASIBILITY_WARNING_DAYS,
     });
   });
 
-  it("is extended the day after the first validity lapses — BSS pays ₹1,000", () => {
-    expect(at(31)).toEqual({
-      state: "extended",
-      periods: 2,
-      renewals: 1,
-      validUntil: "2026-03-02",
-      daysLeft: 29,
-      extensionCost: 1000,
-    });
+  it("is expiring on the deadline day itself, with 0 days left", () => {
+    expect(at(30)).toEqual({ state: "expiring", validUntil: "2026-01-31", daysLeft: 0 });
   });
 
-  it("prefers expiring over extended when a renewed period is about to lapse", () => {
-    expect(at(59)).toMatchObject({ state: "expiring", renewals: 1, daysLeft: 1 });
-    expect(at(60)).toMatchObject({ state: "expiring", renewals: 1, daysLeft: 0 });
+  it("is expired the day after the deadline — KSEB does not renew it", () => {
+    expect(at(31)).toEqual({ state: "expired", validUntil: "2026-01-31", daysLeft: -1 });
   });
 
-  it("charges one renewal per further period", () => {
-    expect(at(61)).toEqual({
-      state: "extended",
-      periods: 3,
-      renewals: 2,
-      validUntil: "2026-04-01",
-      daysLeft: 29,
-      extensionCost: 2000,
-    });
-    expect(at(365)).toMatchObject({ periods: 13, renewals: 12, extensionCost: 12000 });
+  it("keeps the same deadline however long it runs, counting the days since it passed", () => {
+    expect(at(61)).toEqual({ state: "expired", validUntil: "2026-01-31", daysLeft: -31 });
+    expect(at(365)).toEqual({ state: "expired", validUntil: "2026-01-31", daysLeft: -335 });
   });
 
-  it("never reports negative days left while the clock runs", () => {
+  it("keeps validUntil = date + 30 and daysLeft = deadline − today on every day", () => {
     for (let elapsed = -45; elapsed <= 400; elapsed++) {
       const s = at(elapsed);
-      expect(s.daysLeft).not.toBeNull();
-      expect(s.daysLeft!).toBeGreaterThanOrEqual(0);
-      expect(s.daysLeft!).toBeLessThanOrEqual(
-        KSEB_FEES.feasibilityValidityDays + Math.max(0, -elapsed),
+      expect(s.validUntil).toBe(addDays(START, KSEB_FEES.feasibilityValidityDays));
+      expect(s.daysLeft).toBe(KSEB_FEES.feasibilityValidityDays - elapsed);
+      expect(s.state).toBe(
+        s.daysLeft! < 0
+          ? "expired"
+          : s.daysLeft! <= FEASIBILITY_WARNING_DAYS
+            ? "expiring"
+            : "on_track",
       );
     }
   });
 
-  it("keeps validUntil = start + 30 × periods and cost = renewals × ₹1,000", () => {
-    for (let elapsed = 0; elapsed <= 200; elapsed++) {
-      const s = at(elapsed);
-      expect(s.validUntil).toBe(addDays(START, 30 * s.periods!));
-      expect(s.renewals).toBe(s.periods! - 1);
-      expect(s.extensionCost).toBe(s.renewals * KSEB_FEES.feasibilityRenewalFee);
-    }
-  });
-
-  it("treats a future feasibility date as on_track for its first period", () => {
-    // Starts 31 days after today: valid until start + 30.
+  it("treats a future feasibility date as on_track, counting to its own deadline", () => {
+    // Dated 31 days after today: the deadline is 61 days away.
     expect(feasibilityStatus({ feasibilityDate: day(31), today: START })).toEqual({
       state: "on_track",
-      periods: 1,
-      renewals: 0,
       validUntil: day(61),
       daysLeft: 61,
-      extensionCost: 0,
     });
   });
 
@@ -256,8 +200,8 @@ describe("feasibilityStatus — active clock", () => {
   });
 });
 
-describe("feasibilityStatus — commissioned (clock stopped)", () => {
-  it("freezes the clock at the commissioning date, not today", () => {
+describe("feasibilityStatus — commissioned", () => {
+  it("is closed, with the deadline kept and no days left", () => {
     expect(
       feasibilityStatus({
         feasibilityDate: START,
@@ -265,39 +209,10 @@ describe("feasibilityStatus — commissioned (clock stopped)", () => {
         isCompleted: true,
         today: "2026-10-10",
       }),
-    ).toEqual({
-      state: "closed",
-      periods: 1,
-      renewals: 0,
-      validUntil: "2026-01-31",
-      daysLeft: null,
-      extensionCost: 0,
-    });
+    ).toEqual({ state: "closed", validUntil: "2026-01-31", daysLeft: null });
   });
 
-  it("reads completedAt as its IST calendar date", () => {
-    // 2026-03-02T19:00Z is 00:30 on 2026-03-03 in IST — day 61, a third period.
-    // Reading the UTC date (day 60) would under-count BSS's renewal cost.
-    expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        completedAt: "2026-03-02T19:00:00Z",
-        isCompleted: true,
-        today: "2026-10-10",
-      }),
-    ).toMatchObject({ state: "closed", periods: 3, renewals: 2, extensionCost: 2000 });
-
-    expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        completedAt: "2026-03-02T18:29:59Z",
-        isCompleted: true,
-        today: "2026-10-10",
-      }),
-    ).toMatchObject({ state: "closed", periods: 2, renewals: 1, extensionCost: 1000 });
-  });
-
-  it("is closed rather than expiring, even inside the warning window", () => {
+  it("is closed rather than expiring inside the warning window", () => {
     expect(
       feasibilityStatus({
         feasibilityDate: START,
@@ -308,44 +223,29 @@ describe("feasibilityStatus — commissioned (clock stopped)", () => {
     ).toMatchObject({ state: "closed", daysLeft: null });
   });
 
-  it("closes on isCompleted alone, running the clock to today (as the SQL view does)", () => {
+  it("is closed rather than expired when commissioned after the deadline", () => {
     expect(
       feasibilityStatus({
         feasibilityDate: START,
-        completedAt: null,
+        completedAt: `${day(45)}T06:00:00Z`,
         isCompleted: true,
-        today: day(45),
+        today: day(60),
       }),
-    ).toMatchObject({ state: "closed", periods: 2, renewals: 1, daysLeft: null });
+    ).toEqual({ state: "closed", validUntil: "2026-01-31", daysLeft: null });
   });
 
-  it("closes on completedAt alone", () => {
+  it("closes on isCompleted alone, or on completedAt alone", () => {
     expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        completedAt: "2026-01-10T06:00:00Z",
-        today: day(45),
-      }),
-    ).toMatchObject({ state: "closed", periods: 1, renewals: 0 });
-  });
-
-  it("counts a commissioning before the feasibility date as the first period", () => {
+      feasibilityStatus({ feasibilityDate: START, isCompleted: true, today: day(45) }),
+    ).toMatchObject({ state: "closed", daysLeft: null });
     expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        completedAt: "2025-12-01T06:00:00Z",
-        isCompleted: true,
-        today: "2026-10-10",
-      }),
-    ).toMatchObject({ state: "closed", periods: 1, renewals: 0, extensionCost: 0 });
+      feasibilityStatus({ feasibilityDate: START, completedAt: `${day(10)}T06:00:00Z`, today: day(45) }),
+    ).toMatchObject({ state: "closed", daysLeft: null });
   });
 });
 
-// Cancelled / refunded projects stop the clock on cancelled_on exactly as
-// commissioning does. The views compute
-// coalesce(least(completion IST date, cancelled_on), ist_today()).
-describe("feasibilityStatus — cancelled or refunded (clock stopped)", () => {
-  it("freezes the clock at the cancellation date, not today", () => {
+describe("feasibilityStatus — cancelled or refunded", () => {
+  it("is closed, with the deadline kept and no days left", () => {
     expect(
       feasibilityStatus({
         feasibilityDate: START,
@@ -353,48 +253,24 @@ describe("feasibilityStatus — cancelled or refunded (clock stopped)", () => {
         isCancelled: true,
         today: "2026-10-10",
       }),
-    ).toEqual({
-      state: "closed",
-      periods: 1,
-      renewals: 0,
-      validUntil: day(30),
-      daysLeft: null,
-      extensionCost: 0,
-    });
+    ).toEqual({ state: "closed", validUntil: day(30), daysLeft: null });
   });
 
-  it("charges the renewals BSS already bore before the cancellation", () => {
-    // Day 45 is the second period: one ₹1,000 renewal, kept as a cost.
-    expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        cancelledOn: day(45),
-        isCancelled: true,
-        today: "2026-10-10",
-      }),
-    ).toMatchObject({ state: "closed", periods: 2, renewals: 1, extensionCost: 1000 });
-  });
-
-  it("is closed rather than expiring, even inside the warning window", () => {
-    expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        cancelledOn: day(29),
-        isCancelled: true,
-        today: day(29),
-      }),
-    ).toMatchObject({ state: "closed", daysLeft: null });
+  it("is closed rather than expiring or expired", () => {
+    for (const today of [day(25), day(29), day(45)]) {
+      expect(
+        feasibilityStatus({ feasibilityDate: START, cancelledOn: day(20), isCancelled: true, today }),
+      ).toMatchObject({ state: "closed", daysLeft: null });
+    }
   });
 
   it("closes on the date alone, or on the flag alone", () => {
     expect(
       feasibilityStatus({ feasibilityDate: START, cancelledOn: day(10), today: day(45) }),
-    ).toMatchObject({ state: "closed", periods: 1, renewals: 0 });
-    // Cancelled with no recorded date: closed, the clock running to today as
-    // for a commissioned project with no completion date.
+    ).toMatchObject({ state: "closed", daysLeft: null });
     expect(
       feasibilityStatus({ feasibilityDate: START, isCancelled: true, today: day(45) }),
-    ).toMatchObject({ state: "closed", periods: 2, renewals: 1, daysLeft: null });
+    ).toMatchObject({ state: "closed", daysLeft: null });
   });
 
   it("does not treat isCancelled=false or a null date as cancelled", () => {
@@ -408,67 +284,6 @@ describe("feasibilityStatus — cancelled or refunded (clock stopped)", () => {
     ).toMatchObject({ state: "on_track", daysLeft: 25 });
   });
 
-  it("stops at the earlier of commissioning and cancellation", () => {
-    // Commissioned on day 20, then cancelled on day 50: the clock stopped on 20.
-    expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        completedAt: `${day(20)}T06:00:00Z`,
-        isCompleted: true,
-        cancelledOn: day(50),
-        isCancelled: true,
-        today: "2026-10-10",
-      }),
-    ).toMatchObject({ state: "closed", periods: 1, renewals: 0 });
-    // Cancelled on day 20, completion stamped on day 50: the clock stopped on 20.
-    expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        completedAt: `${day(50)}T06:00:00Z`,
-        isCompleted: true,
-        cancelledOn: day(20),
-        isCancelled: true,
-        today: "2026-10-10",
-      }),
-    ).toMatchObject({ state: "closed", periods: 1, renewals: 0 });
-  });
-
-  it("uses the cancellation date when the commissioning was never dated", () => {
-    expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        isCompleted: true,
-        cancelledOn: day(20),
-        isCancelled: true,
-        today: "2026-10-10",
-      }),
-    ).toMatchObject({ state: "closed", periods: 1, renewals: 0 });
-  });
-
-  it("reads the commissioning instant as its IST date when comparing", () => {
-    // 2026-01-31T19:00Z is 2026-02-01 00:30 IST (day 31): later than a
-    // cancellation on 2026-01-31 (day 30), which therefore wins.
-    expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        completedAt: "2026-01-31T19:00:00Z",
-        isCompleted: true,
-        cancelledOn: day(30),
-        isCancelled: true,
-        today: "2026-10-10",
-      }),
-    ).toMatchObject({ periods: 1, renewals: 0 });
-    // …but with no cancellation the same instant is day 31: a second period.
-    expect(
-      feasibilityStatus({
-        feasibilityDate: START,
-        completedAt: "2026-01-31T19:00:00Z",
-        isCompleted: true,
-        today: "2026-10-10",
-      }),
-    ).toMatchObject({ periods: 2, renewals: 1 });
-  });
-
   it("is still not_set without a feasibility date", () => {
     expect(
       feasibilityStatus({
@@ -478,5 +293,20 @@ describe("feasibilityStatus — cancelled or refunded (clock stopped)", () => {
         today: day(30),
       }).state,
     ).toBe("not_set");
+  });
+});
+
+describe("classifyFeasibility", () => {
+  it("orders the states not_set → closed → expired → expiring → on_track", () => {
+    expect(classifyFeasibility({ hasDate: false, closed: true, daysLeft: -5 })).toBe("not_set");
+    expect(classifyFeasibility({ hasDate: true, closed: true, daysLeft: -5 })).toBe("closed");
+    expect(classifyFeasibility({ hasDate: true, closed: false, daysLeft: -1 })).toBe("expired");
+    expect(classifyFeasibility({ hasDate: true, closed: false, daysLeft: 0 })).toBe("expiring");
+    expect(classifyFeasibility({ hasDate: true, closed: false, daysLeft: 10 })).toBe("expiring");
+    expect(classifyFeasibility({ hasDate: true, closed: false, daysLeft: 11 })).toBe("on_track");
+  });
+
+  it("is on_track for a live date whose days left are unknown", () => {
+    expect(classifyFeasibility({ hasDate: true, closed: false, daysLeft: null })).toBe("on_track");
   });
 });

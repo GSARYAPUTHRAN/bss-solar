@@ -1,8 +1,7 @@
 import { formatCurrency, formatDate } from "@/lib/format";
 import { STAGE_LABELS, TICKET_STATUS_LABELS } from "@/lib/constants";
 import { coordinatorsLabel } from "./coordinators";
-import { addDays, diffDays } from "./dates";
-import { feasibilityStatus, FEASIBILITY_WARNING_DAYS, KSEB_FEES } from "./kseb";
+import { feasibilityStatus, FEASIBILITY_WARNING_DAYS } from "./kseb";
 import { isActiveTicket } from "./ticket-workflow";
 import type {
   PaymentPurpose,
@@ -246,9 +245,9 @@ export type NotificationEvent = Actor &
         projectId: string;
         clientName: string;
         daysLeft: number;
+        /** The deadline: feasibility date + 30 days (KSEB never renews it). */
         validUntil: string;
-        period: number;
-        /** The warning threshold crossed (7 or 1) — part of the dedupe key. */
+        /** The warning threshold crossed (10 or 1) — part of the dedupe key. */
         threshold: number;
       }
     | {
@@ -544,7 +543,7 @@ export function describe(event: NotificationEvent): NotificationMessage {
           event.daysLeft <= 0
             ? "Feasibility expires today"
             : `Feasibility expires in ${event.daysLeft} day${event.daysLeft === 1 ? "" : "s"}`,
-        body: `${event.clientName} — valid until ${formatDate(event.validUntil)}. Commission before then to avoid a ${formatCurrency(KSEB_FEES.feasibilityRenewalFee)} renewal.`,
+        body: `${event.clientName} · deadline ${formatDate(event.validUntil)}. KSEB will not renew it.`,
         link: `/projects/${event.projectId}`,
         // Keyed on the validity window, not its ordinal: if the office corrects
         // the feasibility date, the new window's alerts must not collide with
@@ -561,26 +560,17 @@ export function describe(event: NotificationEvent): NotificationMessage {
   }
 }
 
-/** Second, final reminder before a period lapses. */
+/** Second, final reminder before the deadline. */
 export const FEASIBILITY_FINAL_WARNING_DAYS = 1;
 
 /**
- * Days into a renewed period during which the renewal is still announced. It is
- * news the day it happens; the slack covers missed daily runs. An older renewal
- * — a legacy project from the onboarding import, or a feasibility date entered
- * after the fact — is history, not an alert.
- */
-export const FEASIBILITY_RENEWAL_GRACE_DAYS = 3;
-
-/**
  * The feasibility alerts a project warrants today (the daily cron emits these;
- * dedupe keys make re-runs harmless). An active project:
- *   - in a period renewed within the last 3 days → one "extended" alert per
- *     renewal;
- *   - within 7 days of its period ending → an "expiring" alert at the 7-day
- *     threshold and again at the 1-day threshold.
- * Each goes to the office and every coordinator of the sale. A cancelled or
- * refunded project has no running clock, so it warrants none.
+ * dedupe keys make re-runs harmless). A live project within 10 days of its
+ * deadline (KSEB never renews a feasibility) → an "expiring" alert at the
+ * 10-day threshold and again at the 1-day threshold. Each goes to the office
+ * and every coordinator of the sale. A commissioned, cancelled or refunded
+ * project, or one already past its deadline, warrants none. "extended" is no
+ * longer emitted: there are no renewals.
  */
 export function feasibilityEvents(
   project: {
@@ -602,47 +592,23 @@ export function feasibilityEvents(
     isCompleted: project.isCompleted,
     today,
   });
-  if (
-    status.state === "not_set" ||
-    status.state === "closed" ||
-    status.periods === null ||
-    status.validUntil === null ||
-    status.daysLeft === null
-  ) {
+  if (status.state !== "expiring" || status.validUntil === null || status.daysLeft === null) {
     return [];
   }
 
-  const base = {
-    actorId: null,
-    coordinatorIds: project.coordinatorIds,
-    projectId: project.projectId,
-    clientName: project.clientName,
-  };
-  const events: NotificationEvent[] = [];
-
-  // The current period began the day after the previous one ended.
-  const periodStart = addDays(status.validUntil, 1 - KSEB_FEES.feasibilityValidityDays);
-  if (status.renewals > 0 && diffDays(periodStart, today) <= FEASIBILITY_RENEWAL_GRACE_DAYS) {
-    events.push({
-      ...base,
-      type: "feasibility.extended",
-      renewals: status.renewals,
-      validUntil: status.validUntil,
-      extensionCost: status.extensionCost,
-    });
-  }
-  if (status.daysLeft <= FEASIBILITY_WARNING_DAYS) {
-    events.push({
-      ...base,
+  return [
+    {
+      actorId: null,
+      coordinatorIds: project.coordinatorIds,
+      projectId: project.projectId,
+      clientName: project.clientName,
       type: "feasibility.expiring",
       daysLeft: status.daysLeft,
       validUntil: status.validUntil,
-      period: status.periods,
       threshold:
         status.daysLeft <= FEASIBILITY_FINAL_WARNING_DAYS
           ? FEASIBILITY_FINAL_WARNING_DAYS
           : FEASIBILITY_WARNING_DAYS,
-    });
-  }
-  return events;
+    },
+  ];
 }

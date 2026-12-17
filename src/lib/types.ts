@@ -336,12 +336,18 @@ export interface ProjectListRow extends LedgerAggregates {
   /** Commissioned, not cancelled or refunded, and the contract is not fully collected. */
   payment_pending: boolean | null;
   feasibility_date: string | null;
+  /** @deprecated KSEB never renews a feasibility: 1 when a date is set. */
   feasibility_periods: number | null;
+  /** @deprecated Always 0 when a date is set — there are no renewals. */
   feasibility_renewals: number | null;
+  /** The deadline: feasibility date + 30 days. */
   feasibility_valid_until: string | null;
-  /** Days left in the current validity period; null once commissioned or cancelled. */
+  /**
+   * Days to the deadline for a live project (negative once it has passed);
+   * null once commissioned, cancelled or refunded.
+   */
   feasibility_days_left: number | null;
-  /** Renewals × ₹1,000 — borne by BSS. */
+  /** @deprecated Always 0 — nothing is borne without renewals. */
   feasibility_extension_cost: number | null;
   /**
    * @deprecated The caller's visible incentives, summed — use `incentive_total`.

@@ -95,7 +95,6 @@ const expiring: EventOf<"feasibility.expiring"> = {
   clientName: "Anil Kumar",
   daysLeft: 7,
   validUntil: "2026-01-31",
-  period: 1,
   threshold: 7,
 };
 

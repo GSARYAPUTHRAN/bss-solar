@@ -126,7 +126,6 @@ export default async function ProjectDetailPage({
           feasibilityDate: project.feasibility_date,
           completedAt: project.completed_at,
           isCompleted: project.is_completed,
-          cancelledOn: project.cancelled_on,
           today,
         })
       : null;

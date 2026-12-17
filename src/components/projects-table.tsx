@@ -60,14 +60,15 @@ function StageCell({ project: p }: { project: ProjectListRow }) {
 }
 
 /**
- * Feasibility, but only while the clock is running or worth a look. A custom
- * plan has no KSEB process, and a cancelled project with no date has no clock.
+ * Feasibility, but only while the deadline matters. A custom plan has no KSEB
+ * process, a cancelled project with no date has none, and once a project is
+ * commissioned, cancelled or refunded its deadline no longer counts.
  */
 function FeasibilityCell({ project }: { project: ProjectListRow }) {
   if (project.plan_type === "custom") return <>—</>;
   const status = listRowFeasibility(project);
   if (status.state === "not_set" && project.cancellation) return <>—</>;
-  if (status.state === "closed" && status.renewals === 0) return <>—</>;
+  if (status.state === "closed") return <>—</>;
   return <FeasibilityBadge status={status} />;
 }
 
@@ -92,7 +93,7 @@ function MobileSummary({
         <PlanBadge plan={p.plan_type} />
         {/* A cancelled project's stage cell already says nothing more is due. */}
         {!p.cancellation && <PaymentBadge source={p} isCompleted={p.is_completed} />}
-        {(feasibility.state === "expiring" || feasibility.state === "extended") && (
+        {(feasibility.state === "expiring" || feasibility.state === "expired") && (
           <FeasibilityBadge status={feasibility} />
         )}
       </div>

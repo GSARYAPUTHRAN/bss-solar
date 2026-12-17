@@ -6,7 +6,7 @@ import { serviceRoleStore, type NotificationStore } from "@/server/notifications
 
 /**
  * Daily KSEB feasibility alerts. For every active project with a feasibility
- * date, emit the "expiring" / "extended" events its clock warrants today (see
+ * date, emit the "expiring" events its deadline warrants today (see
  * feasibilityEvents) and deliver them. Dedupe keys on the notification rows
  * make re-runs harmless: a second run the same day inserts and pushes nothing.
  */

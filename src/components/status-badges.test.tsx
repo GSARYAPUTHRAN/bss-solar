@@ -7,6 +7,7 @@ import { STAGE_LABELS } from "@/lib/constants";
 import { formatCurrency } from "@/lib/format";
 import {
   CancellationBadge,
+  FeasibilityBadge,
   PaymentBadge,
   PlanBadge,
   StageBadge,
@@ -29,6 +30,30 @@ describe("CancellationBadge", () => {
   it.each([null, undefined])("renders nothing for a live project (%s)", (cancellation) => {
     const { container } = render(<CancellationBadge cancellation={cancellation} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("FeasibilityBadge", () => {
+  it.each([
+    [{ state: "on_track", daysLeft: 30 }, "Feasibility valid · 30 days left"],
+    [{ state: "on_track", daysLeft: 11 }, "Feasibility valid · 11 days left"],
+    [{ state: "expiring", daysLeft: 10 }, "Expiring · 10 days left"],
+    [{ state: "expiring", daysLeft: 1 }, "Expiring · 1 day left"],
+    [{ state: "expiring", daysLeft: 0 }, "Feasibility expires today"],
+    [{ state: "expired", daysLeft: -1 }, "Expired 1 day ago"],
+    [{ state: "expired", daysLeft: -12 }, "Expired 12 days ago"],
+    [{ state: "closed", daysLeft: null }, "Feasibility closed"],
+    [{ state: "not_set", daysLeft: null }, "Feasibility not set"],
+  ] as const)("%j reads %s", (status, label) => {
+    render(<FeasibilityBadge status={status} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it("is amber while expiring and red once expired", () => {
+    const { rerender } = render(<FeasibilityBadge status={{ state: "expiring", daysLeft: 3 }} />);
+    expect(screen.getByText("Expiring · 3 days left").className).toMatch(/amber/);
+    rerender(<FeasibilityBadge status={{ state: "expired", daysLeft: -3 }} />);
+    expect(screen.getByText("Expired 3 days ago").className).toMatch(/red/);
   });
 });
 
