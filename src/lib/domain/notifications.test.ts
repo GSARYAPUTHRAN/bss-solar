@@ -191,6 +191,29 @@ const EVENTS: { [K in EmittedNotificationType]: EventOf<K> } = {
     scheduledDate: "2026-10-15",
     stillAssigned: true,
   },
+  "ticket.created": {
+    type: "ticket.created",
+    actorId: "coord-1",
+    actorName: "Rahul",
+    ticketId: "t-1",
+    ticketNo: "ST-2026-0001",
+    clientName: "Anil Kumar",
+    ticketType: "adhoc",
+    coordinatorIds: ["coord-1", "coord-2"],
+    notifyOffice: true,
+  },
+  "ticket.progress": {
+    type: "ticket.progress",
+    actorId: "sup-1",
+    actorName: "Shyam",
+    ticketId: "t-1",
+    ticketNo: "ST-2026-0001",
+    clientName: "Anil Kumar",
+    coordinatorIds: ["coord-1"],
+    change: "assigned",
+    engineerName: "Suresh",
+    scheduledDate: "2026-10-15",
+  },
   "feasibility.expiring": {
     type: "feasibility.expiring",
     actorId: null,
@@ -247,6 +270,17 @@ const VARIANTS: NotificationEvent[] = [
   { ...EVENTS["ticket.updated"], reason: "reopened", status: "open", ticketNo: null },
   { ...EVENTS["ticket.updated"], reason: "status_changed", status: "in_progress" },
   { ...EVENTS["ticket.updated"], reason: "status_changed", status: "completed" },
+  { ...EVENTS["ticket.created"], ticketNo: null, clientName: null, ticketType: "routine_6m" },
+  { ...EVENTS["ticket.created"], notifyOffice: false },
+  { ...EVENTS["ticket.progress"], engineerName: null, scheduledDate: null },
+  { ...EVENTS["ticket.progress"], change: "scheduled" },
+  { ...EVENTS["ticket.progress"], change: "scheduled", scheduledDate: null },
+  { ...EVENTS["ticket.progress"], change: "rescheduled" },
+  { ...EVENTS["ticket.progress"], change: "rescheduled", scheduledDate: null },
+  { ...EVENTS["ticket.progress"], change: "in_progress", clientName: null },
+  { ...EVENTS["ticket.progress"], change: "completed", ticketNo: null },
+  { ...EVENTS["ticket.progress"], change: "cancelled" },
+  { ...EVENTS["ticket.progress"], change: "reopened" },
   { ...EVENTS["feasibility.expiring"], daysLeft: 1, threshold: 1 },
   { ...EVENTS["feasibility.expiring"], daysLeft: 0, threshold: 0 },
   // A pending work order: no project yet.
@@ -306,6 +340,19 @@ describe("NOTIFICATION_TYPES", () => {
     ]);
   });
 
+  it("catalogues the service desk's ticket events as pushed service events", () => {
+    expect(NOTIFICATION_TYPES["ticket.created"]).toEqual({
+      label: "New service ticket",
+      push: true,
+      category: "service",
+    });
+    expect(NOTIFICATION_TYPES["ticket.progress"]).toEqual({
+      label: "Service ticket progress",
+      push: true,
+      category: "service",
+    });
+  });
+
   it("catalogues the incentive instalment as a pushed payment-category event", () => {
     expect(NOTIFICATION_TYPES["incentive.paid"]).toEqual({
       label: "Incentive instalment paid",
@@ -358,29 +405,47 @@ describe("isNotificationType / categoryOf", () => {
 });
 
 describe("audienceFor", () => {
-  it.each<[EmittedNotificationType, { office: boolean; users: string[] }]>([
-    ["work_order.submitted", { office: true, users: [] }],
-    ["work_order.assigned", { office: false, users: ["coord-1"] }],
-    ["work_order.updated", { office: true, users: ["coord-1", "coord-2"] }],
-    ["work_order.approved", { office: false, users: ["coord-1"] }],
-    ["work_order.rejected", { office: false, users: ["coord-1"] }],
-    ["work_order.coordinator_added", { office: true, users: ["coord-2"] }],
-    ["work_order.coordinator_removed", { office: false, users: ["coord-2"] }],
-    ["project.milestone_completed", { office: false, users: ["coord-1"] }],
-    ["project.commissioned", { office: true, users: ["coord-1"] }],
-    ["project.cancelled", { office: true, users: ["coord-1"] }],
-    ["project.reinstated", { office: true, users: ["coord-1"] }],
-    ["payment.recorded", { office: false, users: ["coord-1"] }],
-    ["incentive.updated", { office: false, users: ["coord-1"] }],
-    ["incentive.paid", { office: false, users: ["coord-1"] }],
-    ["ticket.assigned", { office: false, users: ["eng-1"] }],
-    ["ticket.unassigned", { office: false, users: ["eng-1"] }],
-    ["ticket.status_changed", { office: true, users: [] }],
-    ["ticket.updated", { office: false, users: ["eng-1"] }],
-    ["feasibility.expiring", { office: true, users: ["coord-1"] }],
-    ["feasibility.expired", { office: true, users: ["coord-1"] }],
+  type Who = { office: boolean; supervisors: boolean; users: string[] };
+  const office = (users: string[] = []): Who => ({ office: true, supervisors: false, users });
+  const only = (users: string[]): Who => ({ office: false, supervisors: false, users });
+
+  it.each<[EmittedNotificationType, Who]>([
+    ["work_order.submitted", office()],
+    ["work_order.assigned", only(["coord-1"])],
+    ["work_order.updated", office(["coord-1", "coord-2"])],
+    ["work_order.approved", only(["coord-1"])],
+    ["work_order.rejected", only(["coord-1"])],
+    ["work_order.coordinator_added", office(["coord-2"])],
+    ["work_order.coordinator_removed", only(["coord-2"])],
+    ["project.milestone_completed", only(["coord-1"])],
+    ["project.commissioned", office(["coord-1"])],
+    ["project.cancelled", office(["coord-1"])],
+    ["project.reinstated", office(["coord-1"])],
+    ["payment.recorded", only(["coord-1"])],
+    ["incentive.updated", only(["coord-1"])],
+    ["incentive.paid", only(["coord-1"])],
+    ["ticket.assigned", only(["eng-1"])],
+    ["ticket.unassigned", only(["eng-1"])],
+    ["ticket.status_changed", office()],
+    ["ticket.updated", only(["eng-1"])],
+    ["ticket.created", { office: true, supervisors: true, users: ["coord-1", "coord-2"] }],
+    ["ticket.progress", { office: false, supervisors: true, users: ["coord-1"] }],
+    ["feasibility.expiring", office(["coord-1"])],
+    ["feasibility.expired", office(["coord-1"])],
   ])("%s → %j", (type, audience) => {
     expect(audienceFor(EVENTS[type])).toEqual(audience);
+  });
+
+  it("tells the supervisors only about service tickets being raised and moved", () => {
+    const toSupervisors = (Object.keys(EVENTS) as EmittedNotificationType[]).filter(
+      (type) => audienceFor(EVENTS[type]).supervisors,
+    );
+    expect(toSupervisors.sort()).toEqual(["ticket.created", "ticket.progress"]);
+  });
+
+  it("tells the office of a new ticket only when someone outside the office raised it", () => {
+    expect(audienceFor({ ...EVENTS["ticket.created"], notifyOffice: false }).office).toBe(false);
+    expect(audienceFor({ ...EVENTS["ticket.created"], notifyOffice: true }).office).toBe(true);
   });
 
   it("never sends a service engineer's event to a coordinator or vice versa", () => {
@@ -424,7 +489,7 @@ describe("audienceFor", () => {
     };
 
     const heard = (event: NotificationEvent, actorId: string | null) =>
-      resolveRecipients(audienceFor(event), { officeIds: OFFICE, actorId }).sort();
+      resolveRecipients(audienceFor(event), { officeIds: OFFICE, supervisorIds: [], actorId }).sort();
 
     it.each(Object.entries(shared) as [keyof typeof shared, NotificationEvent][])(
       "%s reaches every coordinator (and the office where it should)",
@@ -452,7 +517,11 @@ describe("audienceFor", () => {
 
     it("keeps an incentive with its one person", () => {
       for (const incentive of [EVENTS["incentive.updated"], EVENTS["incentive.paid"]]) {
-        expect(audienceFor(incentive)).toEqual({ office: false, users: ["coord-1"] });
+        expect(audienceFor(incentive)).toEqual({
+          office: false,
+          supervisors: false,
+          users: ["coord-1"],
+        });
         expect("coordinatorIds" in incentive).toBe(false);
       }
     });
@@ -485,47 +554,79 @@ describe("audienceFor", () => {
 
 describe("resolveRecipients", () => {
   const officeIds = ["admin-1", "admin-2", "super-1"];
-
-  it("merges the office with named users, without duplicates", () => {
-    expect(
-      resolveRecipients({ office: true, users: ["coord-1", "admin-2"] }, { officeIds, actorId: null }).sort(),
-    ).toEqual(["admin-1", "admin-2", "coord-1", "super-1"]);
+  const supervisorIds = ["sup-1", "sup-2"];
+  const ctx = (actorId: string | null, over: Partial<{ officeIds: string[]; supervisorIds: string[] }> = {}) => ({
+    officeIds,
+    supervisorIds,
+    actorId,
+    ...over,
+  });
+  const audience = (office: boolean, users: string[], supervisors = false) => ({
+    office,
+    supervisors,
+    users,
   });
 
-  it("ignores the office ids when the audience is not the office", () => {
-    expect(resolveRecipients({ office: false, users: ["coord-1"] }, { officeIds, actorId: null })).toEqual([
+  it("merges the office with named users, without duplicates", () => {
+    expect(resolveRecipients(audience(true, ["coord-1", "admin-2"]), ctx(null)).sort()).toEqual([
+      "admin-1",
+      "admin-2",
       "coord-1",
+      "super-1",
     ]);
   });
 
-  it("never notifies the actor — whether named or part of the office", () => {
-    expect(
-      resolveRecipients({ office: true, users: ["coord-1"] }, { officeIds, actorId: "admin-1" }).sort(),
-    ).toEqual(["admin-2", "coord-1", "super-1"]);
-    expect(
-      resolveRecipients({ office: false, users: ["coord-1"] }, { officeIds, actorId: "coord-1" }),
-    ).toEqual([]);
+  it("ignores the office and supervisor ids when the audience is neither", () => {
+    expect(resolveRecipients(audience(false, ["coord-1"]), ctx(null))).toEqual(["coord-1"]);
+  });
+
+  it("adds every supervisor when the audience asks for them — with or without the office", () => {
+    expect(resolveRecipients(audience(false, ["coord-1"], true), ctx(null)).sort()).toEqual([
+      "coord-1",
+      "sup-1",
+      "sup-2",
+    ]);
+    expect(resolveRecipients(audience(true, [], true), ctx(null)).sort()).toEqual(
+      [...officeIds, ...supervisorIds].sort(),
+    );
+  });
+
+  it("never notifies the actor — whether named, part of the office or a supervisor", () => {
+    expect(resolveRecipients(audience(true, ["coord-1"]), ctx("admin-1")).sort()).toEqual([
+      "admin-2",
+      "coord-1",
+      "super-1",
+    ]);
+    expect(resolveRecipients(audience(false, ["coord-1"]), ctx("coord-1"))).toEqual([]);
+    expect(resolveRecipients(audience(false, ["coord-1"], true), ctx("sup-1")).sort()).toEqual([
+      "coord-1",
+      "sup-2",
+    ]);
   });
 
   it("deduplicates repeated user ids and drops blanks", () => {
     expect(
-      resolveRecipients({ office: false, users: ["u1", "u1", "", "u2"] }, { officeIds: [], actorId: null }),
+      resolveRecipients(audience(false, ["u1", "u1", "", "u2"]), ctx(null, { officeIds: [] })),
     ).toEqual(["u1", "u2"]);
   });
 
   it("is empty when nobody is left", () => {
-    expect(resolveRecipients({ office: true, users: [] }, { officeIds: [], actorId: null })).toEqual([]);
     expect(
-      resolveRecipients({ office: true, users: [] }, { officeIds: ["admin-1"], actorId: "admin-1" }),
+      resolveRecipients(audience(true, [], true), ctx(null, { officeIds: [], supervisorIds: [] })),
+    ).toEqual([]);
+    expect(
+      resolveRecipients(audience(true, []), ctx("admin-1", { officeIds: ["admin-1"] })),
     ).toEqual([]);
   });
 
   it("does not mutate its inputs", () => {
-    const audience = { office: true, users: ["coord-1"] };
+    const who = audience(true, ["coord-1"], true);
     const ids = ["admin-1"];
-    resolveRecipients(audience, { officeIds: ids, actorId: "coord-1" });
-    expect(audience.users).toEqual(["coord-1"]);
+    const sups = ["sup-1"];
+    resolveRecipients(who, { officeIds: ids, supervisorIds: sups, actorId: "coord-1" });
+    expect(who.users).toEqual(["coord-1"]);
     expect(ids).toEqual(["admin-1"]);
+    expect(sups).toEqual(["sup-1"]);
   });
 });
 
@@ -921,6 +1022,62 @@ describe("describe — content per type", () => {
     expect(describeEvent({ ...event, stillAssigned: false }).link).toBe("/tickets");
   });
 
+  it("ticket.created names the client, the kind of visit and who raised it", () => {
+    expect(describeEvent(EVENTS["ticket.created"])).toEqual({
+      title: "New service ticket ST-2026-0001",
+      body: "Anil Kumar · Ad-hoc Issue · raised by Rahul",
+      link: "/tickets/t-1",
+      dedupeKey: null,
+    });
+    expect(
+      describeEvent({
+        ...EVENTS["ticket.created"],
+        ticketNo: null,
+        clientName: null,
+        ticketType: "routine_6m",
+      }),
+    ).toMatchObject({
+      title: "New service ticket",
+      body: "Routine (6-Month Check) · raised by Rahul",
+    });
+  });
+
+  it("ticket.progress says how the ticket moved, and by whom", () => {
+    const base = EVENTS["ticket.progress"];
+    const message = (overrides: Partial<typeof base>) => describeEvent({ ...base, ...overrides });
+
+    expect(message({})).toEqual({
+      title: "ST-2026-0001 assigned to Suresh",
+      body: `Anil Kumar · visit on ${formatDate("2026-10-15")} · by Shyam`,
+      link: "/tickets/t-1",
+      dedupeKey: null,
+    });
+    expect(message({ engineerName: null, scheduledDate: null })).toMatchObject({
+      title: "ST-2026-0001 was assigned",
+      body: "Anil Kumar · by Shyam",
+    });
+    expect(message({ change: "scheduled" })).toMatchObject({
+      title: `ST-2026-0001 scheduled for ${formatDate("2026-10-15")}`,
+      body: "Anil Kumar · by Shyam",
+    });
+    expect(message({ change: "rescheduled" }).title).toBe(
+      `ST-2026-0001 moved to ${formatDate("2026-10-15")}`,
+    );
+    expect(message({ change: "scheduled", scheduledDate: null }).title).toBe(
+      "ST-2026-0001 was scheduled",
+    );
+    expect(message({ change: "rescheduled", scheduledDate: null }).title).toBe(
+      "ST-2026-0001 was rescheduled",
+    );
+    expect(message({ change: "in_progress", clientName: null })).toMatchObject({
+      title: "ST-2026-0001 is in progress",
+      body: "by Shyam",
+    });
+    expect(message({ change: "completed" }).title).toBe("ST-2026-0001 was completed");
+    expect(message({ change: "cancelled" }).title).toBe("ST-2026-0001 was cancelled");
+    expect(message({ change: "reopened" }).title).toBe("ST-2026-0001 was reopened");
+  });
+
   // `ticketNo` is nullable (a fresh insert may not have its number yet), so
   // every title must still read as a sentence without it.
   it("titles read naturally when the ticket number is unknown", () => {
@@ -929,6 +1086,8 @@ describe("describe — content per type", () => {
       describeEvent({ ...EVENTS["ticket.unassigned"], ticketNo: null }).title,
       describeEvent({ ...EVENTS["ticket.status_changed"], ticketNo: null }).title,
       describeEvent({ ...EVENTS["ticket.updated"], ticketNo: null }).title,
+      describeEvent({ ...EVENTS["ticket.created"], ticketNo: null }).title,
+      describeEvent({ ...EVENTS["ticket.progress"], ticketNo: null }).title,
     ];
     for (const title of titles) {
       expect(title).toMatch(/^[A-Z]/);
@@ -1200,7 +1359,7 @@ describe("feasibilityEvents", () => {
     for (let elapsed = 0; elapsed <= 120; elapsed++) {
       for (const event of on(elapsed)) {
         expect(event.actorId).toBeNull();
-        expect(audienceFor(event)).toEqual({ office: true, users: ["coord-1"] });
+        expect(audienceFor(event)).toEqual({ office: true, supervisors: false, users: ["coord-1"] });
       }
     }
   });
@@ -1210,7 +1369,7 @@ describe("feasibilityEvents", () => {
     for (const elapsed of [25, 30, 31]) {
       const events = on(elapsed, { coordinatorIds: team });
       expect(events).toHaveLength(1);
-      expect(audienceFor(events[0])).toEqual({ office: true, users: team });
+      expect(audienceFor(events[0])).toEqual({ office: true, supervisors: false, users: team });
       // One alert, one dedupe key: the recipients are the rows, not the events.
       expect(describeEvent(events[0]).dedupeKey).toEqual(expect.any(String));
     }
