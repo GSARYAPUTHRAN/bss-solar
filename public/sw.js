@@ -1,23 +1,92 @@
 /*
- * BSS Ops service worker — Web Push only.
+ * BSS Ops service worker — Web Push, and an offline page for the installed app.
  *
- * Deliberately has no fetch handler: the app is always online-first and must
- * never serve stale business data from a cache. It shows pushes sent by
- * src/server/notifications/push.ts ({ title, body, url, tag }) and opens the
- * in-app page when one is tapped. Served with no-cache headers (next.config.ts)
- * and registered with updateViaCache "none", so changes reach phones promptly.
+ * The app is always online-first and must never serve stale business data from
+ * a cache: pages always come from the network. The one thing cached is
+ * /offline.html (static, no data), shown only when a page cannot be loaded at
+ * all. That fetch handler is also what lets Chrome offer the one-click "Install
+ * app" prompt (the install button on the sign-in screen).
+ *
+ * It shows pushes sent by src/server/notifications/push.ts ({ title, body,
+ * url, tag }) and opens the in-app page when one is tapped. Served with
+ * no-cache headers (next.config.ts) and registered with updateViaCache "none",
+ * so changes reach phones promptly.
  */
 
 const FALLBACK_URL = "/notifications";
 const ICON = "/icons/icon-192.png";
 const BADGE = "/icons/badge-72.png";
 
-self.addEventListener("install", () => {
+/** Bump the version when offline.html changes, so the old copy is replaced. */
+const OFFLINE_CACHE = "bss-offline-v1";
+const OFFLINE_URL = "/offline.html";
+
+/**
+ * Cache the offline page. Best effort: a failure here must never stop the
+ * worker installing, or push notifications would break with it.
+ */
+async function cacheOfflinePage() {
+  try {
+    const response = await fetch(OFFLINE_URL, { cache: "reload" });
+    // Never cache a redirect (e.g. to the sign-in page) or an error as "offline".
+    if (!response.ok || response.redirected) return;
+    const cache = await caches.open(OFFLINE_CACHE);
+    await cache.put(OFFLINE_URL, response);
+  } catch {
+    // Offline while installing: the page is cached on the next update instead.
+  }
+}
+
+self.addEventListener("install", (event) => {
   self.skipWaiting();
+  event.waitUntil(cacheOfflinePage());
 });
 
+/** Drop offline caches of earlier versions; never touch anything else. */
+async function removeOldCaches() {
+  const names = await caches.keys();
+  await Promise.all(
+    names
+      .filter((name) => name.startsWith("bss-offline-") && name !== OFFLINE_CACHE)
+      .map((name) => caches.delete(name)),
+  );
+}
+
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      // Lets the browser start loading a page while the worker boots, so
+      // routing pages through it costs no time.
+      if (self.registration.navigationPreload) {
+        await self.registration.navigationPreload.enable();
+      }
+      await removeOldCaches();
+      await self.clients.claim();
+    })(),
+  );
+});
+
+/**
+ * Pages: straight from the network, always. Only when that fails (no
+ * connection) is the cached offline page shown instead. Everything else —
+ * data requests, server actions, scripts, images — is left to the browser.
+ */
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.mode !== "navigate" || request.method !== "GET") return;
+
+  event.respondWith(
+    (async () => {
+      try {
+        const preloaded = await event.preloadResponse;
+        if (preloaded) return preloaded;
+        return await fetch(request);
+      } catch {
+        const offline = await caches.match(OFFLINE_URL, { cacheName: OFFLINE_CACHE });
+        return offline || Response.error();
+      }
+    })(),
+  );
 });
 
 /** Only ever navigate within this app: "/path", never "//host" or a full URL. */
