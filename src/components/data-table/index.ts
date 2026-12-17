@@ -7,6 +7,7 @@ export type {
   ColumnDef,
   FilterDef,
   FilterOption,
+  SearchAllDef,
   SearchDef,
   SortState,
 } from "./types";

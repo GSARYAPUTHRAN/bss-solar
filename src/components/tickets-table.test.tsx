@@ -6,11 +6,14 @@ import { formatCurrency } from "@/lib/format";
 import type { TicketListRow } from "@/lib/types";
 import { TicketsTable } from "./tickets-table";
 
-const { replace } = vi.hoisted(() => ({ replace: vi.fn<(url: string) => void>() }));
+const { replace, search } = vi.hoisted(() => ({
+  replace: vi.fn<(url: string) => void>(),
+  search: { current: "" },
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace }),
   usePathname: () => "/tickets",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(search.current),
 }));
 vi.mock("@/lib/loading/loading-context", () => ({ useLoading: () => ({ trackStart: vi.fn() }) }));
 
@@ -26,6 +29,7 @@ const NOW = Date.parse("2026-12-17T06:30:00Z");
 
 beforeEach(() => {
   replace.mockClear();
+  search.current = "";
   // In the browser the age follows the device clock.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
@@ -226,5 +230,81 @@ describe("TicketsTable — a coordinator's clients", () => {
     const raise = screen.getByRole("link", { name: /raise a ticket/i });
     expect(raise).toHaveAttribute("href", "/tickets/new");
     expect(raise).toHaveClass("h-10", "md:h-8");
+  });
+});
+
+describe("TicketsTable — search by consumer number and phone", () => {
+  it("says what it searches", () => {
+    render(<TicketsTable tickets={[ticket()]} now={NOW} server={SERVER} />);
+    expect(
+      screen.getByPlaceholderText("Search ticket no., client, phone, consumer no.…"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the consumer number under the client, so a number search shows why a row matched", () => {
+    render(
+      <TicketsTable
+        tickets={[ticket({ consumer_number: "11456 7890-1234", client_phone: "98470 11111" })]}
+        now={NOW}
+        server={SERVER}
+      />,
+    );
+    expect(cellUnder("BSS-2612-1001", "Client")).toHaveTextContent("11456 7890-1234");
+    expect(phoneSummary("BSS-2612-1001")).toHaveTextContent("11456 7890-1234");
+  });
+
+  it("shows the phone when there is no consumer number", () => {
+    render(
+      <TicketsTable tickets={[ticket({ client_phone: "98470 11111" })]} now={NOW} server={SERVER} />,
+    );
+    expect(cellUnder("BSS-2612-1001", "Client")).toHaveTextContent("98470 11111");
+  });
+
+  it("offers the desk to raise a ticket for a caller it cannot find", () => {
+    search.current = "q=11456 7890-1234";
+    render(<TicketsTable tickets={[]} now={NOW} server={{ ...SERVER, total: 0 }} />);
+    expect(screen.getByText("No tickets match “11456 7890-1234”")).toBeInTheDocument();
+    expect(screen.queryByText("No service tickets yet")).toBeNull();
+    const raise = screen.getByRole("link", { name: "Raise a ticket for “11456 7890-1234”" });
+    expect(raise).toHaveAttribute("href", "/tickets/new?q=11456+7890-1234");
+    expect(raise).toHaveClass("h-10", "md:h-8");
+  });
+
+  it("offers a coordinator the same, for their client", () => {
+    search.current = "q=Meera";
+    render(
+      <TicketsTable tickets={[]} viewer="coordinator" now={NOW} server={{ ...SERVER, total: 0 }} />,
+    );
+    expect(screen.getByText(/a new problem for your client/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Raise a ticket for “Meera”" })).toHaveAttribute(
+      "href",
+      "/tickets/new?q=Meera",
+    );
+  });
+
+  it("in the browser, finds a ticket by its client's phone typed with +91", async () => {
+    render(
+      <TicketsTable
+        tickets={[
+          ticket({ id: "t1", client_phone: "98470 11111" }),
+          ticket({ id: "t2", ticket_no: "BSS-2612-1002", client_name: "Meera Nair", client_phone: "94470 22222" }),
+        ]}
+        now={NOW}
+      />,
+    );
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByPlaceholderText(/consumer no\./i), "+91 94470 22222");
+    expect(screen.queryByText("BSS-2612-1001")).toBeNull();
+    expect(screen.getByText("BSS-2612-1002")).toBeInTheDocument();
+  });
+
+  it("in the browser, offers to raise a ticket when nothing matches", async () => {
+    render(<TicketsTable tickets={[ticket()]} now={NOW} />);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByPlaceholderText(/consumer no\./i), "Rafi");
+    expect(screen.getByRole("link", { name: "Raise a ticket for “Rafi”" })).toHaveAttribute(
+      "href",
+      "/tickets/new?q=Rafi",
+    );
   });
 });

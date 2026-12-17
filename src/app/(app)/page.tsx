@@ -182,6 +182,8 @@ export default async function DashboardPage() {
             isAdmin
             viewerId={profile.id}
             noun="latest work orders"
+            // Only the latest few are here: Enter searches every work order.
+            searchAllHref="/work-orders"
           />
           <ViewAllLink
             href="/work-orders"
@@ -196,6 +198,7 @@ export default async function DashboardPage() {
             isAdmin
             viewerId={profile.id}
             noun="latest projects"
+            searchAllHref="/projects?view=list"
           />
           <ViewAllLink href="/projects" label={`View all ${totalProjects} projects`} />
         </TabsContent>

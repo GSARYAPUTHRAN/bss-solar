@@ -9,6 +9,7 @@ import {
   type EngineerTicketScope,
 } from "@/lib/domain/ticket-workflow";
 import { DEFAULT_PAGE_SIZE, type PageResult } from "@/lib/pagination";
+import { ENGINEER_TICKET_SEARCH } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { EngineerTicketCard } from "./engineer-ticket-card";
 import type { EngineerTicketRow } from "@/lib/types";
@@ -28,6 +29,13 @@ const EMPTY_COPY: Record<EngineerTicketScope, { title: string; description: stri
     title: "No service tickets yet",
     description: "When the service desk assigns you a ticket it will appear here.",
   },
+};
+
+/** What a search that found nothing says, by the tab it searched. */
+const NO_MATCH_COPY: Record<EngineerTicketScope, (q: string) => string> = {
+  active: (q) => `No active ticket matches “${q}”. A finished visit may be under All.`,
+  completed: (q) => `No completed ticket matches “${q}”. An open job may be under All.`,
+  all: (q) => `Nothing matches “${q}”. Search by ticket no., client, phone or consumer no.`,
 };
 
 /** `/tickets` with the given query; empty values are dropped. */
@@ -108,7 +116,7 @@ export function EngineerTicketList({
               type="search"
               name="q"
               defaultValue={q}
-              placeholder="Ticket no. or client"
+              placeholder={ENGINEER_TICKET_SEARCH.placeholder}
               aria-label="Search your tickets"
               className="h-10 pl-9"
             />
@@ -135,11 +143,21 @@ export function EngineerTicketList({
           <EmptyState
             icon={Search}
             title="No matching tickets"
-            description={`Nothing matches “${q}” here. Try another ticket number or client name.`}
+            description={NO_MATCH_COPY[scope](q)}
             action={
-              <Button asChild variant="outline" className="h-10">
-                <Link href={ticketsHref({ show: scope })}>Clear search</Link>
-              </Button>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                {/* The worklist opens on Active: a finished visit hides there. */}
+                {scope !== "all" && (
+                  <Button asChild className="h-10">
+                    <Link href={ticketsHref({ ...keep, show: "all" })}>
+                      Search all tickets
+                    </Link>
+                  </Button>
+                )}
+                <Button asChild variant="outline" className="h-10">
+                  <Link href={ticketsHref({ show: scope })}>Clear search</Link>
+                </Button>
+              </div>
             }
           />
         ) : (

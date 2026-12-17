@@ -3,10 +3,10 @@ import { LIST_QUERY_LIMIT } from "@/lib/constants";
 import {
   fetchCountedPage,
   rangeFor,
-  sanitizeSearch,
   type PageParams,
   type PageResult,
 } from "@/lib/pagination";
+import { WORK_ORDER_SEARCH, searchFilter } from "@/lib/search";
 import type { AdvanceDetails } from "@/lib/domain/advance";
 import { normalizeCoordinatorIds } from "@/lib/domain/coordinators";
 import { isFinancingType } from "@/lib/domain/payment";
@@ -223,13 +223,10 @@ export const workOrdersRepository = {
         .from("work_orders_list")
         .select("*", { count: "exact", head });
 
-      const q = sanitizeSearch(params.q);
-      if (q) {
-        const like = `%${q}%`;
-        query = query.or(
-          `client_name.ilike.${like},client_phone.ilike.${like},address.ilike.${like},coordinator_name.ilike.${like},consumer_number.ilike.${like}`,
-        );
-      }
+      // Client, phone, address, any coordinator's name or consumer number —
+      // and a number however it was typed (lib/search.ts).
+      const search = searchFilter(params.q, WORK_ORDER_SEARCH);
+      if (search) query = query.or(search);
 
       // An unknown value is ignored rather than handed to Postgres as a bad
       // enum (or a bad uuid).

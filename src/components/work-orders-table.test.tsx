@@ -1,17 +1,22 @@
 // @vitest-environment jsdom
 // Amounts are compared through formatCurrency so the assertions do not depend on
 // the ICU build's rupee formatting.
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { formatCurrency } from "@/lib/format";
 import type { WorkOrderListRow } from "@/lib/types";
 import { WorkOrdersTable } from "./work-orders-table";
 
+const nav = vi.hoisted(() => ({
+  push: vi.fn<(url: string) => void>(),
+  replace: vi.fn<(url: string) => void>(),
+  search: "",
+}));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
   usePathname: () => "/work-orders",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(nav.search),
 }));
 vi.mock("@/lib/loading/loading-context", () => ({ useLoading: () => ({ trackStart: vi.fn() }) }));
 
@@ -21,6 +26,12 @@ beforeAll(() => {
   Element.prototype.setPointerCapture = () => {};
   Element.prototype.releasePointerCapture = () => {};
   Element.prototype.scrollIntoView = () => {};
+});
+
+beforeEach(() => {
+  nav.push.mockClear();
+  nav.replace.mockClear();
+  nav.search = "";
 });
 
 const RAHUL = "11111111-1111-4111-8111-111111111111";
@@ -318,5 +329,81 @@ describe("WorkOrdersTable — filters", () => {
     await user.type(screen.getByPlaceholderText(/search client, phone/i), "priya");
     expect(shownClients()).toHaveLength(1);
     expect(shownClients()[0]).toContain("Anand Kumar");
+  });
+});
+
+describe("WorkOrdersTable — search by consumer number and phone", () => {
+  async function search(text: string) {
+    await userEvent.setup().type(screen.getByPlaceholderText(/consumer no\./i), text);
+  }
+
+  it("says what it searches", () => {
+    renderTable([row()]);
+    expect(screen.getByPlaceholderText("Search client, phone, consumer no.…")).toBeInTheDocument();
+  });
+
+  it("finds a consumer number typed without its spaces and dashes", async () => {
+    renderTable([
+      row({ client_name: "Anand Kumar", consumer_number: "1156 30-4/012.5" }),
+      row({ client_name: "Meera Nair", consumer_number: "1145678901234" }),
+    ]);
+    await search("11563040125");
+    expect(shownClients()).toHaveLength(1);
+    expect(shownClients()[0]).toContain("Anand Kumar");
+  });
+
+  it("finds a phone typed with +91, whatever spaces it was recorded with", async () => {
+    renderTable([
+      row({ client_name: "Anand Kumar", client_phone: "98470 11111" }),
+      row({ client_name: "Meera Nair", client_phone: "94470 22222" }),
+    ]);
+    await search("+91 98470-11111");
+    expect(shownClients()).toHaveLength(1);
+    expect(shownClients()[0]).toContain("Anand Kumar");
+  });
+
+  it("on a server list, says nothing matched rather than that there are no work orders", () => {
+    nav.search = "q=99999";
+    renderTable([], { isAdmin: true, server: { total: 0, page: 1, pageSize: 10 } });
+    expect(screen.getByText("No matches for your search or filters.")).toBeInTheDocument();
+    expect(screen.queryByText("No work orders yet")).toBeNull();
+  });
+
+  it("invites the first work order when nothing was searched for", () => {
+    renderTable([], { isAdmin: true, server: { total: 0, page: 1, pageSize: 10 } });
+    expect(screen.getByText("No work orders yet")).toBeInTheDocument();
+  });
+});
+
+describe("WorkOrdersTable — the dashboard's latest few", () => {
+  function renderLatest() {
+    return renderTable(
+      [row({ client_name: "Anand Kumar" }), row({ client_name: "Meera Nair" })],
+      { isAdmin: true, noun: "latest work orders", searchAllHref: "/work-orders" },
+    );
+  }
+
+  it("says only the latest are searched, and links to every work order searched", async () => {
+    renderLatest();
+    expect(screen.queryByText(/only the latest work orders/i)).toBeNull();
+    await userEvent.setup().type(screen.getByPlaceholderText(/consumer no\./i), "98470 33333");
+    expect(screen.getByText(/only the latest work orders are searched here/i)).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /search all work orders for “98470 33333”/i });
+    expect(link).toHaveAttribute("href", "/work-orders?q=98470+33333");
+  });
+
+  it("opens every work order searched on Enter", async () => {
+    renderLatest();
+    await userEvent
+      .setup()
+      .type(screen.getByPlaceholderText(/consumer no\./i), "1156 30-4/012.5{Enter}");
+    expect(nav.push).toHaveBeenCalledWith("/work-orders?q=1156+30-4%2F012.5", undefined);
+  });
+
+  it("does nothing on Enter in a list that is not a slice", async () => {
+    renderTable([row()], { isAdmin: true });
+    await userEvent.setup().type(screen.getByPlaceholderText(/consumer no\./i), "Anand{Enter}");
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(screen.queryByText(/are searched here/i)).toBeNull();
   });
 });

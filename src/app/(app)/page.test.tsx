@@ -177,6 +177,17 @@ describe("Dashboard — recent tables", () => {
     );
   });
 
+  it("sends a search of the latest few on to the full lists", async () => {
+    await renderDashboard();
+    expect(workOrdersTable).toHaveBeenCalledWith(
+      expect.objectContaining({ searchAllHref: "/work-orders" }),
+    );
+    await userEvent.setup().click(screen.getByRole("tab", { name: /recent projects/i }));
+    expect(projectsTable).toHaveBeenCalledWith(
+      expect.objectContaining({ searchAllHref: "/projects?view=list" }),
+    );
+  });
+
   it("links to the full lists with the real totals", async () => {
     await renderDashboard();
     expect(screen.getByRole("link", { name: /view all 33 work orders/i })).toHaveAttribute(

@@ -69,6 +69,7 @@ export default async function ProjectsPage({
               coordinators={coordinators}
               isAdmin={isOffice}
               viewerId={profile.id}
+              initialQuery={params.q}
             />
           )
         }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Package } from "lucide-react";
+import { Package, Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -23,6 +24,8 @@ import {
   matchesFeasibilityFilter,
   matchesProjectStatus,
 } from "@/lib/domain/project-list";
+import { sanitizeSearch } from "@/lib/pagination";
+import { PROJECT_SEARCH, matchesSearch } from "@/lib/search";
 import type { Coordinator } from "@/server/data";
 import type { ProjectListRow, ProjectStage } from "@/lib/types";
 
@@ -44,9 +47,25 @@ const TRIGGER = "w-full data-[size=default]:h-10 sm:data-[size=default]:h-8";
 const LANE = "w-[85vw] max-w-72 shrink-0 snap-start sm:w-72";
 
 /**
+ * Keeps the board's search in the address bar (`?q=`) without asking the
+ * server for the board again — so the List tab, a reload or the back button
+ * keep it (Next.js syncs `history.replaceState` with `useSearchParams`).
+ */
+function rememberSearch(q: string) {
+  const url = new URL(window.location.href);
+  if (q.trim()) url.searchParams.set("q", q.trim());
+  else url.searchParams.delete("q");
+  window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+}
+
+/**
  * Kanban of projects by current stage. Filters run on the client over a
  * bounded set of `projects_list` rows; feasibility badges come from the view's
  * SQL-computed clock, so they match the list view's filters exactly.
+ *
+ * A search (client, phone, consumer no. — the list's spec) looks across every
+ * status while it is set: a client ringing about a plant usually has a
+ * commissioned one, which the default Active filter would hide.
  *
  * A custom plan has no KSEB stages, so its projects live in their own
  * "Custom plans" lane ahead of stage 1 instead of landing in a stage column
@@ -57,27 +76,40 @@ export function ProjectsBoard({
   coordinators,
   isAdmin,
   viewerId,
+  initialQuery = "",
 }: {
   projects: ProjectListRow[];
   coordinators: Coordinator[];
   isAdmin: boolean;
   /** The signed-in person, so a shared sale reads "with …". */
   viewerId: string;
+  /** The search the page was opened with (`?q=`). */
+  initialQuery?: string;
 }) {
   const [coordinator, setCoordinator] = useState(ALL);
   const [status, setStatus] = useState<string>("active");
   const [feasibility, setFeasibility] = useState(ALL);
+  const [query, setQuery] = useState(initialQuery);
+  const searching = sanitizeSearch(query) !== "";
 
   const filtered = useMemo(
     () =>
       projects.filter(
         (p) =>
           (coordinator === ALL || matchesCoordinator(p, coordinator)) &&
-          (!isProjectStatusFilter(status) || matchesProjectStatus(p, status)) &&
+          // A search looks across every status.
+          (searching
+            ? matchesSearch(p, query, PROJECT_SEARCH)
+            : !isProjectStatusFilter(status) || matchesProjectStatus(p, status)) &&
           (!isFeasibilityFilter(feasibility) || matchesFeasibilityFilter(p, feasibility)),
       ),
-    [projects, coordinator, status, feasibility],
+    [projects, coordinator, status, feasibility, query, searching],
   );
+
+  function search(value: string) {
+    setQuery(value);
+    rememberSearch(value);
+  }
 
   const { byStage, customPlans } = useMemo(() => {
     const map = new Map<ProjectStage, ProjectListRow[]>();
@@ -93,7 +125,22 @@ export function ProjectsBoard({
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-        <Select value={status} onValueChange={setStatus}>
+        <div className="relative w-full sm:w-72">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <Input
+            type="search"
+            aria-label="Search projects"
+            placeholder={PROJECT_SEARCH.placeholder}
+            value={query}
+            onChange={(e) => search(e.target.value)}
+            className="h-10 pl-8 sm:h-8"
+          />
+        </div>
+        {/* A search looks across every status, so the status filter rests meanwhile. */}
+        <Select value={status} onValueChange={setStatus} disabled={searching}>
           <SelectTrigger aria-label="Project status" className={`${TRIGGER} sm:w-60`}>
             <SelectValue />
           </SelectTrigger>
@@ -134,7 +181,9 @@ export function ProjectsBoard({
           </Select>
         )}
         <p className="text-sm text-muted-foreground sm:ml-auto" aria-live="polite">
-          {filtered.length} {filtered.length === 1 ? "project" : "projects"}
+          {searching
+            ? `${filtered.length} ${filtered.length === 1 ? "match" : "matches"} across all statuses`
+            : `${filtered.length} ${filtered.length === 1 ? "project" : "projects"}`}
         </p>
       </div>
 
