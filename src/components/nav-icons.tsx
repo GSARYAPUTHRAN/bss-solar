@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   ClipboardList,
   KanbanSquare,
+  SunMedium,
   Wrench,
   Users,
   UploadCloud,
@@ -18,6 +19,7 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   "work-orders": ClipboardList,
   projects: KanbanSquare,
   tickets: Wrench,
+  plants: SunMedium,
   team: Users,
   onboarding: UploadCloud,
 };
