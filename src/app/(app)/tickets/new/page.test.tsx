@@ -130,6 +130,23 @@ describe("who raises what", () => {
     expect(screen.getByRole("button", { name: "Raise ticket" })).toHaveClass("h-10", "md:h-8");
   });
 
+  it("with no projects, points the office to approve a work order — and tells a supervisor the office will", async () => {
+    vi.mocked(projectsRepository.options).mockResolvedValue([]);
+    const { unmount } = render(await NewTicketPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getByText("No projects yet. Approve a work order first.")).toBeInTheDocument();
+    unmount();
+
+    // Work orders are the office's: a supervisor cannot approve one.
+    as("supervisor");
+    vi.mocked(ticketsRepository.projectOptions).mockResolvedValue([]);
+    render(await NewTicketPage({ searchParams: Promise.resolve({}) }));
+    expect(
+      screen.getByText("No projects yet. They appear here once the office approves a sale."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/approve a work order/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /create ticket/i })).toBeDisabled();
+  });
+
   it("a coordinator with no clients yet cannot raise one", async () => {
     as("coordinator");
     vi.mocked(ticketsRepository.projectOptions).mockResolvedValue([]);

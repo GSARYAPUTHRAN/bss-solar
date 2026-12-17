@@ -26,7 +26,7 @@ const EMPTY_COPY: Record<EngineerTicketScope, { title: string; description: stri
   },
   all: {
     title: "No service tickets yet",
-    description: "When the office assigns you a ticket it will appear here.",
+    description: "When the service desk assigns you a ticket it will appear here.",
   },
 };
 

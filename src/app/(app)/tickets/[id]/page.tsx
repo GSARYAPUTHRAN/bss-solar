@@ -139,7 +139,7 @@ async function EngineerTicketDetail({ id, error }: { id: string; error?: string 
             />
           ) : (
             <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
-              This ticket is closed. Contact the office if it needs more work.
+              This ticket is closed. Contact the service desk if it needs more work.
             </p>
           )}
         </Section>
@@ -156,8 +156,8 @@ async function EngineerTicketDetail({ id, error }: { id: string; error?: string 
       <div className="space-y-2">
         <h2 className="text-lg font-semibold">Service sheet</h2>
         <p className="text-sm text-muted-foreground">
-          Recorded by the office — share your readings and findings with them to
-          update it.
+          Recorded by the service desk — share your readings and findings with
+          them to update it.
         </p>
       </div>
       <ServiceSheetView ticket={ticket} hideComplaint />

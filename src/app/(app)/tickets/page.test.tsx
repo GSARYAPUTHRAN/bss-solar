@@ -59,9 +59,14 @@ describe("the service desk's tickets list", () => {
   it.each([
     ["the office", ADMIN],
     ["a supervisor", SUPERVISOR],
-  ])("offers %s New Ticket as a 40px tap target on a phone", async (_who, profile) => {
+  ])("tells %s that coordinators' requests arrive unassigned", async (_who, profile) => {
     await renderPage(profile);
     expect(screen.getByTestId("tickets")).toHaveAttribute("data-viewer", "manager");
+    expect(
+      screen.getByText(
+        "Maintenance, 6-month checks and ad-hoc service requests. Requests raised by coordinators arrive unassigned, for you to assign a service engineer.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /new ticket/i })).toHaveClass("h-10", "md:h-8");
   });
 });

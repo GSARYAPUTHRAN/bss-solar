@@ -127,8 +127,8 @@ export function TicketStatusActions({
           <DialogHeader>
             <DialogTitle>Mark {label} completed?</DialogTitle>
             <DialogDescription>
-              The office will be notified that the service is done. Only the
-              office can reopen a completed ticket.
+              The service desk will be notified that the service is done.
+              Only the service desk can reopen a completed ticket.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

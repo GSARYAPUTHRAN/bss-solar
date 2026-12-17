@@ -86,7 +86,7 @@ async function ManagerTickets({ searchParams }: { searchParams: SearchParams }) 
     <Page>
       <PageHeader
         title="Service Tickets"
-        description="Maintenance, 6-month checks and ad-hoc service requests, each assigned to a service engineer."
+        description="Maintenance, 6-month checks and ad-hoc service requests. Requests raised by coordinators arrive unassigned, for you to assign a service engineer."
       >
         <Button asChild className="h-10 md:h-8">
           <Link href="/tickets/new">
