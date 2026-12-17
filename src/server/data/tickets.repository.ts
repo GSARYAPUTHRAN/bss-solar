@@ -14,12 +14,15 @@ import {
   isTicketStatus,
   type TicketFindings,
 } from "@/lib/domain/ticket-workflow";
+import type { PlantEquipment } from "@/lib/domain/equipment";
 import type {
   EngineerTicketRow,
   MpptReading,
+  PlanType,
   ProjectCancellation,
   ServiceTicket,
   SiteOption,
+  SiteVisit,
   SpvStringReading,
   TicketListRow,
   TicketSite,
@@ -74,7 +77,7 @@ const LIST_COLUMNS_WITHOUT_CHARGES = [
 
 /** What a ticket's detail page reads from the list view (see `byId`). */
 const SITE_COLUMNS =
-  "project_id, assigned_to, client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, assignee_name, created_by_name";
+  "project_id, assigned_to, client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, assignee_name, created_by_name, service_plant_id, site_kind, plan_type, installer, commissioned_on, location_url";
 
 /** PostgREST answers at most this many rows per request (`max_rows`). */
 export const SITE_OPTIONS_LIMIT = 1000;
@@ -194,6 +197,12 @@ export function withSite(ticket: ServiceTicket, site: SiteRow | null): ServiceTi
           inverter_brand: site.inverter_brand,
           assignee_name: site.assignee_name,
           created_by_name: site.created_by_name,
+          service_plant_id: site.service_plant_id ?? null,
+          site_kind: isSiteKind(site.site_kind) ? site.site_kind : null,
+          plan_type: (site.plan_type ?? null) as PlanType | null,
+          installer: site.installer ?? null,
+          commissioned_on: site.commissioned_on ?? null,
+          location_url: site.location_url ?? null,
         }
       : null,
   };
@@ -447,6 +456,62 @@ export const ticketsRepository = {
       .eq("id", id)
       .maybeSingle();
     return data ? { defectsFound: data.defects_found, actionTaken: data.action_taken } : null;
+  },
+
+  /**
+   * The other visits to a ticket's site (`ticket_site_history()`), newest
+   * first, the last 10: what was reported, found and done, by whom, and the
+   * equipment the sheet recorded — never the charges. Keyed by a ticket the
+   * caller may read (the desk, the engineer on it while working as one, a
+   * coordinator of its project): anything else, or a ticket with no site,
+   * reads as no visits. A failed read throws.
+   */
+  async siteHistory(ticketId: string): Promise<SiteVisit[]> {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("ticket_site_history", { p_ticket_id: ticketId });
+    if (error) throw new Error(`Could not load the earlier visits: ${error.message}`);
+    return ((data ?? []) as SiteVisit[]).map((visit) => ({
+      ...visit,
+      ticket_no: visit.ticket_no ?? null,
+      scheduled_date: visit.scheduled_date ?? null,
+      service_date: visit.service_date ?? null,
+      closed_at: visit.closed_at ?? null,
+      nature_of_complaint: visit.nature_of_complaint ?? null,
+      defects_found: visit.defects_found ?? null,
+      action_taken: visit.action_taken ?? null,
+      engineer_name: visit.engineer_name ?? null,
+      sys_make: visit.sys_make ?? null,
+      sys_model: visit.sys_model ?? null,
+      sys_serial_no: visit.sys_serial_no ?? null,
+      spv_make: visit.spv_make ?? null,
+    }));
+  },
+
+  /**
+   * Record a panel and/or inverter brand missing on a ticket's site — its BSS
+   * project or service-only plant (`fill_site_equipment()`): the service desk,
+   * or the engineer on the ticket while working as one. A brand on record is
+   * never overwritten; a typed one takes the spelling of a brand on record
+   * that matches it. `brands` is what the site holds afterwards.
+   */
+  async fillSiteEquipment(
+    ticketId: string,
+    typed: { panel: string | null; inverter: string | null },
+  ): Promise<{ brands: PlantEquipment | null; error: string | null }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("fill_site_equipment", {
+      p_ticket_id: ticketId,
+      ...(typed.panel ? { p_panel: typed.panel } : {}),
+      ...(typed.inverter ? { p_inverter: typed.inverter } : {}),
+    });
+    if (error) return { brands: null, error: error.message };
+    const row = (data ?? [])[0];
+    return {
+      brands: row
+        ? { panel_brand: row.panel_brand ?? null, inverter_brand: row.inverter_brand ?? null }
+        : null,
+      error: null,
+    };
   },
 
   async listByProject(projectId: string): Promise<ServiceTicket[]> {

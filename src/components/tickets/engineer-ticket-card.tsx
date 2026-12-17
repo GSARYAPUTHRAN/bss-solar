@@ -3,7 +3,8 @@ import { ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { TicketStatusBadge } from "@/components/status-badges";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
-import { AddressLink, PhoneLink } from "./contact-links";
+import { siteSummary } from "@/lib/domain/ticket-site";
+import { PhoneLink, SiteAddressLink } from "./contact-links";
 import { ScheduleHint } from "./schedule-hint";
 import { TicketAge } from "./ticket-age";
 import { TicketStatusActions } from "./ticket-status-actions";
@@ -11,9 +12,11 @@ import type { EngineerTicketRow } from "@/lib/types";
 
 /**
  * One job on an engineer's worklist, laid out for a phone: who and where at a
- * glance, one tap to call or navigate, and the next status step right on the
- * card. The header links to the full ticket; the other controls are separate
- * targets so nothing interactive is nested inside the link.
+ * glance, the site in one line (system, brands, consumer no., an installer
+ * other than BSS), one tap to call or navigate (the saved map pin first), and
+ * the next status step right on the card. The header links to the full ticket
+ * — its site card and earlier visits; the other controls are separate targets
+ * so nothing interactive is nested inside the link.
  */
 export function EngineerTicketCard({
   ticket,
@@ -26,6 +29,7 @@ export function EngineerTicketCard({
   now: number;
 }) {
   const ticketLabel = ticket.ticket_no ?? "Service ticket";
+  const summary = siteSummary(ticket);
 
   return (
     <Card className="gap-0 p-0">
@@ -69,8 +73,13 @@ export function EngineerTicketCard({
             {ticket.nature_of_complaint}
           </p>
         )}
+        {summary.length > 0 && (
+          <p className="truncate text-xs text-muted-foreground" title={summary.join(" · ")}>
+            {summary.join(" · ")}
+          </p>
+        )}
         <div className="flex flex-col">
-          <AddressLink address={ticket.address} />
+          <SiteAddressLink address={ticket.address} locationUrl={ticket.location_url} />
           <PhoneLink phone={ticket.client_phone} />
         </div>
         <TicketStatusActions

@@ -76,6 +76,7 @@ function row(overrides: Partial<WorkOrderListRow> = {}): WorkOrderListRow {
     financing_type: "self",
     loan_bank_name: null,
     feasibility_date: null,
+    location_url: null,
     feasibility_days_left: null,
     payments_total: 80000,
     payment_count: 1,

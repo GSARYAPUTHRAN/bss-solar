@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowRightLeft, ClipboardList, ExternalLink, Pencil, SunMedium } from "lucide-react";
+import { ArrowRightLeft, ClipboardList, ExternalLink, Pencil } from "lucide-react";
 import { requireTicketRole } from "@/lib/auth";
 import { ticketsRepository } from "@/server/data";
+import { knownBrands } from "@/server/service-plants";
 import { deleteTicket } from "../actions";
 import {
   Page,
@@ -16,11 +17,11 @@ import { Button } from "@/components/ui/button";
 import { ConfirmSubmit } from "@/components/confirm-submit";
 import { TicketStatusBadge } from "@/components/status-badges";
 import { AssigneeLabel } from "@/components/tickets/assignee-label";
-import { AddressLink, PhoneLink } from "@/components/tickets/contact-links";
+import { PreviousVisits } from "@/components/tickets/previous-visits";
 import { ScheduleHint } from "@/components/tickets/schedule-hint";
 import { ServiceReportButton } from "@/components/tickets/service-report-button";
 import { ServiceSheetView } from "@/components/tickets/service-sheet-view";
-import { SiteCard } from "@/components/tickets/site-card";
+import { SiteCard, type SiteDetails } from "@/components/tickets/site-card";
 import { TicketAge } from "@/components/tickets/ticket-age";
 import { TicketStatusActions } from "@/components/tickets/ticket-status-actions";
 import {
@@ -28,11 +29,12 @@ import {
   isOfficeRole,
   isServiceEngineerRole,
 } from "@/lib/domain/role";
+import { KNOWN_BRANDS } from "@/lib/domain/equipment";
 import { servicePlantPath } from "@/lib/domain/service-plant";
 import { isActiveTicket } from "@/lib/domain/ticket-workflow";
 import { formatDate, formatDateTime, nowEpochMs, todayISO } from "@/lib/format";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
-import type { ServiceTicket } from "@/lib/types";
+import type { ServiceTicket, SiteVisit, TicketSite } from "@/lib/types";
 
 export default async function TicketDetailPage({
   params,
@@ -73,15 +75,50 @@ function HeaderAge({ ticket }: { ticket: ServiceTicket }) {
 }
 
 /**
- * The engineer's job sheet: site details come from engineer_tickets() (they
- * cannot read the work order), the service sheet and the plant's brands from
- * their own ticket. Status is the only thing they can change; the sheet and
- * charges are read-only.
+ * The site's other visits, or null when they could not be read — the page
+ * still works without them.
+ */
+async function siteHistory(ticketId: string): Promise<SiteVisit[] | null> {
+  try {
+    return await ticketsRepository.siteHistory(ticketId);
+  } catch (error) {
+    console.error("[tickets] site history unavailable:", error);
+    return null;
+  }
+}
+
+/** The site card's facts from the list view's site (none: a ticket with no site read). */
+function siteFacts(site: TicketSite | null | undefined): SiteDetails {
+  return {
+    client_name: site?.client_name ?? null,
+    client_phone: site?.client_phone ?? null,
+    address: site?.address ?? null,
+    location_url: site?.location_url ?? null,
+    consumer_number: site?.consumer_number ?? null,
+    kseb_section: site?.kseb_section ?? null,
+    plant_capacity: site?.plant_capacity ?? null,
+    panel_brand: site?.panel_brand ?? null,
+    inverter_brand: site?.inverter_brand ?? null,
+    site_kind: site?.site_kind ?? null,
+    installer: site?.installer ?? null,
+    commissioned_on: site?.commissioned_on ?? null,
+    plan_type: site?.plan_type ?? null,
+  };
+}
+
+/**
+ * The engineer's job sheet: site details — the BSS project's or the
+ * service-only plant's — come from engineer_tickets() (they cannot read the
+ * work order), the service sheet from their own ticket, and the site's other
+ * visits from ticket_site_history(). Status is the only thing they change on
+ * the ticket (the sheet and charges are read-only); a brand the site has no
+ * record of they can add from the plant's labels.
  */
 async function EngineerTicketDetail({ id, error }: { id: string; error?: string }) {
-  const [job, ticket] = await Promise.all([
+  const [job, ticket, visits] = await Promise.all([
     ticketsRepository.engineerTicket(id),
     ticketsRepository.byId(id),
+    siteHistory(id),
   ]);
   // Not assigned to them (or gone): indistinguishable from not found, by design.
   if (!job || !ticket) notFound();
@@ -145,13 +182,17 @@ async function EngineerTicketDetail({ id, error }: { id: string; error?: string 
         </Section>
 
         <SiteCard
-          site={{
-            ...job,
-            panel_brand: ticket.site?.panel_brand ?? null,
-            inverter_brand: ticket.site?.inverter_brand ?? null,
-          }}
+          site={job}
+          today={today}
+          // At the plant, the engineer can read the brands off the labels.
+          // They cannot read every brand on record, so the owner's lists are
+          // the suggestions (the database matches the spelling on record).
+          recordBrands={{ ticketId: job.id, suggestions: KNOWN_BRANDS }}
         />
       </div>
+
+      {/* Other engineers' tickets cannot be opened: the visits are text. */}
+      <PreviousVisits visits={visits} linkable={false} />
 
       <div className="space-y-2">
         <h2 className="text-lg font-semibold">Service sheet</h2>
@@ -167,11 +208,11 @@ async function EngineerTicketDetail({ id, error }: { id: string; error?: string 
 
 /**
  * The service desk's view — the office and supervisors: edit the sheet, the
- * PDF, the whole record, and move the ticket to another site. The client comes
+ * PDF, the whole record, and move the ticket to another site. The site comes
  * from the list view, so a service-only plant's ticket shows its client as a
- * project's does. "Open project" is the office's (supervisors cannot open a
- * project); "Open plant" is the whole desk's. Deleting stays the office's
- * (`deleteTicket`).
+ * project's does; the desk can add brands the site has no record of. "Open
+ * project" is the office's (supervisors cannot open a project); "Open plant"
+ * is the whole desk's. Deleting stays the office's (`deleteTicket`).
  */
 async function ManagerTicketDetail({
   id,
@@ -184,7 +225,11 @@ async function ManagerTicketDetail({
   canDelete: boolean;
   office: boolean;
 }) {
-  const ticket = await ticketsRepository.byId(id);
+  const [ticket, visits, suggestions] = await Promise.all([
+    ticketsRepository.byId(id),
+    siteHistory(id),
+    knownBrands(),
+  ]);
   if (!ticket) notFound();
 
   const client = ticket.site;
@@ -222,50 +267,44 @@ async function ManagerTicketDetail({
             <Pencil className="mr-2 h-4 w-4" /> Edit
           </Link>
         </Button>
-        <ServiceReportButton
-          ticket={ticket}
-          client={
-            plantId && client
-              ? {
-                  client_name: client.client_name ?? "",
-                  address: client.address,
-                  client_phone: client.client_phone,
-                }
-              : null
-          }
-          className="h-10 md:h-8"
-        />
+        {/* The client comes from the ticket's site (its project's or plant's). */}
+        <ServiceReportButton ticket={ticket} className="h-10 md:h-8" />
       </PageHeader>
 
       <FormError message={error} />
 
       <div className="space-y-4">
-        <Section
-          title="Overview"
-          actions={<TicketStatusBadge status={ticket.status} />}
-        >
-          <FieldGrid cols={3}>
-            <Field label="Client" value={client?.client_name} />
-            <Field label="Phone" value={<PhoneLink phone={client?.client_phone} />} />
-            <Field
-              label="Engineer"
-              value={
-                <AssigneeLabel
-                  name={ticket.assignee?.full_name}
-                  status={ticket.status}
-                />
-              }
-            />
-            <Field label="Scheduled" value={formatDate(ticket.scheduled_date)} />
-            <Field label="Service Date" value={formatDate(ticket.service_date)} />
-            <Field label="Address" value={<AddressLink address={client?.address} />} />
-            <Field label="Panel brand" value={ticket.site?.panel_brand} />
-            <Field label="Inverter brand" value={ticket.site?.inverter_brand} />
-            <Field label="Raised" value={raisedLabel(ticket)} />
-          </FieldGrid>
-        </Section>
+        <div className="grid gap-4 md:grid-cols-2">
+          <Section
+            title="Overview"
+            actions={<TicketStatusBadge status={ticket.status} />}
+          >
+            <FieldGrid cols={2}>
+              <Field
+                label="Engineer"
+                value={
+                  <AssigneeLabel
+                    name={ticket.assignee?.full_name}
+                    status={ticket.status}
+                  />
+                }
+              />
+              <Field label="Scheduled" value={formatDate(ticket.scheduled_date)} />
+              <Field label="Service Date" value={formatDate(ticket.service_date)} />
+              <Field label="Raised" value={raisedLabel(ticket)} />
+            </FieldGrid>
+          </Section>
+
+          <SiteCard
+            site={siteFacts(client)}
+            today={todayISO()}
+            recordBrands={{ ticketId: ticket.id, suggestions }}
+          />
+        </div>
 
         <ServiceSheetView ticket={ticket} />
+
+        <PreviousVisits visits={visits} linkable />
 
         {canDelete && (
           <div className="flex justify-end">
@@ -289,11 +328,12 @@ async function ManagerTicketDetail({
 
 /**
  * A coordinator's read-only view of a client's ticket: who is coming and when,
- * what was reported and what was found and done, and the plant's brands. No
- * charges, no PDF, nothing to change — the service desk runs the ticket.
+ * what was reported and what was found and done, the site, and the client's
+ * earlier visits. No charges, no PDF, nothing to change — the service desk
+ * runs the ticket.
  */
 async function CoordinatorTicketDetail({ id, error }: { id: string; error?: string }) {
-  const ticket = await ticketsRepository.byId(id);
+  const [ticket, visits] = await Promise.all([ticketsRepository.byId(id), siteHistory(id)]);
   // Not one of their clients' (or gone): indistinguishable from not found.
   if (!ticket) notFound();
 
@@ -312,41 +352,35 @@ async function CoordinatorTicketDetail({ id, error }: { id: string; error?: stri
       <FormError message={error} />
 
       <div className="space-y-4">
-        <Section
-          title="Overview"
-          actions={<TicketStatusBadge status={ticket.status} />}
-        >
-          <FieldGrid cols={3}>
-            <Field label="Client" value={site?.client_name} />
-            <Field label="Phone" value={<PhoneLink phone={site?.client_phone} />} />
-            <Field
-              label="Engineer"
-              value={<AssigneeLabel name={site?.assignee_name} status={ticket.status} />}
-            />
-            <Field label="Scheduled" value={formatDate(ticket.scheduled_date)} />
-            <Field label="Service date" value={formatDate(ticket.service_date)} />
-            <Field label="Address" value={<AddressLink address={site?.address} />} />
-            <Field label="Raised" value={raisedLabel(ticket)} />
-          </FieldGrid>
-        </Section>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-4">
+            <Section
+              title="Overview"
+              actions={<TicketStatusBadge status={ticket.status} />}
+            >
+              <FieldGrid cols={2}>
+                <Field
+                  label="Engineer"
+                  value={<AssigneeLabel name={site?.assignee_name} status={ticket.status} />}
+                />
+                <Field label="Scheduled" value={formatDate(ticket.scheduled_date)} />
+                <Field label="Service date" value={formatDate(ticket.service_date)} />
+                <Field label="Raised" value={raisedLabel(ticket)} />
+              </FieldGrid>
+            </Section>
 
-        <div className="grid gap-4 md:grid-cols-3">
-          <Section title="Plant" icon={SunMedium} contentClassName="space-y-3">
-            <Field label="System" value={site?.plant_capacity} />
-            <Field label="Panel brand" value={site?.panel_brand} />
-            <Field label="Inverter brand" value={site?.inverter_brand} />
-          </Section>
+            <Section title="Complaint and findings" contentClassName="space-y-4">
+              <Field label="Nature of complaint" value={ticket.nature_of_complaint} />
+              <Field label="Defects found" value={ticket.defects_found} />
+              <Field label="Action taken" value={ticket.action_taken} />
+            </Section>
+          </div>
 
-          <Section
-            title="Complaint and findings"
-            className="md:col-span-2"
-            contentClassName="space-y-4"
-          >
-            <Field label="Nature of complaint" value={ticket.nature_of_complaint} />
-            <Field label="Defects found" value={ticket.defects_found} />
-            <Field label="Action taken" value={ticket.action_taken} />
-          </Section>
+          {/* Their own client: read-only — the office records the brands. */}
+          <SiteCard site={siteFacts(site)} today={todayISO()} />
         </div>
+
+        <PreviousVisits visits={visits} linkable />
 
         <p className="text-sm text-muted-foreground">
           The service desk assigns the engineer and keeps this ticket up to date. You are

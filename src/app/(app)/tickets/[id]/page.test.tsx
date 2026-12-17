@@ -5,15 +5,18 @@ import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-const { requireTicketRole, engineerTicket, byId } = vi.hoisted(() => ({
+const { requireTicketRole, engineerTicket, byId, siteHistory, knownBrands } = vi.hoisted(() => ({
   requireTicketRole: vi.fn(),
   engineerTicket: vi.fn(),
   byId: vi.fn(),
+  siteHistory: vi.fn(),
+  knownBrands: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ requireTicketRole }));
-vi.mock("@/server/data", () => ({ ticketsRepository: { engineerTicket, byId } }));
-vi.mock("../actions", () => ({ deleteTicket: vi.fn() }));
+vi.mock("@/server/data", () => ({ ticketsRepository: { engineerTicket, byId, siteHistory } }));
+vi.mock("@/server/service-plants", () => ({ knownBrands }));
+vi.mock("../actions", () => ({ deleteTicket: vi.fn(), recordSiteBrands: vi.fn() }));
 // Client pieces with tests of their own.
 vi.mock("@/components/tickets/ticket-status-actions", () => ({
   TicketStatusActions: () => <div data-testid="status-actions" />,
@@ -22,9 +25,14 @@ vi.mock("@/components/tickets/service-report-button", () => ({
   ServiceReportButton: () => null,
 }));
 vi.mock("@/components/tickets/service-sheet-view", () => ({ ServiceSheetView: () => null }));
-vi.mock("@/components/tickets/site-card", () => ({ SiteCard: () => null }));
 
-import type { EngineerTicketRow, Profile, ServiceTicket, TicketStatus } from "@/lib/types";
+import type {
+  EngineerTicketRow,
+  Profile,
+  ServiceTicket,
+  SiteVisit,
+  TicketStatus,
+} from "@/lib/types";
 import TicketDetailPage from "./page";
 
 const ENGINEER = { id: "eng-1", role: "service_engineer", full_name: "Anil Kumar" } as Profile;
@@ -94,9 +102,36 @@ async function renderJob(status: TicketStatus) {
   );
 }
 
+/** An earlier visit to the same site, by another engineer. */
+const VISIT: SiteVisit = {
+  id: "t0",
+  ticket_no: "BSS-2606-1010",
+  ticket_type: "routine_6m",
+  status: "completed",
+  created_at: "2026-06-10T04:30:00Z",
+  scheduled_date: "2026-06-12",
+  service_date: "2026-06-12",
+  closed_at: "2026-06-12T10:00:00Z",
+  nature_of_complaint: "Six-monthly check",
+  defects_found: "Loose MC4 connector on string 2",
+  action_taken: "Replaced the connector",
+  engineer_name: "Vineeth Nair",
+  sys_make: "Growatt",
+  sys_model: "MIN 3000TL-X",
+  sys_serial_no: "GW123",
+  spv_make: "Waaree",
+};
+
+/** The value next to a field's label. */
+function fieldValue(label: string) {
+  return screen.getByText(label, { selector: "dt" }).nextElementSibling;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   requireTicketRole.mockResolvedValue(ENGINEER);
+  siteHistory.mockResolvedValue([VISIT]);
+  knownBrands.mockResolvedValue({ panel: ["Waaree"], inverter: ["Growatt"] });
 });
 
 describe("the engineer's job page", () => {
@@ -118,6 +153,46 @@ describe("the engineer's job page", () => {
       screen.getByText("This ticket is closed. Contact the service desk if it needs more work."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/the office/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the site from their worklist row: one call, WhatsApp, one Maps link", async () => {
+    await renderJob("in_progress");
+    expect(fieldValue("Client")).toHaveTextContent("Anand Kumar");
+    expect(screen.getAllByRole("link", { name: /^call /i })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "WhatsApp 98470 11111" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /in google maps/i })).toHaveLength(1);
+    expect(screen.getByText("Installed by BSS")).toBeInTheDocument();
+  });
+
+  it("lets them add the brands the site has no record of", async () => {
+    await renderJob("in_progress");
+    expect(fieldValue("Panel brand")).toHaveTextContent("Not recorded");
+    expect(
+      screen.getByRole("button", { name: "Brands not recorded — add them" }),
+    ).toBeInTheDocument();
+    // An engineer cannot read every brand on record: nothing is asked of the database.
+    expect(knownBrands).not.toHaveBeenCalled();
+  });
+
+  it("lists the site's earlier visits — as text, since other engineers' tickets cannot be opened", async () => {
+    await renderJob("in_progress");
+    expect(siteHistory).toHaveBeenCalledWith("t1");
+    expect(screen.getByText("Previous visits")).toBeInTheDocument();
+    expect(screen.getByText(/BSS-2606-1010/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "BSS-2606-1010" })).toBeNull();
+    expect(screen.getByText("Loose MC4 connector on string 2")).toBeInTheDocument();
+    expect(screen.getByText("Inverter: Growatt MIN 3000TL-X · Sl. no. GW123 · Panels: Waaree")).toBeInTheDocument();
+    expect(screen.getByText("Visited 12 Jun 2026 · Vineeth Nair")).toBeInTheDocument();
+  });
+
+  it("still opens when the earlier visits cannot be read", async () => {
+    siteHistory.mockRejectedValue(new Error("down"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await renderJob("in_progress");
+    expect(
+      screen.getByText("The earlier visits could not be loaded. Reload the page to try again."),
+    ).toBeInTheDocument();
+    log.mockRestore();
   });
 });
 
@@ -145,10 +220,16 @@ describe("the service desk's ticket page", () => {
         plant_capacity: "5kW",
         consumer_number: null,
         kseb_section: null,
-        panel_brand: null,
-        inverter_brand: null,
+        panel_brand: site === "project" ? "Waaree" : null,
+        inverter_brand: site === "project" ? "Growatt" : null,
         assignee_name: null,
         created_by_name: "BSS Office",
+        service_plant_id: site === "plant" ? "sp1" : null,
+        site_kind: site === "project" ? "project" : "service_plant",
+        plan_type: site === "project" ? "solar" : null,
+        installer: site === "project" ? "BSS" : "SunTech Installers",
+        commissioned_on: site === "project" ? "2025-03-12" : null,
+        location_url: site === "project" ? "https://maps.app.goo.gl/AbC123" : null,
       },
     } as unknown as ServiceTicket;
   }
@@ -200,5 +281,68 @@ describe("the service desk's ticket page", () => {
     expect(screen.queryByRole("link", { name: /open project/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /move to another site/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^edit$/i })).not.toBeInTheDocument();
+  });
+
+  it("shows the desk the site once — client, brands, the saved pin — beside the overview", async () => {
+    await renderDesk(ADMIN, "project");
+    for (const label of ["Client", "Panel brand", "Engineer", "Raised"]) {
+      expect(screen.getAllByText(label, { selector: "dt" })).toHaveLength(1);
+    }
+    expect(fieldValue("Panel brand")).toHaveTextContent("Waaree");
+    expect(screen.getAllByRole("link", { name: /^call /i })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /in google maps/i })).toHaveAttribute(
+      "href",
+      "https://maps.app.goo.gl/AbC123",
+    );
+    expect(fieldValue("Commissioned on")).toHaveTextContent("12 Mar 2025");
+    // Both brands on record: nothing to add.
+    expect(screen.queryByRole("button", { name: /not recorded/i })).toBeNull();
+  });
+
+  it("lets the desk add a plant's missing brands, with the brands on record to pick from", async () => {
+    await renderDesk(SUPERVISOR, "plant");
+    expect(screen.getByText("Installed by SunTech Installers")).toBeInTheDocument();
+    expect(fieldValue("Installed on")).toHaveTextContent("—");
+    expect(
+      screen.getByRole("button", { name: "Brands not recorded — add them" }),
+    ).toBeInTheDocument();
+    expect(knownBrands).toHaveBeenCalled();
+  });
+
+  it("links the desk's earlier visits to their tickets", async () => {
+    await renderDesk(ADMIN, "project");
+    expect(siteHistory).toHaveBeenCalledWith("t1");
+    expect(screen.getByRole("link", { name: "BSS-2606-1010" })).toHaveAttribute(
+      "href",
+      "/tickets/t0",
+    );
+  });
+
+  it("shows a coordinator their client's site read-only, and its earlier visits", async () => {
+    await renderDesk(COORDINATOR, "project");
+    expect(fieldValue("Client")).toHaveTextContent("Anand Kumar");
+    expect(fieldValue("Inverter brand")).toHaveTextContent("Growatt");
+    expect(screen.queryByRole("button", { name: /not recorded/i })).toBeNull();
+    expect(knownBrands).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "BSS-2606-1010" })).toHaveAttribute(
+      "href",
+      "/tickets/t0",
+    );
+  });
+
+  it("never asks a coordinator for a missing brand", async () => {
+    requireTicketRole.mockResolvedValue(COORDINATOR);
+    const t = deskTicket("project");
+    byId.mockResolvedValue({ ...t, site: { ...t.site!, panel_brand: null } });
+    render(
+      await resolveServer(
+        await TicketDetailPage({
+          params: Promise.resolve({ id: "t1" }),
+          searchParams: Promise.resolve({}),
+        }),
+      ),
+    );
+    expect(fieldValue("Panel brand")).toHaveTextContent("Not recorded");
+    expect(screen.queryByRole("button", { name: /not recorded/i })).toBeNull();
   });
 });

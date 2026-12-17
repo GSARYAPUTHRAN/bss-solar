@@ -33,6 +33,7 @@ vi.mock("@/server/data", () => ({
     sitesWithConsumerKey: vi.fn(),
     moveToSite: vi.fn(),
     coordinatorIdsFor: vi.fn(),
+    fillSiteEquipment: vi.fn(),
   },
 }));
 
@@ -54,10 +55,12 @@ import {
   createTicket,
   deleteTicket,
   moveTicket,
+  recordSiteBrands,
   setTicketStatus,
   submitTicket,
   updateTicket,
 } from "./actions";
+import { BRANDS_NOT_YOURS, BRANDS_REQUIRED } from "@/lib/domain/ticket-site";
 
 const tickets = vi.mocked(ticketsRepository);
 const plants = vi.mocked(servicePlantsRepository);
@@ -978,5 +981,121 @@ describe("deleteTicket", () => {
       "REDIRECT:/tickets/t1?error=permission%20denied",
     );
     expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("recordSiteBrands — a brand the site has no record of", () => {
+  const brands = (fields: Record<string, string>) =>
+    recordSiteBrands(null, form({ ticket_id: "t1", ...fields }));
+
+  beforeEach(() => {
+    vi.mocked(requireTicketRole).mockResolvedValue(SUPERVISOR);
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: { panel_brand: "Waaree", inverter_brand: null },
+      error: null,
+    });
+  });
+
+  it("the desk records it in the spelling on record, and the site's pages are refreshed", async () => {
+    vi.mocked(equipmentRepository.brands).mockResolvedValue([{ kind: "panel", brand: "Waaree" }]);
+    tickets.summary.mockResolvedValue(summary({ project_id: null, service_plant_id: "sp1" }));
+
+    expect(await brands({ panel_brand: "  waaree ", inverter_brand: "" })).toEqual({
+      ok: true,
+      data: { message: "Brands recorded." },
+    });
+    expect(tickets.fillSiteEquipment).toHaveBeenCalledWith("t1", { panel: "Waaree", inverter: null });
+    const paths = vi.mocked(revalidatePath).mock.calls.map(([path]) => path);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "/tickets/t1",
+        "/tickets",
+        "/reports/services",
+        "/projects/service-plants/sp1",
+      ]),
+    );
+  });
+
+  it("refreshes a BSS project's page for a project's ticket", async () => {
+    await brands({ panel_brand: "Waaree" });
+    expect(vi.mocked(revalidatePath).mock.calls.map(([path]) => path)).toContain("/projects/p1");
+  });
+
+  it("the engineer on the ticket records it — without reading every brand on record", async () => {
+    vi.mocked(requireTicketRole).mockResolvedValue(ENGINEER);
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: { panel_brand: null, inverter_brand: "Growatt" },
+      error: null,
+    });
+    expect(await brands({ inverter_brand: "Growatt" })).toMatchObject({ ok: true });
+    expect(equipmentRepository.brands).not.toHaveBeenCalled();
+    expect(tickets.fillSiteEquipment).toHaveBeenCalledWith("t1", {
+      panel: null,
+      inverter: "Growatt",
+    });
+  });
+
+  it("an engineer's ticket that is not theirs is refused in plain words", async () => {
+    vi.mocked(requireTicketRole).mockResolvedValue(ENGINEER);
+    tickets.summary.mockResolvedValue(null);
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({
+      ok: false,
+      error: "This ticket is not assigned to you.",
+    });
+    expect(tickets.fillSiteEquipment).not.toHaveBeenCalled();
+  });
+
+  it("the database's refusal reads as who may record brands", async () => {
+    vi.mocked(requireTicketRole).mockResolvedValue(ENGINEER);
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: null,
+      error: "Only the service desk or the engineer on this ticket can record the plant's brands",
+    });
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({ ok: false, error: BRANDS_NOT_YOURS });
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("passes the database's other refusals on", async () => {
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: null,
+      error: "This ticket is not linked to a plant",
+    });
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({
+      ok: false,
+      error: "This ticket is not linked to a plant",
+    });
+  });
+
+  it("a coordinator is refused, whatever the ticket", async () => {
+    vi.mocked(requireTicketRole).mockResolvedValue(COORDINATOR);
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({ ok: false, error: BRANDS_NOT_YOURS });
+    expect(tickets.fillSiteEquipment).not.toHaveBeenCalled();
+  });
+
+  it("asks for a brand when none was typed", async () => {
+    expect(await brands({ panel_brand: "  ", inverter_brand: "" })).toEqual({
+      ok: false,
+      error: BRANDS_REQUIRED,
+    });
+    expect(tickets.fillSiteEquipment).not.toHaveBeenCalled();
+  });
+
+  it("refuses a brand longer than the database keeps", async () => {
+    const result = await brands({ inverter_brand: "x".repeat(81) });
+    expect(result).toEqual({
+      ok: false,
+      error: "Inverter brand is too long — 80 characters at most.",
+    });
+  });
+
+  it("says so when someone recorded another brand first — theirs is kept", async () => {
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: { panel_brand: "Adani Solar", inverter_brand: null },
+      error: null,
+    });
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({
+      ok: true,
+      data: { message: "The panel brand was already recorded as Adani Solar — it was kept." },
+    });
   });
 });

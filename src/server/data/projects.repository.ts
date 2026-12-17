@@ -60,7 +60,7 @@ const PROJECT_COLUMNS = `id, work_order_id, current_stage, is_completed,
 const WORK_ORDER_COLUMNS = `id, coordinator_id, client_name, client_phone, address,
   plant_capacity, plan_type, plant_capacity_kw, advance_amount, total_cost, order_date, status,
   consumer_number, notes, kseb_section, financing_type, loan_bank_name,
-  created_at, updated_at`;
+  location_url, created_at, updated_at`;
 
 /**
  * Everyone on the sale with the incentive the caller may read: the office gets

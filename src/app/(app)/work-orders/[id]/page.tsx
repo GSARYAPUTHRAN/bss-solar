@@ -23,7 +23,7 @@ import {
   PlanBadge,
   WorkOrderStatusBadge,
 } from "@/components/status-badges";
-import { AddressLink, PhoneLink } from "@/components/tickets/contact-links";
+import { AddressLink, LocationLink, PhoneLink } from "@/components/tickets/contact-links";
 import { AdvanceLine } from "@/components/payments/advance-line";
 import { ContractSummary } from "@/components/payments/contract-summary";
 import { LedgerEntryDelete } from "@/components/payments/ledger-entry-delete";
@@ -153,6 +153,11 @@ export default async function WorkOrderDetailPage({
           <Field
             label="Address"
             value={<AddressLink address={wo.address} />}
+            className="sm:col-span-2"
+          />
+          <Field
+            label="Location"
+            value={<LocationLink locationUrl={wo.location_url} />}
             className="sm:col-span-2"
           />
           <div id="coordinators" className="scroll-mt-20 sm:col-span-2">

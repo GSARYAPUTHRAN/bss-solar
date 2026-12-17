@@ -10,6 +10,7 @@ import { BrandFields, type BrandOptions } from "@/components/projects/brand-fiel
 import { TOUCH_INPUT } from "@/components/work-orders/touch";
 import {
   INSTALLER_CHOICES,
+  MAP_LINK_HINT,
   PLANT_LIMITS,
   consumerNumberClash,
   installerChoiceOf,
@@ -159,7 +160,7 @@ export function PlantFields({
         <FormField
           label="Google Maps link"
           htmlFor={field("location_url")}
-          hint="Optional. In Google Maps, drop a pin on the house, tap Share and paste the link."
+          hint={MAP_LINK_HINT}
         >
           <Input
             id={field("location_url")}

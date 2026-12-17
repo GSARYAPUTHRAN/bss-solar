@@ -249,3 +249,25 @@ describe("WorkOrderForm — the KSEB feasibility date", () => {
     expect(screen.getByText("Ask the office to correct the feasibility date.")).toBeInTheDocument();
   });
 });
+
+describe("WorkOrderForm — the site's Google Maps link", () => {
+  it("asks for an optional https link, with how to get one", () => {
+    renderForm({ team: { directory: DIRECTORY, viewer: RAHUL } });
+    const link = screen.getByLabelText(/google maps link/i);
+    expect(link).not.toBeRequired();
+    expect(link).toHaveAttribute("type", "url");
+    expect(link).toHaveAttribute("name", "location_url");
+    expect(link).toHaveAttribute("pattern", "https://\\S+");
+    expect(link).toHaveAttribute("maxLength", "2000");
+    expect(link).toHaveClass("h-10");
+    expect(screen.getByText(/drop a pin on the house, tap Share and paste the link/)).toBeInTheDocument();
+  });
+
+  it("starts an edit from the stored pin", () => {
+    renderForm({
+      workOrder: { ...SOLAR, location_url: "https://maps.app.goo.gl/AbC123" },
+      submitLabel: "Save",
+    });
+    expect(screen.getByLabelText(/google maps link/i)).toHaveValue("https://maps.app.goo.gl/AbC123");
+  });
+});
