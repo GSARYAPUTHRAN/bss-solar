@@ -13,6 +13,7 @@ import type {
   MilestoneSlice,
   ProjectBrief,
 } from "@/server/data/projects.repository";
+import { announceDocumentsReady, type DocumentsSale } from "@/server/documents-ready";
 import { notify } from "@/server/notifications";
 import {
   parseCancellation,
@@ -31,8 +32,6 @@ import {
 } from "@/lib/domain/incentives";
 import {
   documentsHandoverRefusal,
-  documentsReadyEvent,
-  isDocumentsReady,
   parseDocumentsHandover,
   type DocumentsFacts,
 } from "@/lib/domain/documents-handover";
@@ -40,8 +39,8 @@ import {
   brandSuggestions,
   commissioningBrandsRefusal,
   parsePlantEquipment,
-  type BrandStat,
   type EquipmentKind,
+  type RecordedBrand,
 } from "@/lib/domain/equipment";
 import { paymentSummary, withLedger } from "@/lib/domain/payment";
 import { completionLabel } from "@/lib/domain/plan";
@@ -133,6 +132,16 @@ function coordinatorIdsOf(project: ProjectBrief): string[] {
   return project.coordinators.map((c) => c.id);
 }
 
+/** The sale, as a "documents ready" notice names it. */
+function saleOf(project: ProjectBrief): DocumentsSale {
+  return {
+    projectId: project.id,
+    coordinatorIds: coordinatorIdsOf(project),
+    clientName: project.client_name,
+    planType: project.plan_type,
+  };
+}
+
 function isMilestoneStatus(value: string): value is MilestoneStatus {
   return Object.hasOwn(MILESTONE_STATUS, value);
 }
@@ -169,38 +178,64 @@ function documentsFacts(
 }
 
 /**
- * The brands a typed one is matched against: the owner's lists and those
- * already recorded on plants. Without the figures, the owner's lists alone.
+ * The brands a typed one is matched against: the owner's lists and every brand
+ * already recorded on a plant, whatever its status (in progress, commissioned,
+ * cancelled). Without those, the owner's lists alone.
  */
 async function knownBrands(): Promise<Record<EquipmentKind, readonly string[]>> {
-  const stats = await equipmentRepository.brandStats().catch((error: unknown): BrandStat[] => {
-    console.error("[projects] brand figures unavailable:", error);
+  const recorded = await equipmentRepository.brands().catch((error: unknown): RecordedBrand[] => {
+    console.error("[projects] recorded brands unavailable:", error);
     return [];
   });
   return {
-    panel: brandSuggestions("panel", stats),
-    inverter: brandSuggestions("inverter", stats),
+    panel: brandSuggestions("panel", recorded),
+    inverter: brandSuggestions("inverter", recorded),
   };
 }
 
 /**
- * Refuse — before anything is written — a milestone change that would
- * commission a solar plant without its panel and inverter brands on record
- * (the database refuses the same, with the same words).
+ * Put a plant's brands in the spelling already on record ("WAAREE" typed while
+ * it was being installed becomes "Waaree" when that is how the brand is
+ * recorded), so the ticket filters and the complaints report count one brand
+ * once. Done as the plant is commissioned. A failure only leaves the spelling
+ * as it was — it never stops the commissioning.
  */
-function commissioningRefusal(
+async function respellBrands(project: ProjectBrief): Promise<void> {
+  if (!project.panel_brand && !project.inverter_brand) return;
+  const parsed = parsePlantEquipment(
+    { panel: project.panel_brand, inverter: project.inverter_brand },
+    { known: await knownBrands() },
+  );
+  if (!parsed.ok) return;
+  const { panel_brand, inverter_brand } = parsed.data;
+  if (panel_brand === project.panel_brand && inverter_brand === project.inverter_brand) return;
+  const { error } = await projectsRepository.setEquipment(project.id, parsed.data);
+  if (error) console.error("[projects] brand spelling not updated:", error);
+}
+
+/**
+ * Before a milestone change that would commission the plant — worked out
+ * before anything is written: a solar plant without its panel and inverter
+ * brands is refused (the database refuses the same, with the same words), and
+ * the brands on record are put in their usual spelling. Says why not, or null.
+ */
+async function prepareCommissioning(
   project: ProjectBrief,
   milestones: MilestoneSlice[],
   milestoneId: string,
   status: MilestoneStatus,
-): string | null {
+): Promise<string | null> {
   const commissions = commissionsProject({
     milestones,
     milestoneId,
     status,
     isCompleted: project.is_completed,
   });
-  return commissions ? commissioningBrandsRefusal(project.plan_type, project) : null;
+  if (!commissions) return null;
+  const refusal = commissioningBrandsRefusal(project.plan_type, project);
+  if (refusal) return refusal;
+  await respellBrands(project);
+  return null;
 }
 
 /**
@@ -270,15 +305,12 @@ async function afterMilestoneChange(
   // Commissioned already fully paid: the invoices and certificates are due.
   if (commissioned) {
     const ledger = await ledgerOf(project);
-    if (ledger && isDocumentsReady(documentsFacts(project, ledger, { isCompleted: true }))) {
-      notify(
-        documentsReadyEvent({
-          actorId: actor.id,
-          projectId: project.id,
-          coordinatorIds: coordinatorIdsOf(project),
-          clientName: project.client_name,
-          planType: project.plan_type,
-        }),
+    if (ledger) {
+      announceDocumentsReady(
+        actor.id,
+        saleOf(project),
+        documentsFacts(project, ledger),
+        documentsFacts(project, ledger, { isCompleted: true }),
       );
     }
   }
@@ -323,7 +355,7 @@ export async function updateMilestone(formData: FormData) {
   const milestone = milestones.find((m) => m.id === milestoneId);
   if (!milestone) failTo(back, "That milestone does not belong to this project.");
 
-  const refusal = commissioningRefusal(project, milestones, milestone.id, status);
+  const refusal = await prepareCommissioning(project, milestones, milestone.id, status);
   if (refusal) failTo(back, refusal);
 
   const { error } = await projectsRepository.updateMilestone(milestone.id, {
@@ -344,7 +376,11 @@ export async function updateMilestone(formData: FormData) {
   redirect(afterMilestonePath(back, milestone, status, after.commissioned));
 }
 
-/** Advance a project by completing its first non-completed milestone. */
+/**
+ * Advance a project by completing its first non-completed milestone. With every
+ * step completed but the project not commissioned — a commissioning that
+ * stopped after its last step was saved — it finishes that commissioning.
+ */
 export async function advanceProject(formData: FormData) {
   const actor = await requireAdmin();
   const project = await loadProject(text(formData.get("project_id")));
@@ -355,9 +391,18 @@ export async function advanceProject(formData: FormData) {
 
   const milestones = await projectsRepository.milestones(project.id);
   const next = milestones.find((m) => m.status !== "completed");
-  if (!next) redirect(back);
+  if (!next) {
+    const last = milestones[milestones.length - 1];
+    if (project.is_completed || !last) redirect(back);
+    const refusal = await prepareCommissioning(project, milestones, last.id, "completed");
+    if (refusal) failTo(back, refusal);
+    const after = await afterMilestoneChange(actor, project, last, "completed");
+    revalidateProject(project.id);
+    if (after.error) failTo(back, after.error);
+    redirect(afterMilestonePath(back, last, "completed", after.commissioned));
+  }
 
-  const refusal = commissioningRefusal(project, milestones, next.id, "completed");
+  const refusal = await prepareCommissioning(project, milestones, next.id, "completed");
   if (refusal) failTo(back, refusal);
 
   const { error } = await projectsRepository.updateMilestone(next.id, {
@@ -379,6 +424,11 @@ export async function advanceProject(formData: FormData) {
  * A solar plant needs both brands (the database refuses it otherwise); a
  * custom plan may carry either or neither. Returns a result, so a refusal
  * stays in the dialog with what was typed.
+ *
+ * With every step already completed but the project not commissioned (a
+ * commissioning that stopped after its last step was saved — the brands were
+ * missing, or the second write failed), the brands are recorded and that
+ * commissioning finished; the step is not written again.
  */
 export async function commissionProject(
   _prev: ProjectFormState,
@@ -393,13 +443,13 @@ export async function commissionProject(
   const done = completionLabel(project.plan_type).toLowerCase();
   if (project.is_completed) return fail(`This project is already ${done}.`);
 
-  const open = (await projectsRepository.milestones(project.id)).filter(
-    (m) => m.status !== "completed",
-  );
-  if (open.length !== 1) {
+  const milestones = await projectsRepository.milestones(project.id);
+  const open = milestones.filter((m) => m.status !== "completed");
+  if (open.length > 1) {
     return fail("More than the last step is still open — refresh the page to see where the project is.");
   }
-  const [last] = open;
+  const last = open[0] ?? milestones[milestones.length - 1];
+  if (!last) return fail("This project has no steps to complete — refresh the page.");
 
   const parsed = parsePlantEquipment(
     { panel: str(formData.get("panel_brand")), inverter: str(formData.get("inverter_brand")) },
@@ -416,14 +466,19 @@ export async function commissionProject(
     if (saved.error) return fail(saved.error);
   }
 
-  const { error } = await projectsRepository.updateMilestone(last.id, {
-    status: "completed",
-    completed_at: new Date().toISOString(),
-  });
-  revalidateProject(project.id);
-  if (error) return fail(`The brands were saved, but the last step was not completed: ${error}`);
+  if (last.status !== "completed") {
+    const { error } = await projectsRepository.updateMilestone(last.id, {
+      status: "completed",
+      completed_at: new Date().toISOString(),
+    });
+    if (error) {
+      revalidateProject(project.id);
+      return fail(`The brands were saved, but the last step was not completed: ${error}`);
+    }
+  }
 
   const after = await afterMilestoneChange(actor, { ...project, ...equipment }, last, "completed");
+  revalidateProject(project.id);
   if (after.error) return fail(after.error);
   return ok({
     message: project.plan_type === "custom" ? "Handed over." : "Plant commissioned.",
@@ -918,6 +973,20 @@ export async function reinstateProject(
     clientName: project.client_name,
     previous,
   });
+
+  // A commissioned plant that was settled while it was cancelled: back in the
+  // pipeline, its invoices and certificates are due.
+  if (project.is_completed) {
+    const ledger = await ledgerOf(project);
+    if (ledger) {
+      announceDocumentsReady(
+        actor.id,
+        saleOf(project),
+        documentsFacts(project, ledger),
+        documentsFacts(project, ledger, { cancellation: null }),
+      );
+    }
+  }
 
   revalidateSale(project);
   return ok({

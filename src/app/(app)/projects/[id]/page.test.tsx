@@ -19,7 +19,7 @@ vi.mock("@/lib/auth", () => ({ requireWorkOrderRole: vi.fn() }));
 vi.mock("@/server/data", () => ({
   projectsRepository: { byId: vi.fn() },
   ticketsRepository: { listByProject: vi.fn() },
-  equipmentRepository: { brandStats: vi.fn() },
+  equipmentRepository: { brands: vi.fn() },
 }));
 vi.mock("@/server/data/payments.repository", () => ({
   paymentsRepository: { listForWorkOrder: vi.fn() },
@@ -263,9 +263,9 @@ async function renderPage(
 beforeEach(() => {
   vi.clearAllMocks();
   payments.listForWorkOrder.mockResolvedValue([]);
-  equipment.brandStats.mockResolvedValue([
-    { kind: "panel", brand: "Demo Panels A", plants: 3 },
-    { kind: "inverter", brand: "Demo Inverters X", plants: 3 },
+  equipment.brands.mockResolvedValue([
+    { kind: "panel", brand: "Demo Panels A" },
+    { kind: "inverter", brand: "Demo Inverters X" },
   ]);
   tickets.listByProject.mockResolvedValue([
     {
@@ -766,6 +766,42 @@ describe("commissioning a solar plant", () => {
     expect(screen.queryByText(/record the panel and inverter brands/i)).not.toBeInTheDocument();
   });
 
+  describe("every step done but the plant not commissioned (a commissioning that stopped half-way)", () => {
+    const ALL_DONE: ProjectDetail["milestones"] = MILESTONES.map((m) => ({
+      ...m,
+      status: "completed" as const,
+      completed_at: "2026-12-01T05:00:00Z",
+    }));
+
+    it("offers the commissioning dialog to finish it, named after the last step", async () => {
+      const user = userEvent.setup();
+      await renderPage(ADMIN, project({ milestones: ALL_DONE }));
+      const button = screen.getByRole("button", { name: /finish commissioning/i });
+      expect(button).toHaveAttribute("type", "button");
+      await user.click(button);
+      const dialog = await screen.findByRole("dialog", { name: "Commission the plant" });
+      expect(dialog).toHaveTextContent(
+        "KSEB Portal Registration / PM Surya Ghar, the last step, is marked done, but the plant is not commissioned yet.",
+      );
+      expect(within(dialog).getByLabelText(/^inverter brand/i)).toBeRequired();
+    });
+
+    it("says on the last step that the brands are needed", async () => {
+      await renderPage(ADMIN, project({ milestones: ALL_DONE }));
+      expect(
+        screen.getAllByText(/record the panel and inverter brands under plant equipment/i),
+      ).toHaveLength(1);
+    });
+
+    it("offers nothing once the plant is commissioned", async () => {
+      await renderPage(ADMIN, project({ milestones: ALL_DONE, is_completed: true }));
+      expect(
+        screen.queryByRole("button", { name: /complete next milestone|finish commissioning/i }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/record the panel and inverter brands/i)).not.toBeInTheDocument();
+    });
+  });
+
   it("hands a custom plan over outright, with no brand hint", async () => {
     await renderPage(ADMIN, customPlan());
     expect(screen.getByRole("button", { name: /mark handed over/i })).toHaveAttribute(
@@ -775,17 +811,17 @@ describe("commissioning a solar plant", () => {
     expect(screen.queryByText(/record the panel and inverter brands/i)).not.toBeInTheDocument();
   });
 
-  it("works without the brand figures", async () => {
-    equipment.brandStats.mockRejectedValue(new Error("down"));
+  it("works without the recorded brands", async () => {
+    equipment.brands.mockRejectedValue(new Error("down"));
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await renderPage(ADMIN, project());
     expect(screen.getByRole("button", { name: /complete next milestone/i })).toBeInTheDocument();
     error.mockRestore();
   });
 
-  it("never reads the brand figures for a coordinator", async () => {
+  it("never reads the recorded brands for a coordinator", async () => {
     await renderPage(RAVI_PROFILE, asSeenByRavi(project()));
-    expect(equipment.brandStats).not.toHaveBeenCalled();
+    expect(equipment.brands).not.toHaveBeenCalled();
   });
 });
 

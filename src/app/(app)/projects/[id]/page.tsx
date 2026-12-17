@@ -50,7 +50,7 @@ import { documentsHandover } from "@/lib/domain/documents-handover";
 import {
   brandSuggestions,
   commissioningBrandsRefusal,
-  type BrandStat,
+  type RecordedBrand,
 } from "@/lib/domain/equipment";
 import { feasibilityStatus } from "@/lib/domain/kseb";
 import {
@@ -91,14 +91,15 @@ export default async function ProjectDetailPage({
   const isMember = isSaleCoordinator(project, profile.id);
   const canSeeTickets = isOffice || isMember;
 
-  const [ledger, tickets, brandStats] = await Promise.all([
+  const [ledger, tickets, recordedBrands] = await Promise.all([
     paymentsRepository.listForWorkOrder(project.work_order_id),
     canSeeTickets ? ticketsRepository.listByProject(project.id) : Promise.resolve([]),
-    // The brand suggestions are the office's (it records them); a convenience
-    // the page opens without.
+    // The brand suggestions are the office's (it records them): every brand on
+    // record, so the one already in use is picked. A convenience the page
+    // opens without.
     isOffice
-      ? equipmentRepository.brandStats().catch((failure: unknown): BrandStat[] => {
-          console.error("[project] brand figures unavailable:", failure);
+      ? equipmentRepository.brands().catch((failure: unknown): RecordedBrand[] => {
+          console.error("[project] recorded brands unavailable:", failure);
           return [];
         })
       : Promise.resolve([]),
@@ -141,13 +142,17 @@ export default async function ProjectDetailPage({
   const equipment = { panel_brand: project.panel_brand, inverter_brand: project.inverter_brand };
   const brandsMissing = commissioningBrandsRefusal(plan, equipment) !== null;
   const brandOptions = {
-    panel: brandSuggestions("panel", brandStats),
-    inverter: brandSuggestions("inverter", brandStats),
+    panel: brandSuggestions("panel", recordedBrands),
+    inverter: brandSuggestions("inverter", recordedBrands),
   };
   // Only the last step left: completing it commissions the plant, so a solar
-  // plant's "Complete Next Milestone" asks for the brands first.
+  // plant's "Complete Next Milestone" asks for the brands first. So it does
+  // with every step done but the plant not commissioned (a commissioning that
+  // stopped after its last step was saved): the dialog finishes it.
   const openSteps = milestones.filter((m) => m.status !== "completed");
-  const commissionsNext = !custom && openSteps.length === 1;
+  const commissioningStep = openSteps.length === 0 ? milestones.at(-1) : openSteps[0];
+  const commissionsNext =
+    !custom && !project.is_completed && openSteps.length <= 1 && commissioningStep !== undefined;
   const handover = documentsHandover({
     isCompleted: project.is_completed,
     cancellation: project.cancellation,
@@ -250,11 +255,12 @@ export default async function ProjectDetailPage({
             isOffice ? `/work-orders/${project.work_order_id}#coordinators` : undefined
           }
         >
-          {isOffice && !project.is_completed && !cancelled && commissionsNext && (
+          {isOffice && !project.is_completed && !cancelled && commissionsNext && commissioningStep && (
             <div className="pt-2">
               <CommissionDialog
                 projectId={project.id}
-                stepLabel={stageLabel(openSteps[0].stage, plan)}
+                stepLabel={stageLabel(commissioningStep.stage, plan)}
+                stepDone={openSteps.length === 0}
                 equipment={equipment}
                 suggestions={brandOptions}
               />

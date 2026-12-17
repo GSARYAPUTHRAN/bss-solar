@@ -32,7 +32,8 @@ const STATUS_OPTIONS = statusOptions(MILESTONE_STATUS);
  *
  * The current milestone (the first not completed) says how long the project
  * has been in it. For the office, the last open milestone of a solar plant
- * whose brands are not on record says they are needed to commission it.
+ * whose brands are not on record says they are needed to commission it — or,
+ * with every step done but the plant not commissioned, the last milestone.
  */
 export function MilestoneTimeline({
   projectId,
@@ -52,7 +53,10 @@ export function MilestoneTimeline({
   feasibilityCaptured: boolean;
   /** Days in the current stage; null once commissioned or cancelled. */
   stageDays?: number | null;
-  /** A solar plant without both brands: commissioning must wait for them. */
+  /**
+   * A solar plant without both brands, not commissioned: commissioning must
+   * wait for them.
+   */
   brandsMissing?: boolean;
 }) {
   const current = milestones.findIndex((m) => m.status !== "completed");
@@ -60,6 +64,9 @@ export function MilestoneTimeline({
   milestones.forEach((m, i) => {
     if (m.status !== "completed") lastOpen = i;
   });
+  // Where the brands hint goes: the last open step, else the last step (every
+  // step done, the commissioning not finished).
+  const brandsHintAt = lastOpen >= 0 ? lastOpen : milestones.length - 1;
 
   return (
     <ol className="space-y-4">
@@ -141,7 +148,7 @@ export function MilestoneTimeline({
                         validity.
                       </p>
                     )}
-                  {brandsMissing && i === lastOpen && (
+                  {brandsMissing && i === brandsHintAt && (
                     <p className="text-xs text-amber-800 dark:text-amber-300">
                       Record the panel and inverter brands under Plant equipment before
                       commissioning — a solar plant is commissioned with both on record.

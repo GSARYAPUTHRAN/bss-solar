@@ -181,18 +181,24 @@ function EquipmentForm({
  * panel and inverter brands (prefilled when on record) and commissions the
  * plant in one go — a solar plant is commissioned with both on record. Once
  * done, the page offers to tell the customer on WhatsApp.
+ *
+ * `stepDone`: every step is already completed but the plant is not
+ * commissioned (a commissioning that stopped after its last step was saved);
+ * the dialog finishes it.
  */
 export function CommissionDialog({
   projectId,
   stepLabel,
   equipment,
   suggestions,
+  stepDone = false,
 }: {
   projectId: string;
   /** The last step's name ("Plant Commissioning"). */
   stepLabel: string;
   equipment: PlantEquipment;
   suggestions: BrandOptions;
+  stepDone?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const nudge = useClientUpdateNudge(`/projects/${projectId}`);
@@ -201,15 +207,17 @@ export function CommissionDialog({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button type="button" variant="outline" className="w-full">
-          <FastForward className="mr-2 h-4 w-4" aria-hidden /> Complete Next Milestone
+          <FastForward className="mr-2 h-4 w-4" aria-hidden />{" "}
+          {stepDone ? "Finish commissioning" : "Complete Next Milestone"}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Commission the plant</DialogTitle>
           <DialogDescription>
-            This completes {stepLabel}, the last step. Record the panel and inverter brands
-            installed — a solar plant is commissioned with both on record.
+            {stepDone
+              ? `${stepLabel}, the last step, is marked done, but the plant is not commissioned yet. Record the panel and inverter brands installed to finish — a solar plant is commissioned with both on record.`
+              : `This completes ${stepLabel}, the last step. Record the panel and inverter brands installed — a solar plant is commissioned with both on record.`}
           </DialogDescription>
         </DialogHeader>
         <CommissionForm
