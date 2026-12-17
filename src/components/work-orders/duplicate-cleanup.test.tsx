@@ -570,7 +570,10 @@ describe("deleting", () => {
     expect(within(bar).getByRole("alert")).toHaveTextContent(STALE_NOTICE);
     expect(toast.success).not.toHaveBeenCalled();
 
-    // It goes once the person opens the confirmation again.
+    // It goes once the person opens the confirmation again — after the first
+    // attempt has settled (the button is disabled while it is pending; on a
+    // loaded machine the dialog can close before that flips back).
+    await waitFor(() => expect(deleteSelected()).toBeEnabled());
     await user.click(deleteSelected());
     await screen.findByRole("dialog");
     expect(within(bar).queryByRole("alert")).toBeNull();
