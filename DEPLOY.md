@@ -228,7 +228,12 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     paid and without a recorded handover, and was commissioned before 2026-12-17 00:00 IST
     (or has no commissioning date — imported). No day and nobody is recorded for them.
     Plants that still owe money are left alone: they show as *Ready to hand over* once
-    settled. `projects_list.documents_pending` (and the dashboard's *Documents to hand
+    settled. *Fully paid* is read when the migration runs, so a plant that may only have
+    been settled since 2026-12-17 00:00 IST is left alone too (*Ready to hand over*; the
+    office marks it by hand): one the live build has already announced as *Documents
+    ready to hand over*, and — for a sale entered before then — one with a contract
+    payment, refund or write-off recorded, corrected or deleted since, or whose work order
+    was edited since. `projects_list.documents_pending` (and the dashboard's *Documents to hand
     over*) leaves flagged plants out, and the flag is appended to `projects_list`;
     `stamp_project_documents()` clears the flag when a handover day is recorded.
     **Safe to apply on live data:** one transaction, idempotent (the fill runs only when
@@ -322,14 +327,17 @@ build runs against it:
   every coordinator and supervisor can read every service engineer's name, role and phone.
 - Migration 28 is expand-only. From the moment it runs, plants commissioned and paid up
   before 2026-12-17 drop out of *Documents to hand over* (the list filter and the
-  dashboard count), whichever build is live. Until the new build is live, the old one's
-  project page still shows such a plant as *Ready to hand over* with **Mark as handed
-  over** (it does not know the flag); marking it there records the day and clears the
-  flag, which is fine if the day is known. Once the new build is live, the page says
-  *Handed over before the app tracked handovers* (no date, no person) and the office can
-  **Undo** it on any plant where the documents were not handed over: it shows as *Ready to
-  hand over* again if it is still commissioned and fully paid. Undoing tells nobody, as
-  with any undo, and no "documents ready" notice is ever sent for a flagged plant.
+  dashboard count), whichever build is live. A plant settled (or whose payments or work
+  order changed) since 2026-12-17 00:00 IST stays in it, as does one already announced as
+  *Documents ready to hand over*: the office marks those by hand. Until the new build is
+  live, the old one's project page still shows a flagged plant as *Ready to hand over*
+  with **Mark as handed over** (it does not know the flag); marking it there records the
+  day and clears the flag, which is fine if the day is known. Once the new build is live,
+  the page says *Handed over before the app tracked handovers* (no date, no person) and
+  the office can **Undo** it on any plant where the documents were not handed over: it
+  shows as *Ready to hand over* again if it is still commissioned and fully paid. Undoing
+  tells nobody, as with any undo, and no "documents ready" notice is ever sent for a
+  flagged plant.
 - **Rolling back** the build after it has gone live keeps every sale, payment and
   incentive row, but it is not entirely hands-off: the old build sees the first coordinator
   as the owner, a shared sale stays visible to its partners, and cancelled projects show no

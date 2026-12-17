@@ -392,7 +392,7 @@ comment on column projects.documents_handed_over_on is
 comment on column projects.documents_handed_over_by is
   'Who marked the documents handed over (stamped from the session by stamp_project_documents).';
 comment on column projects.documents_handed_over_before_tracking is
-  'Handed over before the app tracked handovers: set once (2026-12-17) on every plant then commissioned and fully paid, with no day and nobody recorded. A recorded day clears it (stamp_project_documents); the office undoes it where the documents were not handed over.';
+  'Handed over before the app tracked handovers: set once (2026-12-17) on every plant commissioned and fully paid before then (and not settled since), with no day and nobody recorded. A recorded day clears it (stamp_project_documents); the office undoes it where the documents were not handed over.';
 
 -- ============ PROJECT MILESTONES (Kanban) ============
 create table project_milestones (

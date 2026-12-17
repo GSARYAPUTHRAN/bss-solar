@@ -15,7 +15,9 @@ import type { Payment } from "@/lib/types";
  *     paid and without a recorded handover, commissioned before 2026-12-17
  *     00:00 IST (or with no commissioning time: imported) — not one that owes
  *     money, is cancelled, was handed over on a day, or was commissioned
- *     later — and leaves updated_at alone;
+ *     later, nor one that may only have been settled since the cutoff (already
+ *     announced as ready, or a sale entered before it whose ledger or terms
+ *     changed after it) — and leaves updated_at alone;
  *   - projects_list.documents_pending and dashboard_metrics().documents_pending
  *     leave flagged plants out, and clearing the flag (the office's undo)
  *     brings them back;
@@ -90,34 +92,132 @@ describe("the backfill", () => {
         workOrder: { client_name: `Before Tracking ${name} ${RUN}`, ...workOrder },
         project,
       });
+    const OWING = { total_cost: 100000, advance_amount: 50000 } as const;
+    const NOVEMBER = commissionedAt("2026-11-20T06:00:00Z");
     // Flagged.
-    const paidBefore = await sale("Paid", PAID, commissionedAt("2026-11-20T06:00:00Z"));
+    const paidBefore = await sale("Paid", PAID, NOVEMBER);
     const imported = await sale("Imported", PAID, commissionedAt(null));
     const lastMinute = await sale("Last Minute", PAID, commissionedAt("2026-12-16T18:29:59Z"));
+    // Settled by a payment before the cutoff; a KSEB fee since does not count.
+    const paidByPayment = await sale("Paid By Payment", OWING, NOVEMBER);
+    // Entered on or after the cutoff (an import of an older plant): its
+    // records are as entered, so a payment recorded with it does not count.
+    const importedToday = await sale("Imported Today", OWING, NOVEMBER);
     // Not flagged.
-    const owing = await sale(
-      "Owing",
-      { total_cost: 100000, advance_amount: 50000 },
-      commissionedAt("2026-11-20T06:00:00Z"),
-    );
-    const cancelled = await sale("Cancelled", PAID, {
-      ...commissionedAt("2026-11-20T06:00:00Z"),
-      cancellation: "cancelled",
-    });
+    const owing = await sale("Owing", OWING, NOVEMBER);
+    const cancelled = await sale("Cancelled", PAID, { ...NOVEMBER, cancellation: "cancelled" });
     const handed = await sale("Handed", PAID, {
-      ...commissionedAt("2026-11-20T06:00:00Z"),
+      ...NOVEMBER,
       documents_handed_over_on: "2026-12-01",
     });
     // 2026-12-17 00:00 IST itself is after the cutoff.
     const atCutoff = await sale("At Cutoff", PAID, commissionedAt("2026-12-16T18:30:00Z"));
     const after = await sale("After", PAID, commissionedAt("2026-12-17T10:00:00+05:30"));
     const live = await sale("Live", PAID, {});
+    // Possibly settled only since the cutoff — not known to be paid up before
+    // tracking began, so still "Ready to hand over":
+    // a payment recorded after it,
+    const settledAfter = await sale("Settled After", OWING, NOVEMBER);
+    // a write-off recorded before it but corrected after it,
+    const writeOffCorrected = await sale("Write Off Corrected", OWING, NOVEMBER);
+    // a refund deleted after it,
+    const refundDeleted = await sale("Refund Deleted", PAID, NOVEMBER);
+    // the contract terms edited after it,
+    const termsEdited = await sale("Terms Edited", PAID, NOVEMBER);
+    // or anything the live build has already announced as ready.
+    const announced = await sale("Announced", PAID, NOVEMBER);
 
-    const flagged = [paidBefore, imported, lastMinute].map((s) => s.projectId);
-    const left = [owing, cancelled, handed, atCutoff, after, live].map((s) => s.projectId);
+    const flagged = [paidBefore, imported, lastMinute, paidByPayment, importedToday].map(
+      (s) => s.projectId,
+    );
+    const left = [
+      owing,
+      cancelled,
+      handed,
+      atCutoff,
+      after,
+      live,
+      settledAfter,
+      writeOffCorrected,
+      refundDeleted,
+      termsEdited,
+      announced,
+    ].map((s) => s.projectId);
+    const settledSince = [settledAfter, writeOffCorrected, refundDeleted, termsEdited, announced];
     const ids = [...flagged, ...left];
+    const allSales = [
+      paidBefore,
+      imported,
+      lastMinute,
+      paidByPayment,
+      importedToday,
+      owing,
+      cancelled,
+      handed,
+      atCutoff,
+      after,
+      live,
+      ...settledSince,
+    ];
 
     await rolledBack(async (db) => {
+      // Every sale was entered in November and last edited then (the
+      // fixtures' rows are dated by the test run's clock) — but for the one
+      // whose terms were edited after the cutoff, and the import entered on
+      // the day.
+      await db.query("alter table public.work_orders disable trigger t_wo_updated");
+      await db.query(
+        "update public.work_orders set created_at = $2, updated_at = $2 where id = any($1::uuid[])",
+        [allSales.map((s) => s.workOrderId), "2026-11-01T10:00:00+05:30"],
+      );
+      await db.query("update public.work_orders set updated_at = $2 where id = $1", [
+        termsEdited.workOrderId,
+        "2026-12-17T10:00:00+05:30",
+      ]);
+      await db.query(
+        "update public.work_orders set created_at = $2, updated_at = $2 where id = $1",
+        [importedToday.workOrderId, "2026-12-17T11:00:00+05:30"],
+      );
+      await db.query("alter table public.work_orders enable trigger t_wo_updated");
+
+      const ledger = async (
+        workOrderId: string,
+        purpose: "contract" | "kseb_fees" | "refund" | "write_off",
+        amount: number,
+        createdAt: string,
+        updatedAt: string = createdAt,
+      ) =>
+        db.query(
+          `insert into public.payments
+             (work_order_id, amount, paid_on, purpose, notes, created_at, updated_at)
+           values ($1, $2, '2026-11-25', $3::public.payment_purpose, 'Fixture', $4, $5)`,
+          [workOrderId, amount, purpose, createdAt, updatedAt],
+        );
+      await ledger(paidByPayment.workOrderId, "contract", 50000, "2026-12-10T10:00:00+05:30");
+      await ledger(paidByPayment.workOrderId, "kseb_fees", 2000, "2026-12-17T10:00:00+05:30");
+      await ledger(importedToday.workOrderId, "contract", 50000, "2026-12-17T11:00:00+05:30");
+      await ledger(settledAfter.workOrderId, "contract", 50000, "2026-12-17T10:00:00+05:30");
+      await ledger(
+        writeOffCorrected.workOrderId,
+        "write_off",
+        50000,
+        "2026-12-10T10:00:00+05:30",
+        "2026-12-17T10:00:00+05:30",
+      );
+      // The refund itself is gone; the deletion log remembers it.
+      await db.query(
+        `insert into public.deleted_records (table_name, record_id, snapshot, deleted_at)
+         values ('payments', gen_random_uuid()::text,
+                 jsonb_build_object('work_order_id', $1::text, 'purpose', 'refund',
+                                    'amount', 10000),
+                 timestamptz '2026-12-17 10:00:00+05:30')`,
+        [refundDeleted.workOrderId],
+      );
+      await db.query(
+        "insert into public.notification_dedupe (recipient_id, dedupe_key) values ($1, $2)",
+        [USERS.admin.id, `project.documents_ready:${announced.projectId}`],
+      );
+
       const rows = async () =>
         (
           await db.query<{
@@ -149,14 +249,20 @@ describe("the backfill", () => {
         "alter table public.projects drop column documents_handed_over_before_tracking cascade",
       );
       await db.query(migration("20261217120200"));
-      expect(
-        (
-          await db.query<{ n: number }>(
-            "select count(*)::int as n from public.projects_list where id = any($1::uuid[]) and documents_pending",
-            [ids],
-          )
-        ).rows[0].n,
-      ).toBe(5); // paidBefore, imported, lastMinute, atCutoff, after
+      const pendingBefore = (
+        await db.query<{ id: string }>(
+          "select id::text from public.projects_list where id = any($1::uuid[]) and documents_pending",
+          [ids],
+        )
+      ).rows.map((r) => r.id);
+      expect(pendingBefore.sort()).toEqual(
+        [
+          ...flagged,
+          atCutoff.projectId,
+          after.projectId,
+          ...settledSince.map((s) => s.projectId),
+        ].sort(),
+      );
 
       await db.query(migration("20261217130000"));
 
@@ -171,9 +277,10 @@ describe("the backfill", () => {
       for (const id of left) {
         expect(after1.find((r) => r.id === id)?.flag, id).toBe(false);
       }
-      // Commissioned on or after the cutoff: still to hand over.
-      expect(after1.find((r) => r.id === atCutoff.projectId)?.pending).toBe(true);
-      expect(after1.find((r) => r.id === after.projectId)?.pending).toBe(true);
+      // Commissioned on or after the cutoff, or settled since: still to hand over.
+      for (const s of [atCutoff, after, ...settledSince]) {
+        expect(after1.find((r) => r.id === s.projectId)?.pending, s.projectId).toBe(true);
+      }
       // "Last edited" is left as it was.
       for (const row of after1) {
         expect(row.updated_at, row.id).toBe(before.get(row.id));
@@ -191,7 +298,7 @@ describe("the backfill", () => {
         pending: true,
       });
       expect(after2.filter((r) => r.flag).map((r) => r.id).sort()).toEqual(
-        [imported.projectId, lastMinute.projectId].sort(),
+        flagged.filter((id) => id !== paidBefore.projectId).sort(),
       );
     });
   });
