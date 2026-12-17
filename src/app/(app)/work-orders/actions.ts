@@ -20,6 +20,7 @@ import { parseWorkOrderForm } from "@/server/forms/work-order";
 import { notify } from "@/server/notifications";
 import { todayISO } from "@/lib/format";
 import { withFlash } from "@/lib/flash";
+import { withClientUpdate } from "@/lib/domain/client-updates";
 import {
   coordinatorChangeEvents,
   coordinatorsLabel,
@@ -375,16 +376,17 @@ export async function approveWorkOrder(formData: FormData) {
   }
 
   revalidateWorkOrder(id, projectId);
-  redirect(
-    withFlash(
-      `/work-orders/${id}`,
-      approvalMessage({
-        planType: wo.plan_type,
-        feasibilityDate: wo.feasibility_date,
-        stage: approvedNow ? (project?.current_stage ?? null) : null,
-      }),
-    ),
+  const back = withFlash(
+    `/work-orders/${id}`,
+    approvalMessage({
+      planType: wo.plan_type,
+      feasibilityDate: wo.feasibility_date,
+      stage: approvedNow ? (project?.current_stage ?? null) : null,
+    }),
   );
+  // The work has started: offer to tell the customer on WhatsApp (the page
+  // shows the message when it is still true — a live project, not completed).
+  redirect(approvedNow && project ? withClientUpdate(back, "started") : back);
 }
 
 export async function rejectWorkOrder(formData: FormData) {

@@ -20,9 +20,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientUpdateNudge } from "@/components/whatsapp/use-client-update-nudge";
 import { DOCUMENTS_NOTE_MAX } from "@/lib/domain/documents-handover";
 import { formatDate } from "@/lib/format";
-import { useProjectAction } from "./use-project-action";
+import { useProjectAction, type ProjectActionSaved } from "./use-project-action";
 
 function Footer({ pending, label, loading }: { pending: boolean; label: string; loading: string }) {
   return (
@@ -49,10 +50,12 @@ function Footer({ pending, label, loading }: { pending: boolean; label: string; 
 /**
  * Office: record that every invoice and certificate was handed to the customer
  * — the day (today unless changed, never later) and an optional note. The
- * sale's coordinators and the office are told.
+ * sale's coordinators and the office are told, and the page offers to tell the
+ * customer on WhatsApp.
  */
 export function MarkDocumentsDialog({ projectId, today }: { projectId: string; today: string }) {
   const [open, setOpen] = useState(false);
+  const nudge = useClientUpdateNudge(`/projects/${projectId}`);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -68,7 +71,14 @@ export function MarkDocumentsDialog({ projectId, today }: { projectId: string; t
             the sale is told.
           </DialogDescription>
         </DialogHeader>
-        <MarkForm projectId={projectId} today={today} onSaved={() => setOpen(false)} />
+        <MarkForm
+          projectId={projectId}
+          today={today}
+          onSaved={(saved) => {
+            setOpen(false);
+            nudge(saved.clientUpdate);
+          }}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -81,7 +91,7 @@ function MarkForm({
 }: {
   projectId: string;
   today: string;
-  onSaved: () => void;
+  onSaved: (saved: ProjectActionSaved) => void;
 }) {
   const { error, pending, onSubmit } = useProjectAction(markDocumentsHandedOver, onSaved);
   return (

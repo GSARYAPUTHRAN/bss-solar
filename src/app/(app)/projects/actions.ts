@@ -20,6 +20,11 @@ import {
   progressLockedReason,
 } from "@/lib/domain/cancellation";
 import {
+  milestoneClientUpdate,
+  withClientUpdate,
+  type ClientUpdateKey,
+} from "@/lib/domain/client-updates";
+import {
   checkIncentiveAmount,
   derivedPaidOn,
   planIncentiveInstalment,
@@ -83,8 +88,14 @@ import type {
  * the same way).
  */
 
-/** `null` before the first submit. */
-export type ProjectFormState = ActionResult<{ message: string }> | null;
+/**
+ * `null` before the first submit. `clientUpdate`: the WhatsApp update the page
+ * offers next (`?wa=`), when the change is news for the customer.
+ */
+export type ProjectFormState = ActionResult<{
+  message: string;
+  clientUpdate?: ClientUpdateKey;
+}> | null;
 
 const PROJECT_GONE = "Project not found — it may have been deleted.";
 
@@ -196,14 +207,14 @@ function commissioningRefusal(
  * Everything that follows a milestone change: the project's stage and
  * completion are recomputed, the feasibility date is captured when KSEB clears
  * it, and the sale's coordinators are notified. Runs after the milestone is
- * saved.
+ * saved. Says whether the change commissioned the project.
  */
 async function afterMilestoneChange(
   actor: Profile,
   project: ProjectBrief,
   milestone: MilestoneSlice,
   nextStatus: MilestoneStatus,
-): Promise<{ error: string | null }> {
+): Promise<{ error: string | null; commissioned: boolean }> {
   const newlyCompleted = isNewlyCompleted(milestone.status, nextStatus);
 
   const derived = deriveProjectStage(await projectsRepository.milestones(project.id));
@@ -219,7 +230,7 @@ async function afterMilestoneChange(
         now: new Date().toISOString(),
       }),
     });
-    if (error) return { error };
+    if (error) return { error, commissioned: false };
     commissioned = derived.isCompleted && !project.is_completed;
   }
 
@@ -237,7 +248,9 @@ async function afterMilestoneChange(
       project.id,
       todayISO(),
     );
-    if (error) return { error: `Milestone saved, but the feasibility date was not: ${error}` };
+    if (error) {
+      return { error: `Milestone saved, but the feasibility date was not: ${error}`, commissioned };
+    }
   }
 
   notify(
@@ -269,7 +282,26 @@ async function afterMilestoneChange(
       );
     }
   }
-  return { error: null };
+  return { error: null, commissioned };
+}
+
+/**
+ * Back to the project after a milestone change — offering the customer the
+ * news on WhatsApp (`?wa=`) when a step was newly completed or the plant
+ * commissioned.
+ */
+function afterMilestonePath(
+  back: string,
+  milestone: MilestoneSlice,
+  nextStatus: MilestoneStatus,
+  commissioned: boolean,
+): string {
+  const update = milestoneClientUpdate({
+    stage: milestone.stage,
+    newlyCompleted: isNewlyCompleted(milestone.status, nextStatus),
+    commissioned,
+  });
+  return update ? withClientUpdate(back, update) : back;
 }
 
 export async function updateMilestone(formData: FormData) {
@@ -309,7 +341,7 @@ export async function updateMilestone(formData: FormData) {
   const after = await afterMilestoneChange(actor, project, milestone, status);
   revalidateProject(project.id);
   if (after.error) failTo(back, after.error);
-  redirect(back);
+  redirect(afterMilestonePath(back, milestone, status, after.commissioned));
 }
 
 /** Advance a project by completing its first non-completed milestone. */
@@ -337,7 +369,7 @@ export async function advanceProject(formData: FormData) {
   const after = await afterMilestoneChange(actor, project, next, "completed");
   revalidateProject(project.id);
   if (after.error) failTo(back, after.error);
-  redirect(back);
+  redirect(afterMilestonePath(back, next, "completed", after.commissioned));
 }
 
 /**
@@ -395,6 +427,7 @@ export async function commissionProject(
   if (after.error) return fail(after.error);
   return ok({
     message: project.plan_type === "custom" ? "Handed over." : "Plant commissioned.",
+    clientUpdate: "commissioned",
   });
 }
 
@@ -472,7 +505,7 @@ export async function markDocumentsHandedOver(
   });
 
   revalidateProject(project.id);
-  return ok({ message: "Documents marked handed over." });
+  return ok({ message: "Documents marked handed over.", clientUpdate: "documents" });
 }
 
 /** Take back a handover recorded by mistake: the day and the note are cleared. */

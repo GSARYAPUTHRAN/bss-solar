@@ -33,8 +33,10 @@ import { CancellationBanner } from "@/components/work-orders/cancellation-banner
 import { CoordinatorsDialog } from "@/components/work-orders/coordinators-dialog";
 import { DeleteSaleButton } from "@/components/work-orders/delete-sale-button";
 import { KsebFeesEstimate } from "@/components/work-orders/kseb-fees-estimate";
+import { ClientUpdateCallout, WhatsAppClientButton } from "@/components/whatsapp/whatsapp-buttons";
 import { cn } from "@/lib/utils";
 import { formatDate, todayISO } from "@/lib/format";
+import { clientUpdateLinks, startedUpdate } from "@/lib/domain/client-updates";
 import { isSaleCoordinator, teamAuthority } from "@/lib/domain/coordinators";
 import { amount, ledgerTotals, withLedger } from "@/lib/domain/payment";
 import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
@@ -48,11 +50,11 @@ export default async function WorkOrderDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; wa?: string | string[] }>;
 }) {
   const profile = await requireWorkOrderRole();
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, wa } = await searchParams;
 
   // RLS returns nothing for someone else's order, so both reads 404 together.
   const [wo, payments] = await Promise.all([
@@ -80,6 +82,24 @@ export default async function WorkOrderDetailPage({
   const projectNote = project ? linkedProjectNote(project, wo.plan_type) : null;
   // The clock runs from the sale: before approval too, until commissioning.
   const feasibility = workOrderFeasibility(wo, todayISO());
+  // Approved, its project under way: tell the customer the work has started
+  // (free WhatsApp click-to-chat) — offered after approving (`?wa=started`) too.
+  const started =
+    wo.status === "approved" && project
+      ? startedUpdate({
+          clientName: wo.client_name,
+          plan: wo.plan_type,
+          capacity: wo.plant_capacity,
+          startedAt: null,
+          isCompleted: project.is_completed,
+          completedAt: project.completed_at ?? null,
+          cancellation: project.cancellation,
+          documentsHandedOverOn: project.documents_handed_over_on ?? null,
+          milestones: [],
+        })
+      : null;
+  const startedWhatsApp = clientUpdateLinks(wo.client_phone, started ? [started] : []);
+  const nudgeLink = wa === "started" ? startedWhatsApp.links[0] : undefined;
 
   return (
     <Page size="narrow">
@@ -98,6 +118,14 @@ export default async function WorkOrderDetailPage({
       </PageHeader>
 
       <FormError message={error} />
+
+      {nudgeLink && (
+        <ClientUpdateCallout
+          clientName={wo.client_name}
+          link={nudgeLink}
+          dismissHref={`/work-orders/${wo.id}`}
+        />
+      )}
 
       <Section
         title="Order Information"
@@ -270,11 +298,19 @@ export default async function WorkOrderDetailPage({
               >
                 {projectNote.text}
               </p>
-              <Button size="sm" variant="outline" className="h-10 md:h-7" asChild>
-                <Link href={`/projects/${project.id}`}>
-                  <KanbanSquare className="mr-2 h-4 w-4" /> View Project
-                </Link>
-              </Button>
+              <div className="flex flex-wrap items-start gap-2">
+                <WhatsAppClientButton
+                  link={startedWhatsApp.links[0] ?? null}
+                  unavailable={startedWhatsApp.unavailable}
+                  reasonId="whatsapp-started-reason"
+                  size="sm"
+                />
+                <Button size="sm" variant="outline" className="h-10 md:h-7" asChild>
+                  <Link href={`/projects/${project.id}`}>
+                    <KanbanSquare className="mr-2 h-4 w-4" /> View Project
+                  </Link>
+                </Button>
+              </div>
             </div>
           </>
         )}

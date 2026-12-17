@@ -16,6 +16,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useClientUpdateNudge } from "@/components/whatsapp/use-client-update-nudge";
 import {
   BRAND_MAX_LENGTH,
   EQUIPMENT_BRAND_LABELS,
@@ -23,7 +24,7 @@ import {
   type EquipmentKind,
   type PlantEquipment,
 } from "@/lib/domain/equipment";
-import { useProjectAction } from "./use-project-action";
+import { useProjectAction, type ProjectActionSaved } from "./use-project-action";
 
 /** What each brand field offers: the owner's list and the brands already on record. */
 export type BrandOptions = Record<EquipmentKind, readonly string[]>;
@@ -178,7 +179,8 @@ function EquipmentForm({
  * Office, when only the last step of a solar plant is left: "Complete Next
  * Milestone" opens this instead of completing it outright. It asks for the
  * panel and inverter brands (prefilled when on record) and commissions the
- * plant in one go — a solar plant is commissioned with both on record.
+ * plant in one go — a solar plant is commissioned with both on record. Once
+ * done, the page offers to tell the customer on WhatsApp.
  */
 export function CommissionDialog({
   projectId,
@@ -193,6 +195,7 @@ export function CommissionDialog({
   suggestions: BrandOptions;
 }) {
   const [open, setOpen] = useState(false);
+  const nudge = useClientUpdateNudge(`/projects/${projectId}`);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -213,7 +216,10 @@ export function CommissionDialog({
           projectId={projectId}
           equipment={equipment}
           suggestions={suggestions}
-          onSaved={() => setOpen(false)}
+          onSaved={(saved) => {
+            setOpen(false);
+            nudge(saved.clientUpdate);
+          }}
         />
       </DialogContent>
     </Dialog>
@@ -229,7 +235,7 @@ function CommissionForm({
   projectId: string;
   equipment: PlantEquipment;
   suggestions: BrandOptions;
-  onSaved: () => void;
+  onSaved: (saved: ProjectActionSaved) => void;
 }) {
   const { error, pending, onSubmit } = useProjectAction(commissionProject, onSaved);
   return (

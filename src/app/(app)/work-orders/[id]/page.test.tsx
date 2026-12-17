@@ -3,7 +3,7 @@
 // section: the contract summary, the advance line and the ledger. These render
 // it for a sale with every kind of entry in its ledger.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("next/navigation", () => ({
@@ -121,12 +121,16 @@ const LEDGER = [
   }),
 ];
 
-async function renderPage(profile: Profile, wo: WorkOrderDetail | null = WORK_ORDER) {
+async function renderPage(
+  profile: Profile,
+  wo: WorkOrderDetail | null = WORK_ORDER,
+  search: { error?: string; wa?: string | string[] } = {},
+) {
   vi.mocked(requireWorkOrderRole).mockResolvedValue(profile);
   vi.mocked(workOrdersRepository.byId).mockResolvedValue(wo);
   const ui = await WorkOrderDetailPage({
     params: Promise.resolve({ id: "wo-1" }),
-    searchParams: Promise.resolve({}),
+    searchParams: Promise.resolve(search),
   });
   return render(ui);
 }
@@ -333,5 +337,72 @@ describe("the work order's page — the KSEB feasibility date", () => {
       feasibility_date: null,
     } as WorkOrderDetail);
     expect(screen.queryByText("KSEB feasibility date")).toBeNull();
+  });
+});
+
+describe("the work order's page — telling the client the work has started", () => {
+  /** Approved, its project under way. */
+  const UNDER_WAY = {
+    ...WORK_ORDER,
+    project: { id: "proj-1", current_stage: "material_dispatch", is_completed: false, cancellation: null },
+  } as WorkOrderDetail;
+  const callout = () => screen.queryByRole("status", { name: "WhatsApp update" });
+
+  it("offers the 'work started' message as a link to the client's chat", async () => {
+    await renderPage(RAHUL, UNDER_WAY);
+    const link = screen.getByRole("link", { name: "WhatsApp client: Work started" });
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    const href = link.getAttribute("href")!;
+    expect(href).toMatch(/^https:\/\/wa\.me\/919847012121\?text=/);
+    expect(decodeURIComponent(href.split("text=")[1])).toBe(
+      [
+        "Dear Gopinathan Pillai,",
+        "",
+        "Work on your 5kW solar plant has started. We will keep you updated.",
+        "",
+        "— BSS Solar",
+      ].join("\n"),
+    );
+    expect(callout()).toBeNull();
+  });
+
+  it("is disabled with the reason when the client has no mobile number", async () => {
+    await renderPage(ADMIN, { ...UNDER_WAY, client_phone: "0481-2531234" } as WorkOrderDetail);
+    const button = screen.getByRole("button", { name: /whatsapp client/i });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(
+      "The client's phone number on file is not a mobile number, so WhatsApp cannot reach it.",
+    );
+  });
+
+  it("is not offered before approval, once commissioned, or on a cancelled project", async () => {
+    for (const wo of [
+      { ...WORK_ORDER, status: "pending", project: null },
+      WORK_ORDER,
+      { ...UNDER_WAY, project: { ...UNDER_WAY.project!, cancellation: "cancelled" } },
+    ]) {
+      await renderPage(ADMIN, wo as WorkOrderDetail, { wa: "started" });
+      expect(screen.queryByRole("link", { name: /whatsapp client/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /whatsapp client/i })).toBeNull();
+      expect(callout()).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("after approving (?wa=started), a callout offers it in one tap", async () => {
+    await renderPage(ADMIN, UNDER_WAY, { wa: "started" });
+    const box = callout()!;
+    expect(box).toHaveTextContent("Let Gopinathan Pillai know on WhatsApp");
+    expect(box).toHaveTextContent("Work started");
+    expect(within(box).getByRole("link", { name: /send on whatsapp/i }).getAttribute("href")).toMatch(
+      /^https:\/\/wa\.me\/919847012121\?text=/,
+    );
+    expect(within(box).getByRole("link", { name: /dismiss/i })).toHaveAttribute("href", "/work-orders/wo-1");
+  });
+
+  it("no callout for any other key", async () => {
+    await renderPage(ADMIN, UNDER_WAY, { wa: "commissioned" });
+    expect(callout()).toBeNull();
   });
 });

@@ -11,6 +11,11 @@ vi.mock("@/app/(app)/projects/actions", () => actions);
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
+const router = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => router,
+}));
 
 import { formatCurrency } from "@/lib/format";
 import type { DocumentsHandover } from "@/lib/domain/documents-handover";
@@ -28,7 +33,7 @@ describe("MarkDocumentsDialog", () => {
     const user = userEvent.setup();
     actions.markDocumentsHandedOver.mockResolvedValue({
       ok: true,
-      data: { message: "Documents marked handed over." },
+      data: { message: "Documents marked handed over.", clientUpdate: "documents" },
     });
     render(<MarkDocumentsDialog projectId="p1" today={TODAY} />);
 
@@ -50,6 +55,8 @@ describe("MarkDocumentsDialog", () => {
     expect(formData.get("documents_note")).toBe("Invoice and warranty cards");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(toast.success).toHaveBeenCalledWith("Documents marked handed over.");
+    // Then the page offers to tell the customer on WhatsApp.
+    expect(router.replace).toHaveBeenCalledWith("/projects/p1?wa=documents");
   });
 
   it("keeps the dialog and the note when the server refuses", async () => {
@@ -67,6 +74,7 @@ describe("MarkDocumentsDialog", () => {
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(/still due/);
     expect(within(dialog).getByLabelText(/^note/i)).toHaveValue("Invoice");
+    expect(router.replace).not.toHaveBeenCalled();
   });
 });
 
