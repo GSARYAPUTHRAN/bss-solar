@@ -11,7 +11,14 @@ import {
 import { createFixtures, must, uniqueTag } from "./fixtures";
 import { addDays } from "@/lib/domain/dates";
 import { isDocumentsReady } from "@/lib/domain/documents-handover";
-import { COMMISSIONING_BRANDS_ERROR, parsePlantEquipment } from "@/lib/domain/equipment";
+import {
+  COMMISSIONING_BRANDS_ERROR,
+  brandFilterPattern,
+  brandSuggestions,
+  canonicalBrand,
+  parsePlantEquipment,
+  toRecordedBrands,
+} from "@/lib/domain/equipment";
 import { paymentSummary, withLedger } from "@/lib/domain/payment";
 import { daysInStage } from "@/lib/domain/stage-clock";
 import type { Json, TablesUpdate } from "@/lib/supabase/database.types";
@@ -999,6 +1006,46 @@ describe("the app reads these as the database does", () => {
     ).toBe(false);
     const over = await svc.from("projects").update({ panel_brand: "ü".repeat(81) }).eq("id", projectId);
     expect(over.error?.code).toBe("23514");
+  });
+
+  it("the ticket list's brand filter finds one brand in any case, % and _ taken literally", async () => {
+    const brand = `Filter_100% Panels ${RUN}`;
+    const wanted: string[] = [];
+    for (const [i, spelling] of [brand, brand.toUpperCase(), brand.toLowerCase()].entries()) {
+      const { projectId } = await fx.approvedProject({
+        workOrder: { client_name: `Brand Filter ${i} ${RUN}` },
+        project: { panel_brand: spelling },
+      });
+      wanted.push(await fx.ticket({ project_id: projectId }));
+    }
+    // What "_" and "%" would match as wildcards.
+    const { projectId: lookalike } = await fx.approvedProject({
+      workOrder: { client_name: `Brand Filter X ${RUN}` },
+      project: { panel_brand: `FilterX100 big Panels ${RUN}` },
+    });
+    await fx.ticket({ project_id: lookalike });
+
+    const pattern = brandFilterPattern(brand);
+    expect(pattern).not.toBeNull();
+    const admin = await signedInAs(USERS.admin);
+    const rows = must(
+      await admin.from("service_tickets_list").select("id").ilike("panel_brand", pattern!),
+      "service_tickets_list",
+    );
+    expect(rows.map((r) => r.id).sort()).toEqual([...wanted].sort());
+  });
+
+  it("a brand typed on a plant is matched to one recorded on a plant still being installed", async () => {
+    const recordedSpelling = `Installing Panels ${RUN}`;
+    await fx.approvedProject({
+      workOrder: { client_name: `Brand Installing ${RUN}` },
+      project: { panel_brand: recordedSpelling },
+    });
+    const admin = await signedInAs(USERS.admin);
+    const recorded = toRecordedBrands(must(await admin.rpc("equipment_brands"), "equipment_brands"));
+    expect(canonicalBrand(recordedSpelling.toUpperCase(), brandSuggestions("panel", recorded))).toBe(
+      recordedSpelling,
+    );
   });
 
   it("the app's commissioning refusal is the database's, word for word", async () => {

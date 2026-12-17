@@ -679,6 +679,24 @@ describe("complaintsByBrand", () => {
     });
   });
 
+  it("counts one brand once whatever case it was recorded in, under the figures' spelling", () => {
+    const tickets = [
+      complaint({ panelBrand: "Demo Panels A" }),
+      complaint({ panelBrand: "DEMO PANELS A" }),
+      complaint({ panelBrand: " demo  panels a " }),
+      // Not on a commissioned plant yet: one row, in its preferred spelling.
+      complaint({ panelBrand: "WAAREE" }),
+      complaint({ panelBrand: "Waaree" }),
+    ];
+    const rows = complaintsByBrand(tickets, STATS, NOV).panel;
+    expect(rows.filter((r) => /demo panels a/i.test(r.brand))).toEqual([
+      { brand: "Demo Panels A", recorded: true, plants: 10, complaints: 3, perPlant: 0.3 },
+    ]);
+    expect(rows.filter((r) => /waaree/i.test(r.brand))).toEqual([
+      { brand: "Waaree", recorded: true, plants: 0, complaints: 2, perPlant: null },
+    ]);
+  });
+
   it("counts only ad-hoc tickets on a plant, raised in the period and not cancelled", () => {
     const counted = complaintsByBrand(
       [
