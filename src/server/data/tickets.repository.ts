@@ -17,14 +17,16 @@ import {
 import type {
   EngineerTicketRow,
   MpptReading,
+  ProjectCancellation,
   ServiceTicket,
+  SiteOption,
   SpvStringReading,
   TicketListRow,
   TicketSite,
+  TicketSiteKind,
   TicketStatus,
   TicketType,
 } from "@/lib/types";
-import type { ProjectOption } from "./projects.repository";
 
 // The jsonb reading columns are typed as `Json` by the generated schema; the
 // app models them as structured arrays, so cast explicitly at this boundary.
@@ -75,7 +77,52 @@ const SITE_COLUMNS =
   "project_id, assigned_to, client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, assignee_name, created_by_name";
 
 /** PostgREST answers at most this many rows per request (`max_rows`). */
-const TICKET_PROJECT_OPTIONS_LIMIT = 1000;
+export const SITE_OPTIONS_LIMIT = 1000;
+
+/** What the ticket form's site picker reads of each site (`ticket_site_options`). */
+const SITE_OPTION_COLUMNS =
+  "kind, id, client_name, client_phone, address, consumer_number, kseb_section, plant_capacity, cancellation, is_completed, open_tickets, open_ticket_no";
+
+interface SiteOptionRow {
+  kind: string | null;
+  id: string | null;
+  client_name: string | null;
+  client_phone: string | null;
+  address: string | null;
+  consumer_number: string | null;
+  kseb_section: string | null;
+  plant_capacity: string | null;
+  cancellation: ProjectCancellation | null;
+  is_completed: boolean | null;
+  open_tickets: number | null;
+  open_ticket_no: string | null;
+}
+
+function isSiteKind(value: unknown): value is TicketSiteKind {
+  return value === "project" || value === "service_plant";
+}
+
+/** A row of the view as the picker uses it; null for one it cannot (no id, an unknown kind). */
+export function toSiteOption(row: SiteOptionRow): SiteOption | null {
+  if (!row.id || !isSiteKind(row.kind)) return null;
+  return {
+    kind: row.kind,
+    id: row.id,
+    client_name: row.client_name?.trim() || (row.kind === "project" ? "Project" : "Plant"),
+    client_phone: row.client_phone,
+    address: row.address,
+    consumer_number: row.consumer_number,
+    kseb_section: row.kseb_section,
+    plant_capacity: row.plant_capacity,
+    cancellation: row.cancellation ?? null,
+    is_completed: row.is_completed ?? false,
+    open_tickets: row.open_tickets ?? 0,
+    open_ticket_no: row.open_ticket_no,
+  };
+}
+
+/** Where a ticket is: a BSS project or a service-only plant (never both). */
+export type TicketSiteRef = { kind: TicketSiteKind; id: string };
 
 export interface TicketPageOptions {
   /**
@@ -104,7 +151,10 @@ export type TicketSummary = Pick<
   | "assigned_to"
   | "assignee_name"
   | "project_id"
->;
+> & {
+  /** The service-only plant the ticket is for, when it is not a BSS project's. */
+  service_plant_id: string | null;
+};
 
 type SiteRow = TicketSite & { project_id: string | null; assigned_to: string | null };
 
@@ -155,7 +205,10 @@ const NOT_FOUND = "This ticket no longer exists, or you no longer have access to
 export const TICKET_ALREADY_DELETED = "That ticket was already deleted.";
 
 export interface TicketCreateInput {
+  /** A BSS project, or null for a service-only plant's ticket. */
   project_id: string | null;
+  /** A service-only plant (the service desk only), or null for a BSS project's ticket. */
+  service_plant_id: string | null;
   /** Optional — assigned by a DB sequence/trigger when omitted. */
   ticket_no?: string;
   ticket_type: TicketType;
@@ -375,7 +428,7 @@ export const ticketsRepository = {
     const { data } = await supabase
       .from("service_tickets_list")
       .select(
-        "id, ticket_no, status, scheduled_date, client_name, assigned_to, assignee_name, project_id",
+        "id, ticket_no, status, scheduled_date, client_name, assigned_to, assignee_name, project_id, service_plant_id",
       )
       .eq("id", id)
       .maybeSingle();
@@ -409,28 +462,80 @@ export const ticketsRepository = {
   },
 
   /**
-   * The projects a ticket may be raised for, as the ticket form's picker lists
-   * them (`ticket_project_options`): every project for a supervisor, a
-   * coordinator's own (shared sales included). By client name.
+   * The sites a ticket may be raised for, as the ticket form's picker lists
+   * them (`ticket_site_options`, by client name): every BSS project and
+   * service-only plant for the office and supervisors, a coordinator's own
+   * projects (shared sales included). PostgREST answers at most
+   * {@link SITE_OPTIONS_LIMIT} rows: `truncated` says the list was cut there.
+   * A failed read throws.
    */
-  async projectOptions(): Promise<ProjectOption[]> {
+  async siteOptions(): Promise<{ sites: SiteOption[]; truncated: boolean }> {
     const supabase = await createClient();
-    const { data } = await supabase
-      .from("ticket_project_options")
-      .select("id, client_name, plant_capacity, cancellation")
+    const { data, error } = await supabase
+      .from("ticket_site_options")
+      .select(SITE_OPTION_COLUMNS)
       .order("client_name", { ascending: true })
       .order("id", { ascending: true })
-      // By name, so a cap would cut off clients alphabetically rather than the
-      // oldest sales: take as many as PostgREST answers (max_rows).
-      .limit(TICKET_PROJECT_OPTIONS_LIMIT);
-    return (data ?? [])
-      .filter((p): p is typeof p & { id: string } => Boolean(p.id))
-      .map((p) => ({
-        id: p.id,
-        client_name: p.client_name ?? "Project",
-        plant_capacity: p.plant_capacity ?? "",
-        cancellation: p.cancellation ?? null,
-      }));
+      .limit(SITE_OPTIONS_LIMIT);
+    if (error) throw new Error(`Could not load the clients and plants: ${error.message}`);
+    const rows = (data ?? []) as SiteOptionRow[];
+    return {
+      sites: rows.map(toSiteOption).filter((site): site is SiteOption => site !== null),
+      truncated: rows.length >= SITE_OPTIONS_LIMIT,
+    };
+  },
+
+  /**
+   * One site the caller may raise a ticket for, or null — a coordinator asking
+   * for another coordinator's client gets null, as for one that is gone.
+   */
+  async siteOption(site: TicketSiteRef): Promise<SiteOption | null> {
+    const supabase = await createClient();
+    const { data } = await supabase
+      .from("ticket_site_options")
+      .select(SITE_OPTION_COLUMNS)
+      .eq("kind", site.kind)
+      .eq("id", site.id)
+      .maybeSingle();
+    return data ? toSiteOption(data as SiteOptionRow) : null;
+  },
+
+  /**
+   * The sites with this consumer number, as compared (`consumer_key`): what a
+   * new or edited service-only plant is checked against — the view, because a
+   * supervisor cannot read the sales. A failed read throws.
+   */
+  async sitesWithConsumerKey(key: string): Promise<SiteOption[]> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("ticket_site_options")
+      .select(SITE_OPTION_COLUMNS)
+      .eq("consumer_key", key)
+      .order("kind", { ascending: true })
+      .order("id", { ascending: true });
+    if (error) throw new Error(`Could not check the consumer number: ${error.message}`);
+    return ((data ?? []) as SiteOptionRow[])
+      .map(toSiteOption)
+      .filter((site): site is SiteOption => site !== null);
+  },
+
+  /**
+   * Move a ticket to another site — a wrong pick, or one of two records of the
+   * same plant (the service desk only: RLS and the ticket guard). Its sheet
+   * and history go with it.
+   */
+  async moveToSite(id: string, site: TicketSiteRef): Promise<{ error: string | null }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("service_tickets")
+      .update({
+        project_id: site.kind === "project" ? site.id : null,
+        service_plant_id: site.kind === "service_plant" ? site.id : null,
+      })
+      .eq("id", id)
+      .select("id");
+    if (error) return { error: error.message };
+    return { error: data && data.length > 0 ? null : NOT_FOUND };
   },
 
   /**
@@ -512,20 +617,26 @@ export const ticketsRepository = {
 
   /**
    * Hard-delete a ticket (office only, by RLS). A refused or repeated delete
-   * removes no row without raising, so the row count is checked. `projectId` is
-   * the project the ticket was on, for the caller to refresh.
+   * removes no row without raising, so the row count is checked. `projectId` /
+   * `servicePlantId` is the site the ticket was on, for the caller to refresh.
    */
-  async remove(id: string): Promise<{ projectId: string | null; error: string | null }> {
+  async remove(
+    id: string,
+  ): Promise<{ projectId: string | null; servicePlantId: string | null; error: string | null }> {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("service_tickets")
       .delete()
       .eq("id", id)
-      .select("id, project_id");
-    if (error) return { projectId: null, error: error.message };
+      .select("id, project_id, service_plant_id");
+    if (error) return { projectId: null, servicePlantId: null, error: error.message };
     if (!data || data.length === 0) {
-      return { projectId: null, error: TICKET_ALREADY_DELETED };
+      return { projectId: null, servicePlantId: null, error: TICKET_ALREADY_DELETED };
     }
-    return { projectId: data[0].project_id ?? null, error: null };
+    return {
+      projectId: data[0].project_id ?? null,
+      servicePlantId: data[0].service_plant_id ?? null,
+      error: null,
+    };
   },
 };
