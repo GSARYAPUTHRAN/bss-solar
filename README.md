@@ -56,7 +56,8 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   sees only their own. Taking someone off a sale is refused while an incentive is set for
   them, and tells them they were removed.
   *Accepted exposure:* partners on a sale can read each other's profile row — **name, role
-  and phone** (they need to call each other) — and nobody else's. A partner is not asked, so
+  and phone** (they need to call each other) — and no other coordinator's or office
+  account's (every coordinator also reads the service engineers'). A partner is not asked, so
   a coordinator can add any other coordinator to a sale they log, which shows that person's
   profile to everyone else on it and puts the sale on their list; the office can take them
   off again (once any incentive set for them is cleared). They cannot add admins or the
@@ -354,20 +355,20 @@ public/brand/                  # Official logo assets from bsssolar.com
 
 ## Roles & Permissions (RLS summary)
 
-| Resource | Super Admin | Admin | Coordinator | Service Engineer |
-| -------- | ----------- | ----- | ----------- | ---------------- |
-| Work Orders | Everything + delete (one, or in bulk from *Find duplicates*) | Create/read/update, approve, change who shares a sale, **+ delete** (one, or in bulk)¹ | Create + read/**edit** the sales they are on (details, not amounts or status after approval); add partners to their own *pending* order | — |
-| Projects | Everything + delete | Read/update all, approve, cancel / refund / reinstate, **+ delete**¹ | Read the sales they are on (a cancelled or refunded one stays visible, read-only) | — |
-| Project Milestones | Update | Update | Read their sales' | — |
-| Plant equipment & documents handover | Record / correct brands, mark / undo the handover | Same | Read their sales' | — |
-| Payments ledger | Record/edit + delete, write off a balance | Record/edit, write off a balance, **+ delete**¹ | Read their sales' | — |
-| Feasibility | Set | Set | Enter it on the work orders they log or are on; read-only once the office has reviewed the order (they may still add a missing one) | — |
-| Incentives | Set, record / edit / remove instalments, delete an incentive | Same, **delete an incentive**¹ | Read **their own** only, never a partner's | — |
-| Reports (monthly + services) | View + download | View + download | — | — |
-| Service Tickets | Full CRUD | Full CRUD | Read tickets on their sales' projects | Read + set *in progress* / *completed* on **their own** only |
-| Notifications | Own inbox | Own inbox | Own inbox | Own inbox |
-| Team / Profiles | Add + roles + edit anyone; delete coordinators, engineers **and admins** (never the Super Admin seat or themself) | Add + roles (not another admin's role — that is the Super Admin's) + edit (not another admin's or the Super Admin's login); **delete coordinators and engineers**¹ (never an admin, the Super Admin or themself) | Read own profile, and the name, role and phone of whoever shares a sale with them | Read own profile only |
-| Deletion log (`deleted_records`) | Read (*Recently deleted*) | Read¹ | — | — |
+| Resource | Super Admin | Admin | Coordinator | Supervisor | Service Engineer |
+| -------- | ----------- | ----- | ----------- | ---------- | ---------------- |
+| Work Orders | Everything + delete (one, or in bulk from *Find duplicates*) | Create/read/update, approve, change who shares a sale, **+ delete** (one, or in bulk)¹ | Create + read/**edit** the sales they are on (details, not amounts or status after approval); add partners to their own *pending* order | — | — |
+| Projects | Everything + delete | Read/update all, approve, cancel / refund / reinstate, **+ delete**¹ | Read the sales they are on (a cancelled or refunded one stays visible, read-only) | — (the client's name, phone, address and plant on a ticket only) | — |
+| Project Milestones | Update | Update | Read their sales' | — | — |
+| Plant equipment & documents handover | Record / correct brands, mark / undo the handover | Same | Read their sales' | — (a plant's brands show on its tickets) | — |
+| Payments ledger | Record/edit + delete, write off a balance | Record/edit, write off a balance, **+ delete**¹ | Read their sales' | — | — |
+| Feasibility | Set | Set | Enter it (today or earlier) on the work orders they log or are on; read-only once the office has reviewed the order (they may still add a missing one) | — | — |
+| Incentives | Set, record / edit / remove instalments, delete an incentive | Same, **delete an incentive**¹ | Read **their own** only, never a partner's | — | — |
+| Reports (monthly + services) | View + download | View + download | — | *Services* report only (view + CSV) | — |
+| Service Tickets | Full CRUD | Full CRUD | Read tickets on their sales' projects (the app shows them no charges); raise an open, unassigned ticket for one of them | Read all, raise, edit, assign, change status — no delete | Read + set *in progress* / *completed* on **their own** only |
+| Notifications | Own inbox | Own inbox | Own inbox | Own inbox | Own inbox |
+| Team / Profiles | Add + roles + edit anyone; delete coordinators, engineers, supervisors **and admins** (never the Super Admin seat or themself) | Add + roles (not another admin's role — that is the Super Admin's) + edit (not another admin's or the Super Admin's login); **delete coordinators, engineers and supervisors**¹ (never an admin, the Super Admin or themself) | Read own profile, the name, role and phone of whoever shares a sale with them, and every service engineer's | Read own profile, and every service engineer's name, role and phone | Read own profile only |
+| Deletion log (`deleted_records`) | Read (*Recently deleted*) | Read¹ | — | — | — |
 
 ¹ For now: admins hold the delete permission until the owner takes it back — see
 [Making deletes Super Admin-only again](#making-deletes-super-admin-only-again).

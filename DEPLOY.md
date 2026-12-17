@@ -170,12 +170,68 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     waits at most 10 seconds for its brief table locks (a policy swap locks its table for
     that instant), so a long-running transaction makes it fail and change nothing rather
     than stall the app — re-run it.
+25. `20261217120000_supervisor_enum.sql` — adds the `supervisor` role value. **Run this file
+    alone**, then the rest (same enum rule as step 6).
+26. `20261217120100_team_feedback_schema.sql` — **supervisors, coordinators' tickets, the
+    feasibility date on the work order, days in stage, plant brands and the documents
+    handover**. What it changes:
+    - **supervisors** (the service desk): `is_supervisor()` and `can_manage_tickets()` (the
+      office or a supervisor; its app twin is `TICKET_MANAGER_ROLES` in
+      `src/lib/domain/role.ts`). A supervisor reads, raises and edits every service ticket
+      (`ticket_manager_insert`, `ticket_manager_update`) but never deletes one, and sees no
+      sales, money or team. `profiles_delete` is replaced so that an admin deletes
+      supervisors as they do coordinators and engineers, and `guard_profile_role()` refuses
+      to make someone who owns or shares a sale a supervisor;
+    - **coordinators raise tickets** for their own clients — open, unassigned and in their
+      own name (`ticket_coordinator_insert`) — and coordinators and supervisors read every
+      service engineer's profile row: name, role and phone (`profiles_select_engineers`);
+    - `service_tickets.closed_at`, stamped when a ticket is completed or cancelled (the
+      ticket's *Closed in*). Tickets already closed are dated once, by their last change,
+      or a completed one by the end of its visit day (IST) when the office filled in the
+      sheet later;
+    - **`work_orders.feasibility_date`** (solar only), copied from the projects that have
+      one and kept equal to `projects.feasibility_date` (still the clock's column) by three
+      triggers. Once an order has left *pending* with a date, only the office changes it,
+      and a date a coordinator gives is never in the future. Approving an order that has
+      the date marks the survey, KSEB registration and feasibility steps done (on the
+      feasibility day) and starts the plant at material dispatch. The record of
+      "feasibility expiring" alerts already sent is copied to the work-order keys the
+      alerts now use, so none is sent twice (one the old build's daily job sends between
+      this migration and the deploy is not copied, so keep the gap clear of the 08:00 IST
+      run);
+    - on `projects`: `stage_entered_at` (the board's *days in stage*, dated from the
+      milestones for existing projects), `panel_brand` and `inverter_brand` (a solar plant
+      is commissioned only with both on record — 23514 otherwise, on the project and on its
+      last open milestone) and the documents handover (`documents_handed_over_on`,
+      `documents_handed_over_by` — stamped from the session — and `documents_note`);
+    - `equipment_brand_stats()`, `equipment_brands()` and the `ticket_project_options` view
+      (the ticket form's client picker).
+27. `20261217120200_team_feedback_views.sql` — the list views and KPIs. `projects_list`
+    keeps its feasibility columns with the new rule (see *Behaviour changes* below) and
+    appends the stage clock, the brands, the handover and two flags; `work_orders_list`
+    appends the feasibility date and its days left; `service_tickets_list` becomes a
+    definer view with its own access filter (supervisors and coordinators get the client's
+    and the engineer's names without reading the sales tables) and appends who raised a
+    ticket, when it closed, the site and the brands; `dashboard_metrics` appends
+    *feasibility expired* and *documents pending*. Every old column keeps its name, type and
+    position.
+
+    **Safe to apply on live data:** steps 26 and 27 are each one transaction, idempotent (a
+    re-run replaces what they created and copies or dates nothing twice) and wait at most
+    10 seconds for their table locks. The three one-time fills — the work orders'
+    feasibility date, the tickets' `closed_at`, the projects' `stage_entered_at` — run only
+    when their column is added, with the touch triggers off, so no row's *last edited*
+    time changes.
 
 Steps 17–20 are **expand-only**: the currently-deployed build keeps working against them
 (see *Behaviour changes* below). A later release removes what they deprecate — the
 project's own coordinator and incentive columns and the temporary trigger that mirrors the
 old build's incentive writes into the new table — once this build is confirmed live; keep
 that gap short too.
+
+Steps 25–27 are expand-only too; the one thing the previous build can no longer do is
+commission a solar plant without its brands (see *Behaviour changes* below). A later
+release drops the deprecated `feasibility_periods()` and `feasibility_renewal_fee()`.
 
 Or, if the project is linked to the CLI, run `npx supabase db push` (the CLI applies
 each file in its own transaction, so the enum rule takes care of itself).
@@ -229,6 +285,27 @@ build runs against it:
   duplicates*. Rolling the build back removes the admins' buttons again; the database
   would still let an admin delete until a migration narrows `can_delete()` (see the
   README, *Making deletes Super Admin-only again*).
+- Migrations 25–27 are expand-only. Until the new build is live, the old one:
+  - **cannot commission a solar plant with no brands on record.** It has no brand fields,
+    so *Complete next milestone* on the last step (Plant Commissioning) shows *"Record the
+    panel and inverter brands before commissioning"* and saves nothing: the refusal comes
+    on the milestone itself, so the step stays open and nothing is half-saved. Commission
+    it once the new build is live — its dialog asks for both brands. Custom plans are not
+    affected;
+  - **logs work orders with no feasibility date** (its form does not ask). Approval starts
+    such a project at the first step, as before. Add the date on the work order once the
+    new build is live (or on the project, as before);
+  - **reads the new feasibility rule in its lists.** `projects_list` keeps its feasibility
+    columns, but `feasibility_periods`, `feasibility_renewals` and
+    `feasibility_extension_cost` now read 1 / 0 / 0 (the deadline is the date + 30 days and
+    is never renewed). On the old dashboard, *Feasibility Expiring* counts the plants with
+    10 days or fewer left (its hint still says 7) and *Feasibility Extension Cost* reads ₹0.
+    The old project page still works out renewals and an extension fee itself, so for a
+    feasibility older than 30 days it disagrees with the lists until the new build is
+    live: go by the lists, and do not collect a renewal fee.
+
+  Nobody is a supervisor until the office adds one in the new build. From this release,
+  every coordinator and supervisor can read every service engineer's name, role and phone.
 - **Rolling back** the build after it has gone live keeps every sale, payment and
   incentive row, but it is not entirely hands-off: the old build sees the first coordinator
   as the owner, a shared sale stays visible to its partners, and cancelled projects show no
@@ -241,13 +318,14 @@ build runs against it:
   not to touch the incentive fields on the old page until the new build is back; a
   partner's own incentive is never affected.
 - **What sharing a sale exposes.** Partners on a sale can read each other's profile row —
-  name, role and phone — and nobody else's. A partner is not asked: a coordinator can add
-  any other *coordinator* to a pending sale they logged, which shows that person's profile
-  to everyone else on the sale and puts the sale on their list. The database refuses a
-  coordinator adding an admin or the Super Admin. The office can take a partner off again
-  (**Change** next to the coordinators on the work order's page); the database refuses
-  only while an incentive is set for them, so clear that first (on the project page: remove
-  its payments, then save the agreed amount empty).
+  name, role and phone — and no other coordinator's or office account's (since migration
+  26, every coordinator also reads the service engineers'). A partner is not asked: a
+  coordinator can add any other *coordinator* to a pending sale they logged, which shows
+  that person's profile to everyone else on the sale and puts the sale on their list. The
+  database refuses a coordinator adding an admin or the Super Admin. The office can take a
+  partner off again (**Change** next to the coordinators on the work order's page); the
+  database refuses only while an incentive is set for them, so clear that first (on the
+  project page: remove its payments, then save the agreed amount empty).
 
 Keep the gap short by merging `master → production` once CI is green.
 
@@ -462,6 +540,11 @@ There is no public sign-up page. Create the first admin manually:
 6. **Add service engineers** — Team → Add Member → role **Service Engineer**. They sign
    in on their phones, land on *Service Tickets*, and see only tickets assigned to them.
 
+7. **Add supervisors** (the service desk) — Team → Add Member → role **Supervisor**. They
+   land on *Service Tickets*, see and run every ticket (raise, assign, reschedule, change
+   status — never delete) and read the *Service report*; no sales, money or team. Someone
+   who owns or shares a sale cannot be made a supervisor.
+
 ---
 
 ## Fresh start: wipe business data, then bulk-import ⚠️
@@ -609,9 +692,14 @@ If trial accounts must go too, use the reset instead of the wipe:
 | Seat locked | The Super Admin's row shows a badge, not a role dropdown, for everyone |
 | Payments ledger | Record 4+ payments on a project; stages number 1…N and the balance falls |
 | Financing | Set a work order to *Bank loan*; the badge shows on the work order and project |
-| KSEB & feasibility | Set a feasibility date; the project shows valid-until, days left, fees incl. GST |
+| KSEB & feasibility | A coordinator logs a solar work order: the *KSEB feasibility date* is required and cannot be in the future, and the order shows *Feasibility valid · N days left* and its deadline. Approve it: the project starts at *Material Dispatch* with the three steps before it done, and *KSEB & Feasibility* shows the *Deadline* (the date + 30 days), the days left and the customer's fees incl. GST — no renewal or extension fee |
+| Days in stage | The board's live cards show *N days in stage* (*In stage since today* on a project just approved) |
 | Incentive | Office sets an incentive; the coordinator sees it but cannot edit it |
 | Service engineer | Assign a ticket; the engineer sees only it, can Start / Complete, nothing else |
+| Supervisor | Add a *Supervisor* on Team; they sign in and land on `/tickets` with every ticket and its age, and their menu has only *Service Tickets* and *Service report*; they assign an engineer and change a ticket's status, but get no *Delete Ticket*, and `/`, `/work-orders`, `/projects` and `/team` send them back to `/tickets` |
+| Coordinator raises a ticket | A coordinator opens one of their projects → *Raise a ticket*: it is *Open* and *Unassigned*, read-only to them; the supervisor's and the office's bells have it, and the coordinator is told when an engineer is assigned |
+| Brands at commissioning | *Complete next milestone* on a solar plant's last step asks for the panel and inverter brands; *Plant equipment* shows them and the ticket list filters by them |
+| Documents handover | A commissioned, fully paid project shows *Ready to hand over*; *Mark as handed over* records who and when, and offers a WhatsApp message for the customer |
 | Notifications | The bell counts new items; *Enable push* on a phone, approve a work order, the phone buzzes |
 | Daily job | `curl -H "Authorization: Bearer $CRON_SECRET" https://app.bss-solar.com/api/cron/daily` returns a JSON report |
 | Shared coordinators | A coordinator adds a partner to a new work order; the partner sees it, edits its details, and gets its updates; a coordinator cannot add an admin; only the office can change the team after approval |
@@ -766,6 +854,11 @@ What does not come back, and how to finish in the app:
 
 - **Who cancelled** a cancelled or refunded project is stamped from the session, which is
   empty here, so it comes back blank (the remarks and date are kept).
+- **Who handed over the documents** comes back with the project while that team member's
+  account still exists; if it has been deleted since, it comes back blank (the date and
+  note are kept).
+- **Days in stage** come back as they were; a project deleted before 2026-12-17 has no
+  `stage_entered_at` in its snapshot and counts them from its start.
 - Notifications are not restored.
 - `jsonb_populate_record` fills the table's *current* columns: a column added since the
   delete comes back empty, not with its default — set it by hand if an insert refuses it.
@@ -781,11 +874,16 @@ Smaller deletes, each in its own transaction:
 - **A service ticket** (keeps its ticket number; its project, if it had one, and its
   engineer must still exist):
   `insert into service_tickets select (jsonb_populate_record(null::service_tickets, snapshot)).* from deleted_records where id = <log row id>;`
+  A completed or cancelled ticket keeps its `closed_at`; one deleted before 2026-12-17 has
+  none in its snapshot and is dated by its last change, so its *Closed in* runs to then.
 - **A project** deleted with *Delete project*: its sale went back to pending with its
-  ledger and incentives, so approve it again in the app — a fresh project; re-enter the
-  feasibility date and milestones. The log has the old ones (`project_milestones` rows in
-  that delete's `tx`), and the project's snapshot lists the tickets it had; link them to
-  the new project:
+  ledger and incentives, so approve it again in the app — a fresh project. A solar sale's
+  work order kept its feasibility date, so the new project has it too, and approval marks
+  the survey, KSEB registration and feasibility steps done (on the feasibility day) and
+  starts it at material dispatch. Re-enter the later milestones, the panel and inverter
+  brands and the documents handover: the log has the old milestones (`project_milestones`
+  rows in that delete's `tx`), and the project's snapshot has the rest and lists the
+  tickets it had; link them to the new project:
   `update service_tickets set project_id = '<new project id>' where project_id is null and id in (select jsonb_array_elements_text(snapshot->'service_ticket_ids')::uuid from deleted_records where tx = <tx> and table_name = 'projects');`
 - **A team member** cannot be restored with SQL (their sign-in is gone): add them again on
   Team, then put them back on their sales.
