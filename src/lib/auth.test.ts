@@ -18,6 +18,8 @@ import {
   requireAdmin,
   requireDeleter,
   requireSuperAdmin,
+  requireTicketManager,
+  requireTicketRaiser,
   requireTicketRole,
   requireWorkOrderRole,
 } from "./auth";
@@ -131,9 +133,8 @@ type Guard = () => Promise<Profile>;
  * which is always the caller's own home (homeForRole) — never a page that
  * would bounce them again.
  */
-// The supervisor role exists in the database before its pages do: until the
-// ticket guards admit it, every guard sends a supervisor to the default home.
-const SUPERVISOR_HOME = "/work-orders";
+// A supervisor's home is the ticket list (homeForRole).
+const SUPERVISOR_HOME = "/tickets";
 
 const MATRIX: [string, Guard, Record<UserRole, string | null>][] = [
   [
@@ -160,7 +161,19 @@ const MATRIX: [string, Guard, Record<UserRole, string | null>][] = [
   [
     "requireTicketRole",
     requireTicketRole,
-    { admin: null, superadmin: null, coordinator: "/work-orders", service_engineer: null, supervisor: SUPERVISOR_HOME },
+    { admin: null, superadmin: null, coordinator: null, service_engineer: null, supervisor: null },
+  ],
+  [
+    // Running tickets: the office and supervisors.
+    "requireTicketManager",
+    requireTicketManager,
+    { admin: null, superadmin: null, coordinator: "/work-orders", service_engineer: "/tickets", supervisor: null },
+  ],
+  [
+    // Raising one: the managers, and coordinators for their own clients.
+    "requireTicketRaiser",
+    requireTicketRaiser,
+    { admin: null, superadmin: null, coordinator: null, service_engineer: "/tickets", supervisor: null },
   ],
 ];
 
@@ -186,7 +199,7 @@ describe.each(MATRIX)("%s", (_name, guard, expected) => {
 });
 
 describe("requireDeleter follows the one switch", () => {
-  it.each(["admin", "superadmin", "coordinator", "service_engineer"] as UserRole[])(
+  it.each(["admin", "superadmin", "coordinator", "service_engineer", "supervisor"] as UserRole[])(
     "admits %s exactly when DELETE_ROLES does",
     async (role) => {
       signInAs(role);
@@ -207,9 +220,22 @@ describe("guard redirects never loop", () => {
     await expect(requireTicketRole()).resolves.toMatchObject({ role: "service_engineer" });
   });
 
-  it("a coordinator bounced from /tickets is admitted on /work-orders", async () => {
+  it("a coordinator bounced from the ticket desk is admitted on /work-orders", async () => {
     signInAs("coordinator");
-    await expect(requireTicketRole()).rejects.toThrow("REDIRECT:/work-orders");
+    await expect(requireTicketManager()).rejects.toThrow("REDIRECT:/work-orders");
     await expect(requireWorkOrderRole()).resolves.toMatchObject({ role: "coordinator" });
+  });
+
+  it("a supervisor bounced from the sales pipeline or the office is admitted on /tickets", async () => {
+    signInAs("supervisor");
+    await expect(requireWorkOrderRole()).rejects.toThrow("REDIRECT:/tickets");
+    await expect(requireAdmin()).rejects.toThrow("REDIRECT:/tickets");
+    await expect(requireTicketRole()).resolves.toMatchObject({ role: "supervisor" });
+  });
+
+  it("an engineer bounced from the ticket desk lands on their own list", async () => {
+    signInAs("service_engineer");
+    await expect(requireTicketManager()).rejects.toThrow("REDIRECT:/tickets");
+    await expect(requireTicketRole()).resolves.toMatchObject({ role: "service_engineer" });
   });
 });

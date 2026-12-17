@@ -68,7 +68,7 @@ export default async function NewTeamMemberPage({
             <FormField
               label="Role"
               htmlFor="role"
-              hint="Coordinators log sales; service engineers work their assigned tickets; admins run the office. Super Admin is not assignable here — it is set on the database."
+              hint="Coordinators log sales; service engineers work their assigned tickets; supervisors run the service desk; admins run the office. Super Admin is not assignable here — it is set on the database."
             >
               <FormSelect
                 id="role"

@@ -4,6 +4,8 @@ import { homeForRole } from "@/config/navigation";
 import {
   DELETE_ROLES,
   OFFICE_ROLES,
+  TICKET_MANAGER_ROLES,
+  TICKET_RAISER_ROLES,
   TICKET_ROLES,
   WORK_ORDER_ROLES,
 } from "@/lib/domain/role";
@@ -68,9 +70,25 @@ export async function requireWorkOrderRole(): Promise<Profile> {
   return requireRole(...WORK_ORDER_ROLES);
 }
 
-/** The service-ticket module: engineers (their own tickets) + office. */
+/**
+ * The service-ticket module: engineers (their own tickets), coordinators (their
+ * clients'), supervisors and the office (every ticket).
+ */
 export async function requireTicketRole(): Promise<Profile> {
   return requireRole(...TICKET_ROLES);
+}
+
+/**
+ * Running the ticket module — editing the service sheet, assigning, scheduling,
+ * the services report: the office and supervisors (TICKET_MANAGER_ROLES).
+ */
+export async function requireTicketManager(): Promise<Profile> {
+  return requireRole(...TICKET_MANAGER_ROLES);
+}
+
+/** Raising a ticket: the managers, and coordinators for their own clients. */
+export async function requireTicketRaiser(): Promise<Profile> {
+  return requireRole(...TICKET_RAISER_ROLES);
 }
 
 /**

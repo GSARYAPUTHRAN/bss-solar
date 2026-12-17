@@ -109,6 +109,30 @@ describe("roleChangeBlocker", () => {
     );
   });
 
+  it("refuses to make a member who owns or shares business a supervisor", () => {
+    expect(
+      change({
+        from: "coordinator",
+        to: "supervisor",
+        owned: { ...NOTHING, workOrders: 2, projects: 1 },
+      }),
+    ).toBe(
+      "Vineeth owns or shares 2 work orders and 1 project. Supervisors cannot own sales work — take them off those sales first.",
+    );
+    expect(change({ from: "coordinator", to: "supervisor" })).toBeNull();
+    expect(change({ from: "supervisor", to: "coordinator" })).toBeNull();
+  });
+
+  it("refuses to make an engineer with open tickets a supervisor — supervisors hold none", () => {
+    expect(
+      change({
+        from: "service_engineer",
+        to: "supervisor",
+        owned: { ...NOTHING, activeTickets: 1 },
+      }),
+    ).toMatch(/still has 1 open service ticket\./);
+  });
+
   it("refuses to move an engineer off the role while they hold open tickets", () => {
     expect(
       change({
@@ -137,6 +161,7 @@ const ADMIN = { id: "admin-1", role: "admin" as const };
 const OTHER_ADMIN = { id: "admin-2", role: "admin" as const };
 const COORDINATOR = { id: "coord-1", role: "coordinator" as const };
 const ENGINEER = { id: "eng-1", role: "service_engineer" as const };
+const SUPERVISOR = { id: "sup-1", role: "supervisor" as const };
 
 type Who = { id: string; role: UserRole };
 
@@ -156,13 +181,15 @@ describe("teamEditAuthority", () => {
     { viewer: "superadmin", by: SUPER, target: "an admin", of: ADMIN, expected: ALL },
     { viewer: "superadmin", by: SUPER, target: "a coordinator", of: COORDINATOR, expected: ALL },
     { viewer: "superadmin", by: SUPER, target: "a service engineer", of: ENGINEER, expected: ALL },
+    { viewer: "superadmin", by: SUPER, target: "a supervisor", of: SUPERVISOR, expected: ALL },
     // An admin: name and phone of everyone but the Super Admin; the login only
-    // of coordinators, engineers and themself.
+    // of the field roles and themself.
     { viewer: "admin", by: ADMIN, target: "the superadmin", of: SUPER, expected: NONE },
     { viewer: "admin", by: ADMIN, target: "themself", of: ADMIN, expected: ALL },
     { viewer: "admin", by: ADMIN, target: "another admin", of: OTHER_ADMIN, expected: PROFILE_ONLY },
     { viewer: "admin", by: ADMIN, target: "a coordinator", of: COORDINATOR, expected: ALL },
     { viewer: "admin", by: ADMIN, target: "a service engineer", of: ENGINEER, expected: ALL },
+    { viewer: "admin", by: ADMIN, target: "a supervisor", of: SUPERVISOR, expected: ALL },
     // Everyone else gets nothing — not even their own row.
     { viewer: "coordinator", by: COORDINATOR, target: "the superadmin", of: SUPER, expected: NONE },
     { viewer: "coordinator", by: COORDINATOR, target: "an admin", of: ADMIN, expected: NONE },
@@ -172,6 +199,13 @@ describe("teamEditAuthority", () => {
     { viewer: "service_engineer", by: ENGINEER, target: "an admin", of: ADMIN, expected: NONE },
     { viewer: "service_engineer", by: ENGINEER, target: "a coordinator", of: COORDINATOR, expected: NONE },
     { viewer: "service_engineer", by: ENGINEER, target: "themself", of: ENGINEER, expected: NONE },
+    { viewer: "coordinator", by: COORDINATOR, target: "a supervisor", of: SUPERVISOR, expected: NONE },
+    { viewer: "service_engineer", by: ENGINEER, target: "a supervisor", of: SUPERVISOR, expected: NONE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "the superadmin", of: SUPER, expected: NONE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "an admin", of: ADMIN, expected: NONE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "a coordinator", of: COORDINATOR, expected: NONE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "a service engineer", of: ENGINEER, expected: NONE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "themself", of: SUPERVISOR, expected: NONE },
   ];
 
   it.each(MATRIX)("a $viewer viewing $target", ({ by, of, expected }) => {
@@ -179,7 +213,7 @@ describe("teamEditAuthority", () => {
   });
 
   it("covers every viewer role against every target role", () => {
-    const roles: UserRole[] = ["superadmin", "admin", "coordinator", "service_engineer"];
+    const roles: UserRole[] = ["superadmin", "admin", "coordinator", "service_engineer", "supervisor"];
     const covered = new Set(MATRIX.map(({ by, of }) => `${by.role}>${of.role}`));
     for (const viewer of roles) {
       for (const target of roles) {
@@ -225,12 +259,14 @@ describe("roleChangeAuthority", () => {
     { viewer: "superadmin", by: SUPER, target: "an admin", of: ADMIN, expected: YES },
     { viewer: "superadmin", by: SUPER, target: "a coordinator", of: COORDINATOR, expected: YES },
     { viewer: "superadmin", by: SUPER, target: "a service engineer", of: ENGINEER, expected: YES },
-    // An admin: coordinators' and engineers' only.
+    { viewer: "superadmin", by: SUPER, target: "a supervisor", of: SUPERVISOR, expected: YES },
+    // An admin: the field roles' only.
     { viewer: "admin", by: ADMIN, target: "the superadmin", of: SUPER, expected: SEAT },
     { viewer: "admin", by: ADMIN, target: "themself", of: ADMIN, expected: SELF },
     { viewer: "admin", by: ADMIN, target: "another admin", of: OTHER_ADMIN, expected: ADMINS_RESERVED },
     { viewer: "admin", by: ADMIN, target: "a coordinator", of: COORDINATOR, expected: YES },
     { viewer: "admin", by: ADMIN, target: "a service engineer", of: ENGINEER, expected: YES },
+    { viewer: "admin", by: ADMIN, target: "a supervisor", of: SUPERVISOR, expected: YES },
     // Field roles change nobody's, not even their own.
     { viewer: "coordinator", by: COORDINATOR, target: "the superadmin", of: SUPER, expected: NOT_OFFICE },
     { viewer: "coordinator", by: COORDINATOR, target: "an admin", of: ADMIN, expected: NOT_OFFICE },
@@ -242,6 +278,13 @@ describe("roleChangeAuthority", () => {
     { viewer: "service_engineer", by: ENGINEER, target: "a coordinator", of: COORDINATOR, expected: NOT_OFFICE },
     { viewer: "service_engineer", by: ENGINEER, target: "themself", of: ENGINEER, expected: NOT_OFFICE },
     { viewer: "service_engineer", by: ENGINEER, target: "another engineer", of: OTHER_ENGINEER, expected: NOT_OFFICE },
+    { viewer: "coordinator", by: COORDINATOR, target: "a supervisor", of: SUPERVISOR, expected: NOT_OFFICE },
+    { viewer: "service_engineer", by: ENGINEER, target: "a supervisor", of: SUPERVISOR, expected: NOT_OFFICE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "the superadmin", of: SUPER, expected: NOT_OFFICE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "an admin", of: ADMIN, expected: NOT_OFFICE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "a coordinator", of: COORDINATOR, expected: NOT_OFFICE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "a service engineer", of: ENGINEER, expected: NOT_OFFICE },
+    { viewer: "supervisor", by: SUPERVISOR, target: "themself", of: SUPERVISOR, expected: NOT_OFFICE },
   ];
 
   it.each(MATRIX)("a $viewer changing $target", ({ by, of, expected }) => {
@@ -249,7 +292,7 @@ describe("roleChangeAuthority", () => {
   });
 
   it("covers every viewer role against every target role", () => {
-    const roles: UserRole[] = ["superadmin", "admin", "coordinator", "service_engineer"];
+    const roles: UserRole[] = ["superadmin", "admin", "coordinator", "service_engineer", "supervisor"];
     const covered = new Set(MATRIX.map(({ by, of }) => `${by.role}>${of.role}`));
     for (const viewer of roles) {
       for (const target of roles) {
@@ -283,12 +326,14 @@ describe("teamDeleteAuthority", () => {
     { viewer: "superadmin", by: SUPER, target: "an admin", of: ADMIN, expected: YES },
     { viewer: "superadmin", by: SUPER, target: "a coordinator", of: COORDINATOR, expected: YES },
     { viewer: "superadmin", by: SUPER, target: "a service engineer", of: ENGINEER, expected: YES },
-    // An admin: coordinators and engineers only.
+    { viewer: "superadmin", by: SUPER, target: "a supervisor", of: SUPERVISOR, expected: YES },
+    // An admin: the field roles only — coordinators, engineers and supervisors.
     { viewer: "admin", by: ADMIN, target: "the superadmin", of: SUPER, expected: SEAT },
     { viewer: "admin", by: ADMIN, target: "themself", of: ADMIN, expected: SELF },
     { viewer: "admin", by: ADMIN, target: "another admin", of: OTHER_ADMIN, expected: ADMINS_RESERVED },
     { viewer: "admin", by: ADMIN, target: "a coordinator", of: COORDINATOR, expected: YES },
     { viewer: "admin", by: ADMIN, target: "a service engineer", of: ENGINEER, expected: YES },
+    { viewer: "admin", by: ADMIN, target: "a supervisor", of: SUPERVISOR, expected: YES },
     // Field roles delete nobody.
     { viewer: "coordinator", by: COORDINATOR, target: "the superadmin", of: SUPER, expected: SEAT },
     { viewer: "coordinator", by: COORDINATOR, target: "an admin", of: ADMIN, expected: NOT_DELETER },
@@ -300,6 +345,13 @@ describe("teamDeleteAuthority", () => {
     { viewer: "service_engineer", by: ENGINEER, target: "a coordinator", of: COORDINATOR, expected: NOT_DELETER },
     { viewer: "service_engineer", by: ENGINEER, target: "themself", of: ENGINEER, expected: SELF },
     { viewer: "service_engineer", by: ENGINEER, target: "another engineer", of: OTHER_ENGINEER, expected: NOT_DELETER },
+    { viewer: "coordinator", by: COORDINATOR, target: "a supervisor", of: SUPERVISOR, expected: NOT_DELETER },
+    { viewer: "service_engineer", by: ENGINEER, target: "a supervisor", of: SUPERVISOR, expected: NOT_DELETER },
+    { viewer: "supervisor", by: SUPERVISOR, target: "the superadmin", of: SUPER, expected: SEAT },
+    { viewer: "supervisor", by: SUPERVISOR, target: "an admin", of: ADMIN, expected: NOT_DELETER },
+    { viewer: "supervisor", by: SUPERVISOR, target: "a coordinator", of: COORDINATOR, expected: NOT_DELETER },
+    { viewer: "supervisor", by: SUPERVISOR, target: "a service engineer", of: ENGINEER, expected: NOT_DELETER },
+    { viewer: "supervisor", by: SUPERVISOR, target: "themself", of: SUPERVISOR, expected: SELF },
   ];
 
   it.each(MATRIX)("a $viewer deleting $target", ({ by, of, expected }) => {
@@ -307,7 +359,7 @@ describe("teamDeleteAuthority", () => {
   });
 
   it("covers every viewer role against every target role", () => {
-    const roles: UserRole[] = ["superadmin", "admin", "coordinator", "service_engineer"];
+    const roles: UserRole[] = ["superadmin", "admin", "coordinator", "service_engineer", "supervisor"];
     const covered = new Set(MATRIX.map(({ by, of }) => `${by.role}>${of.role}`));
     for (const viewer of roles) {
       for (const target of roles) {
@@ -317,7 +369,7 @@ describe("teamDeleteAuthority", () => {
   });
 
   it("never lets anyone delete the Super Admin — not even the Super Admin", () => {
-    for (const by of [SUPER, ADMIN, COORDINATOR, ENGINEER]) {
+    for (const by of [SUPER, ADMIN, COORDINATOR, ENGINEER, SUPERVISOR]) {
       expect(teamDeleteAuthority(by, SUPER).allowed).toBe(false);
     }
     // A second Super Admin row (impossible by the unique index) is refused too.

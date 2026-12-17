@@ -1,4 +1,8 @@
-import { isOfficeRole, isServiceEngineerRole } from "@/lib/domain/role";
+import {
+  isOfficeRole,
+  isServiceEngineerRole,
+  isSupervisorRole,
+} from "@/lib/domain/role";
 import type { UserRole } from "@/lib/types";
 
 /** Icon keys are resolved to components client-side (see nav-icons.tsx). */
@@ -55,8 +59,17 @@ export const MODULES: ModuleNav[] = [
     href: "/tickets",
     label: "Service Tickets",
     icon: "tickets",
-    // Engineers see only the tickets assigned to them (RLS + engineer_tickets()).
-    roles: ["admin", "service_engineer"],
+    // Engineers see only the tickets assigned to them (RLS + engineer_tickets()),
+    // coordinators their clients' tickets, supervisors every ticket.
+    roles: ["admin", "coordinator", "service_engineer", "supervisor"],
+  },
+  {
+    // The supervisor's way into the services report. The office reaches it
+    // through Reports (its "Services" tab), so this entry is theirs alone.
+    href: "/reports/services",
+    label: "Service report",
+    icon: "reports",
+    roles: ["supervisor"],
   },
   {
     href: "/team",
@@ -85,6 +98,6 @@ export function navForRole(role: UserRole): ModuleNav[] {
 /** Default landing route after sign-in. */
 export function homeForRole(role: UserRole): string {
   if (isOfficeRole(role)) return "/";
-  if (isServiceEngineerRole(role)) return "/tickets";
+  if (isServiceEngineerRole(role) || isSupervisorRole(role)) return "/tickets";
   return "/work-orders";
 }
