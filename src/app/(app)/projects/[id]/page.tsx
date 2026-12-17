@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FastForward, PackageCheck, Pencil } from "lucide-react";
 import { requireWorkOrderRole } from "@/lib/auth";
-import { projectsRepository, ticketsRepository } from "@/server/data";
+import { equipmentRepository, projectsRepository, ticketsRepository } from "@/server/data";
 import { paymentsRepository } from "@/server/data/payments.repository";
 import { advanceProject, deleteProject } from "../actions";
 import { FormError, Page, PageHeader, Section } from "@/components/layout";
@@ -18,9 +18,12 @@ import {
 } from "@/components/status-badges";
 import { ProjectPaymentsSection } from "@/components/payments/project-payments-section";
 import { CoordinatorIncentivesSection } from "@/components/projects/coordinator-incentives-section";
+import { DocumentsHandoverSection } from "@/components/projects/documents-handover-section";
 import { KsebFeasibilitySection } from "@/components/projects/kseb-feasibility-section";
 import { MilestoneTimeline } from "@/components/projects/milestone-timeline";
 import { OwnIncentiveSection } from "@/components/projects/own-incentive-section";
+import { CommissionDialog } from "@/components/projects/plant-equipment-dialogs";
+import { PlantEquipmentSection } from "@/components/projects/plant-equipment-section";
 import { ProjectClientDetails } from "@/components/projects/project-client-details";
 import { ProjectSettingsForm } from "@/components/projects/project-settings-form";
 import {
@@ -34,6 +37,12 @@ import {
 import { ProjectTicketsSection } from "@/components/projects/project-tickets-section";
 import { DeleteSaleButton } from "@/components/work-orders/delete-sale-button";
 import { isSaleCoordinator } from "@/lib/domain/coordinators";
+import { documentsHandover } from "@/lib/domain/documents-handover";
+import {
+  brandSuggestions,
+  commissioningBrandsRefusal,
+  type BrandStat,
+} from "@/lib/domain/equipment";
 import { feasibilityStatus } from "@/lib/domain/kseb";
 import {
   ledgerTotals,
@@ -46,7 +55,9 @@ import {
   saleIncentives,
   unpaidIncentives,
 } from "@/lib/domain/project-settings";
+import { stageLabel } from "@/lib/domain/plan";
 import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
+import { daysInStage } from "@/lib/domain/stage-clock";
 import { formatDate, nowEpochMs, todayISO } from "@/lib/format";
 
 export default async function ProjectDetailPage({
@@ -71,9 +82,17 @@ export default async function ProjectDetailPage({
   const isMember = isSaleCoordinator(project, profile.id);
   const canSeeTickets = isOffice || isMember;
 
-  const [ledger, tickets] = await Promise.all([
+  const [ledger, tickets, brandStats] = await Promise.all([
     paymentsRepository.listForWorkOrder(project.work_order_id),
     canSeeTickets ? ticketsRepository.listByProject(project.id) : Promise.resolve([]),
+    // The brand suggestions are the office's (it records them); a convenience
+    // the page opens without.
+    isOffice
+      ? equipmentRepository.brandStats().catch((failure: unknown): BrandStat[] => {
+          console.error("[project] brand figures unavailable:", failure);
+          return [];
+        })
+      : Promise.resolve([]),
   ]);
 
   const today = todayISO();
@@ -103,6 +122,29 @@ export default async function ProjectDetailPage({
   });
 
   const canEditWorkOrder = isOffice || isMember;
+
+  const stageDays = daysInStage({
+    stageEnteredAt: project.stage_entered_at,
+    isCompleted: project.is_completed,
+    cancelled,
+    today,
+  });
+  const equipment = { panel_brand: project.panel_brand, inverter_brand: project.inverter_brand };
+  const brandsMissing = commissioningBrandsRefusal(plan, equipment) !== null;
+  const brandOptions = {
+    panel: brandSuggestions("panel", brandStats),
+    inverter: brandSuggestions("inverter", brandStats),
+  };
+  // Only the last step left: completing it commissions the plant, so a solar
+  // plant's "Complete Next Milestone" asks for the brands first.
+  const openSteps = milestones.filter((m) => m.status !== "completed");
+  const commissionsNext = !custom && openSteps.length === 1;
+  const handover = documentsHandover({
+    isCompleted: project.is_completed,
+    cancellation: project.cancellation,
+    balanceDue: payment.balanceDue,
+    handedOverOn: project.documents_handed_over_on,
+  });
 
   // The incentive the viewer may see: the whole sale's to the office, their own
   // to a coordinator (the repository only loads what RLS allows anyway).
@@ -167,7 +209,17 @@ export default async function ProjectDetailPage({
             isOffice ? `/work-orders/${project.work_order_id}#coordinators` : undefined
           }
         >
-          {isOffice && !project.is_completed && !cancelled && (
+          {isOffice && !project.is_completed && !cancelled && commissionsNext && (
+            <div className="pt-2">
+              <CommissionDialog
+                projectId={project.id}
+                stepLabel={stageLabel(openSteps[0].stage, plan)}
+                equipment={equipment}
+                suggestions={brandOptions}
+              />
+            </div>
+          )}
+          {isOffice && !project.is_completed && !cancelled && !commissionsNext && (
             <form action={advanceProject} className="pt-2">
               <input type="hidden" name="project_id" value={project.id} />
               <SubmitButton variant="outline" className="w-full" loadingText="Updating…">
@@ -231,9 +283,33 @@ export default async function ProjectDetailPage({
             plan={plan}
             canEdit={isOffice && !cancelled}
             feasibilityCaptured={Boolean(project.feasibility_date)}
+            stageDays={stageDays}
+            brandsMissing={brandsMissing && !project.is_completed}
           />
         </Section>
       </div>
+
+      {(isOffice || isMember) && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <PlantEquipmentSection
+            projectId={project.id}
+            equipment={equipment}
+            plan={plan}
+            isCompleted={project.is_completed}
+            canEdit={isOffice}
+            suggestions={isOffice ? brandOptions : undefined}
+          />
+          <DocumentsHandoverSection
+            projectId={project.id}
+            handover={handover}
+            plan={plan}
+            handedOverByName={project.documents_handed_over_by_name}
+            note={project.documents_note}
+            canEdit={isOffice}
+            today={today}
+          />
+        </div>
+      )}
 
       {isOffice && (
         <div className="grid gap-4 md:grid-cols-2">

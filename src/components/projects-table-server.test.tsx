@@ -2,7 +2,11 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { isPlanFilter, isProjectStatusFilter } from "@/lib/domain/project-list";
+import {
+  isDocumentsFilter,
+  isPlanFilter,
+  isProjectStatusFilter,
+} from "@/lib/domain/project-list";
 import { RAHUL, projectListRow } from "@/components/projects/project-list-row.fixture";
 import { ProjectsTable } from "./projects-table";
 
@@ -66,6 +70,12 @@ describe("ProjectsTable — server-side filters", () => {
     expect(isPlanFilter(params.get("plan"))).toBe(true);
     // The tab the list is on survives the change.
     expect(params.get("view")).toBe("list");
+  });
+
+  it("puts the documents filter in the URL as the dashboard tile links it", async () => {
+    const params = await choose("Documents", "Documents to hand over");
+    expect(params.get("documents")).toBe("pending");
+    expect(isDocumentsFilter(params.get("documents"))).toBe(true);
   });
 
   it("puts the picked coordinator's id in the URL", async () => {

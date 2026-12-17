@@ -22,6 +22,7 @@ const METRICS: DashboardMetrics = {
   outstandingAmount: 120000,
   feasibilityExpiring: 1,
   feasibilityExpired: 4,
+  documentsPending: 5,
   incentivePending: 17500,
   cancelledProjects: 3,
   refundedProjects: 2,
@@ -133,6 +134,16 @@ describe("Dashboard — feasibility", () => {
     expect(expired).toHaveAttribute("href", "/projects?view=list&feasibility=expired");
     expect(screen.queryByText(/extension cost/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/renewal/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("Dashboard — documents to hand over", () => {
+  it("counts the commissioned, fully-paid plants still owed their invoices and certificates", async () => {
+    await renderDashboard({ documentsPending: 3 });
+    const documents = tile(/^documents to hand over$/i);
+    expect(documents).toHaveTextContent("3");
+    expect(documents).toHaveTextContent(/commissioned and fully paid/i);
+    expect(documents).toHaveAttribute("href", "/projects?view=list&documents=pending");
   });
 });
 

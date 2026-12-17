@@ -25,6 +25,11 @@ export interface DashboardMetrics {
   /** Live projects past their feasibility deadline — KSEB never renews it. */
   feasibilityExpired: number;
   /**
+   * Commissioned (or handed over), live, fully paid projects whose invoices and
+   * certificates have not been handed over yet.
+   */
+  documentsPending: number;
+  /**
    * Σ coordinator incentives still to pay — what was agreed less the instalments
    * paid against it, per person (everyone on every sale).
    */
@@ -46,6 +51,7 @@ const EMPTY: DashboardMetrics = {
   outstandingAmount: 0,
   feasibilityExpiring: 0,
   feasibilityExpired: 0,
+  documentsPending: 0,
   incentivePending: 0,
   cancelledProjects: 0,
   refundedProjects: 0,
@@ -80,6 +86,7 @@ async function readDashboard(): Promise<{ metrics: DashboardMetrics } | { error:
       outstandingAmount: n(row.outstanding_amount),
       feasibilityExpiring: n(row.feasibility_expiring),
       feasibilityExpired: n(row.feasibility_expired),
+      documentsPending: n(row.documents_pending),
       incentivePending: n(row.incentive_pending),
       cancelledProjects: n(row.cancelled_projects),
       refundedProjects: n(row.refunded_projects),

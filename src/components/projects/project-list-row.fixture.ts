@@ -65,6 +65,13 @@ export function projectListRow(overrides: Partial<ProjectListRow> = {}): Project
     kseb_fees_by_office: 0,
     amount_received: 20000,
     balance_due: 175000,
+    // Three days into panel installation (live, so the view counts them).
+    stage_entered_at: "2026-09-25T04:30:00Z",
+    days_in_stage: 3,
+    panel_brand: null,
+    inverter_brand: null,
+    documents_handed_over_on: null,
+    documents_pending: false,
     feasibility_expired: false,
     ...overrides,
   };

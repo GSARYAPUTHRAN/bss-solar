@@ -188,6 +188,16 @@ export interface Project extends ProjectCancellationFields {
   updated_at: string;
   /** Date KSEB issued feasibility; starts the 30-day validity clock. */
   feasibility_date: string | null;
+  /** When the project entered its current stage (restamped by the database). */
+  stage_entered_at: string;
+  /** The plant's panel brand; a solar plant is commissioned with both on record. */
+  panel_brand: string | null;
+  inverter_brand: string | null;
+  /** The day every invoice and certificate was handed to the customer. */
+  documents_handed_over_on: string | null;
+  /** Who recorded it (stamped by the database from the session). */
+  documents_handed_over_by: string | null;
+  documents_note: string | null;
   /**
    * @deprecated Each coordinator's incentive is in `coordinators[].incentive`
    * (`coordinator_incentives`). Kept only for the build before 2026-10-22.
@@ -425,7 +435,17 @@ export interface ProjectListRow extends LedgerAggregates {
   incentive_unpaid_count: number;
   incentive_unpaid_coordinator_ids: string[];
   incentive_paid_coordinator_ids: string[];
-  /** A live project past its feasibility deadline (2026-12-17). */
+  // 2026-12-17
+  /** When the project entered its current stage. */
+  stage_entered_at: string;
+  /** Whole IST days in the current stage; null once commissioned, cancelled or refunded. */
+  days_in_stage: number | null;
+  panel_brand: string | null;
+  inverter_brand: string | null;
+  documents_handed_over_on: string | null;
+  /** Commissioned, live, fully paid — and the invoices and certificates not handed over yet. */
+  documents_pending: boolean | null;
+  /** A live project past its feasibility deadline. */
   feasibility_expired: boolean | null;
 }
 

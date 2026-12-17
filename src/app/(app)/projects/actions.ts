@@ -3,7 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin, requireDeleter } from "@/lib/auth";
-import { projectsRepository, workOrdersRepository } from "@/server/data";
+import {
+  equipmentRepository,
+  projectsRepository,
+  workOrdersRepository,
+} from "@/server/data";
+import { paymentsRepository } from "@/server/data/payments.repository";
 import type {
   MilestoneSlice,
   ProjectBrief,
@@ -19,8 +24,25 @@ import {
   derivedPaidOn,
   planIncentiveInstalment,
 } from "@/lib/domain/incentives";
+import {
+  documentsHandoverRefusal,
+  documentsReadyEvent,
+  isDocumentsReady,
+  parseDocumentsHandover,
+  type DocumentsFacts,
+} from "@/lib/domain/documents-handover";
+import {
+  brandSuggestions,
+  commissioningBrandsRefusal,
+  parsePlantEquipment,
+  type BrandStat,
+  type EquipmentKind,
+} from "@/lib/domain/equipment";
+import { paymentSummary, withLedger } from "@/lib/domain/payment";
+import { completionLabel } from "@/lib/domain/plan";
 import { deriveProjectStage } from "@/lib/domain/project";
 import {
+  commissionsProject,
   completionStamp,
   isNewlyCompleted,
   progressEvents,
@@ -45,6 +67,7 @@ import { fail, ok, type ActionResult } from "@/lib/result";
 import type {
   IncentivePayment,
   MilestoneStatus,
+  Payment,
   Profile,
   SaleCoordinator,
 } from "@/lib/types";
@@ -101,6 +124,72 @@ function coordinatorIdsOf(project: ProjectBrief): string[] {
 
 function isMilestoneStatus(value: string): value is MilestoneStatus {
   return Object.hasOwn(MILESTONE_STATUS, value);
+}
+
+/**
+ * Whether the sale is settled is read off the ledger: null when it cannot be
+ * read (the caller decides what that means — a refusal, or no reminder).
+ */
+async function ledgerOf(project: ProjectBrief): Promise<Payment[] | null> {
+  try {
+    return await paymentsRepository.listForWorkOrder(project.work_order_id);
+  } catch (error) {
+    console.error("[projects] payment ledger unavailable:", error);
+    return null;
+  }
+}
+
+/** What decides the documents handover, with the project's state overridden. */
+function documentsFacts(
+  project: ProjectBrief,
+  ledger: readonly Payment[],
+  over: Partial<DocumentsFacts> = {},
+): DocumentsFacts {
+  const summary = paymentSummary(
+    withLedger({ total_cost: project.total_cost, advance_amount: project.advance_amount }, ledger),
+  );
+  return {
+    isCompleted: project.is_completed,
+    cancellation: project.cancellation,
+    balanceDue: summary.balanceDue,
+    handedOverOn: project.documents_handed_over_on,
+    ...over,
+  };
+}
+
+/**
+ * The brands a typed one is matched against: the owner's lists and those
+ * already recorded on plants. Without the figures, the owner's lists alone.
+ */
+async function knownBrands(): Promise<Record<EquipmentKind, readonly string[]>> {
+  const stats = await equipmentRepository.brandStats().catch((error: unknown): BrandStat[] => {
+    console.error("[projects] brand figures unavailable:", error);
+    return [];
+  });
+  return {
+    panel: brandSuggestions("panel", stats),
+    inverter: brandSuggestions("inverter", stats),
+  };
+}
+
+/**
+ * Refuse — before anything is written — a milestone change that would
+ * commission a solar plant without its panel and inverter brands on record
+ * (the database refuses the same, with the same words).
+ */
+function commissioningRefusal(
+  project: ProjectBrief,
+  milestones: MilestoneSlice[],
+  milestoneId: string,
+  status: MilestoneStatus,
+): string | null {
+  const commissions = commissionsProject({
+    milestones,
+    milestoneId,
+    status,
+    isCompleted: project.is_completed,
+  });
+  return commissions ? commissioningBrandsRefusal(project.plan_type, project) : null;
 }
 
 /**
@@ -164,6 +253,22 @@ async function afterMilestoneChange(
       commissioned,
     }),
   );
+
+  // Commissioned already fully paid: the invoices and certificates are due.
+  if (commissioned) {
+    const ledger = await ledgerOf(project);
+    if (ledger && isDocumentsReady(documentsFacts(project, ledger, { isCompleted: true }))) {
+      notify(
+        documentsReadyEvent({
+          actorId: actor.id,
+          projectId: project.id,
+          coordinatorIds: coordinatorIdsOf(project),
+          clientName: project.client_name,
+          planType: project.plan_type,
+        }),
+      );
+    }
+  }
   return { error: null };
 }
 
@@ -182,10 +287,12 @@ export async function updateMilestone(formData: FormData) {
   const locked = progressLockedReason(project);
   if (locked) failTo(back, locked);
 
-  const milestone = (await projectsRepository.milestones(project.id)).find(
-    (m) => m.id === milestoneId,
-  );
+  const milestones = await projectsRepository.milestones(project.id);
+  const milestone = milestones.find((m) => m.id === milestoneId);
   if (!milestone) failTo(back, "That milestone does not belong to this project.");
+
+  const refusal = commissioningRefusal(project, milestones, milestone.id, status);
+  if (refusal) failTo(back, refusal);
 
   const { error } = await projectsRepository.updateMilestone(milestone.id, {
     status,
@@ -214,10 +321,12 @@ export async function advanceProject(formData: FormData) {
   const locked = progressLockedReason(project);
   if (locked) failTo(back, locked);
 
-  const next = (await projectsRepository.milestones(project.id)).find(
-    (m) => m.status !== "completed",
-  );
+  const milestones = await projectsRepository.milestones(project.id);
+  const next = milestones.find((m) => m.status !== "completed");
   if (!next) redirect(back);
+
+  const refusal = commissioningRefusal(project, milestones, next.id, "completed");
+  if (refusal) failTo(back, refusal);
 
   const { error } = await projectsRepository.updateMilestone(next.id, {
     status: "completed",
@@ -229,6 +338,161 @@ export async function advanceProject(formData: FormData) {
   revalidateProject(project.id);
   if (after.error) failTo(back, after.error);
   redirect(back);
+}
+
+/**
+ * Commission the plant (a custom plan: hand it over) from the dialog the
+ * office's "Complete next milestone" opens when only the last step is left:
+ * the panel and inverter brands are recorded and the step completed in one go.
+ * A solar plant needs both brands (the database refuses it otherwise); a
+ * custom plan may carry either or neither. Returns a result, so a refusal
+ * stays in the dialog with what was typed.
+ */
+export async function commissionProject(
+  _prev: ProjectFormState,
+  formData: FormData,
+): Promise<ProjectFormState> {
+  const actor = await requireAdmin();
+
+  const project = await projectsRepository.brief(text(formData.get("project_id")));
+  if (!project) return fail(PROJECT_GONE);
+  const locked = progressLockedReason(project);
+  if (locked) return fail(locked);
+  const done = completionLabel(project.plan_type).toLowerCase();
+  if (project.is_completed) return fail(`This project is already ${done}.`);
+
+  const open = (await projectsRepository.milestones(project.id)).filter(
+    (m) => m.status !== "completed",
+  );
+  if (open.length !== 1) {
+    return fail("More than the last step is still open — refresh the page to see where the project is.");
+  }
+  const [last] = open;
+
+  const parsed = parsePlantEquipment(
+    { panel: str(formData.get("panel_brand")), inverter: str(formData.get("inverter_brand")) },
+    { known: await knownBrands(), required: project.plan_type !== "custom" },
+  );
+  if (!parsed.ok) return parsed;
+  const equipment = parsed.data;
+
+  if (
+    equipment.panel_brand !== project.panel_brand ||
+    equipment.inverter_brand !== project.inverter_brand
+  ) {
+    const saved = await projectsRepository.setEquipment(project.id, equipment);
+    if (saved.error) return fail(saved.error);
+  }
+
+  const { error } = await projectsRepository.updateMilestone(last.id, {
+    status: "completed",
+    completed_at: new Date().toISOString(),
+  });
+  revalidateProject(project.id);
+  if (error) return fail(`The brands were saved, but the last step was not completed: ${error}`);
+
+  const after = await afterMilestoneChange(actor, { ...project, ...equipment }, last, "completed");
+  if (after.error) return fail(after.error);
+  return ok({
+    message: project.plan_type === "custom" ? "Handed over." : "Plant commissioned.",
+  });
+}
+
+/**
+ * The plant's panel and inverter brands — the office records and corrects them
+ * any time (the ticket filters and the complaints-by-brand report read them).
+ * A brand is stored in the spelling already on record when it matches one in
+ * another case. A commissioned solar plant keeps a brand once recorded.
+ */
+export async function updateEquipment(
+  _prev: ProjectFormState,
+  formData: FormData,
+): Promise<ProjectFormState> {
+  await requireAdmin();
+
+  const project = await projectsRepository.brief(text(formData.get("project_id")));
+  if (!project) return fail(PROJECT_GONE);
+
+  const parsed = parsePlantEquipment(
+    { panel: str(formData.get("panel_brand")), inverter: str(formData.get("inverter_brand")) },
+    {
+      known: await knownBrands(),
+      keep: project.is_completed && project.plan_type !== "custom" ? project : null,
+    },
+  );
+  if (!parsed.ok) return parsed;
+
+  const { error } = await projectsRepository.setEquipment(project.id, parsed.data);
+  if (error) return fail(error);
+
+  revalidateProject(project.id);
+  // Tickets show the brands; the services report counts them.
+  revalidatePath("/tickets");
+  revalidatePath("/reports/services");
+  return ok({ message: "Plant equipment saved." });
+}
+
+/**
+ * Record that every invoice and certificate was handed to the customer — once
+ * the plant is commissioned (a custom plan handed over), live and fully paid.
+ * The day is never in the future; who did it is stamped by the database.
+ * Everyone on the sale and the office hear of it.
+ */
+export async function markDocumentsHandedOver(
+  _prev: ProjectFormState,
+  formData: FormData,
+): Promise<ProjectFormState> {
+  const actor = await requireAdmin();
+
+  const project = await projectsRepository.brief(text(formData.get("project_id")));
+  if (!project) return fail(PROJECT_GONE);
+
+  const ledger = await ledgerOf(project);
+  if (!ledger) return fail("Could not read the payment ledger — please try again.");
+  const refusal = documentsHandoverRefusal(documentsFacts(project, ledger), project.plan_type);
+  if (refusal) return fail(refusal);
+
+  const parsed = parseDocumentsHandover(
+    { date: str(formData.get("documents_handed_over_on")), note: str(formData.get("documents_note")) },
+    todayISO(),
+  );
+  if (!parsed.ok) return parsed;
+
+  const { error } = await projectsRepository.setDocumentsHandover(project.id, parsed.data);
+  if (error) return fail(error);
+
+  notify({
+    type: "project.documents_handed_over",
+    actorId: actor.id,
+    actorName: actor.full_name,
+    coordinatorIds: coordinatorIdsOf(project),
+    projectId: project.id,
+    clientName: project.client_name,
+    handedOverOn: parsed.data.documents_handed_over_on,
+  });
+
+  revalidateProject(project.id);
+  return ok({ message: "Documents marked handed over." });
+}
+
+/** Take back a handover recorded by mistake: the day and the note are cleared. */
+export async function undoDocumentsHandover(
+  _prev: ProjectFormState,
+  formData: FormData,
+): Promise<ProjectFormState> {
+  await requireAdmin();
+
+  const project = await projectsRepository.brief(text(formData.get("project_id")));
+  if (!project) return fail(PROJECT_GONE);
+  if (!project.documents_handed_over_on) {
+    return fail("The documents are not marked handed over.");
+  }
+
+  const { error } = await projectsRepository.setDocumentsHandover(project.id, null);
+  if (error) return fail(error);
+
+  revalidateProject(project.id);
+  return ok({ message: "Handover undone — the documents are due again." });
 }
 
 /**

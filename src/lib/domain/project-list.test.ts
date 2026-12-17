@@ -3,6 +3,8 @@ import { addDays, diffDays } from "./dates";
 import { feasibilityStatus, KSEB_FEES } from "./kseb";
 import { PLAN_TYPES } from "./plan";
 import {
+  DOCUMENTS_FILTERS,
+  DOCUMENTS_FILTER_LABELS,
   FEASIBILITY_FILTERS,
   INCENTIVE_FILTER_LABELS,
   INCENTIVE_FILTERS,
@@ -13,6 +15,7 @@ import {
   PROJECT_STATUS_FILTERS,
   PROJECT_STATUS_FILTER_LABELS,
   incentiveStateLabel,
+  isDocumentsFilter,
   isFeasibilityFilter,
   isIncentiveFilter,
   isPlanFilter,
@@ -21,6 +24,7 @@ import {
   listRowFeasibility,
   listRowProgress,
   matchesCoordinator,
+  matchesDocumentsFilter,
   matchesFeasibilityFilter,
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
@@ -322,7 +326,7 @@ describe("filter guards", () => {
     expect([...PLAN_FILTERS]).toEqual([...PLAN_TYPES]);
   });
 
-  it("read `plan` from the URL with the other list filters", () => {
+  it("read `plan` and `documents` from the URL with the other list filters", () => {
     expect(PROJECT_LIST_FILTER_KEYS).toEqual([
       "status",
       "stage",
@@ -331,7 +335,25 @@ describe("filter guards", () => {
       "feasibility",
       "incentive",
       "plan",
+      "documents",
     ]);
+  });
+
+  it("know the documents filter (the dashboard's ?documents=pending)", () => {
+    expect([...DOCUMENTS_FILTERS]).toEqual(["pending"]);
+    expect(DOCUMENTS_FILTER_LABELS).toEqual({ pending: "Documents to hand over" });
+    expect(isDocumentsFilter("pending")).toBe(true);
+    for (const value of ["all", "handed_over", "", null, undefined]) {
+      expect(isDocumentsFilter(value)).toBe(false);
+    }
+  });
+});
+
+describe("matchesDocumentsFilter", () => {
+  it("is the view's documents_pending flag, a null read as no", () => {
+    expect(matchesDocumentsFilter({ documents_pending: true }, "pending")).toBe(true);
+    expect(matchesDocumentsFilter({ documents_pending: false }, "pending")).toBe(false);
+    expect(matchesDocumentsFilter({ documents_pending: null }, "pending")).toBe(false);
   });
 });
 
@@ -371,6 +393,7 @@ describe("PROJECT_SORT_COLUMNS", () => {
       "balance_due",
       "feasibility_days_left",
       "incentive_total",
+      "days_in_stage",
     ]);
   });
 

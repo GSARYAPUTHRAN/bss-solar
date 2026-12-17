@@ -12,6 +12,7 @@ import {
   ArrowRight,
   CalendarClock,
   CalendarX,
+  FileCheck2,
   HandCoins,
 } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
@@ -149,6 +150,15 @@ export default async function DashboardPage() {
           accent={ACCENT.red}
           hint="Past the 30-day deadline, not commissioned"
           href="/projects?view=list&feasibility=expired"
+        />
+        {/* Commissioned and fully paid: every invoice and certificate is due. */}
+        <StatCard
+          label="Documents to hand over"
+          value={metrics.documentsPending}
+          icon={FileCheck2}
+          accent={ACCENT.amber}
+          hint="Commissioned and fully paid, invoices and certificates not yet given"
+          href="/projects?view=list&documents=pending"
         />
         <StatCard
           label="Incentives Pending"
