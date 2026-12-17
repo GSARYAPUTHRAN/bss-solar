@@ -173,6 +173,7 @@ function documentsFacts(
     cancellation: project.cancellation,
     balanceDue: summary.balanceDue,
     handedOverOn: project.documents_handed_over_on,
+    handedOverBeforeTracking: project.documents_handed_over_before_tracking,
     ...over,
   };
 }
@@ -563,7 +564,12 @@ export async function markDocumentsHandedOver(
   return ok({ message: "Documents marked handed over.", clientUpdate: "documents" });
 }
 
-/** Take back a handover recorded by mistake: the day and the note are cleared. */
+/**
+ * Take back a handover recorded by mistake: the day and the note are cleared —
+ * or one taken as done before the app tracked handovers, where the documents
+ * were not in fact handed over. Like any undo, nobody is told; if the plant is
+ * commissioned and fully paid its documents are simply due again.
+ */
 export async function undoDocumentsHandover(
   _prev: ProjectFormState,
   formData: FormData,
@@ -572,7 +578,7 @@ export async function undoDocumentsHandover(
 
   const project = await projectsRepository.brief(text(formData.get("project_id")));
   if (!project) return fail(PROJECT_GONE);
-  if (!project.documents_handed_over_on) {
+  if (!project.documents_handed_over_on && !project.documents_handed_over_before_tracking) {
     return fail("The documents are not marked handed over.");
   }
 

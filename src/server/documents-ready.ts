@@ -21,7 +21,8 @@ export interface DocumentsSale {
  * Tell the office and everyone on the sale that the invoices and certificates
  * are due, when the change just written has made them so: the plant is
  * commissioned (a custom plan handed over), live and fully paid with the
- * documents not handed over — and was not all of that before. Whatever did it:
+ * documents not handed over (on a day, or before the app tracked handovers) —
+ * and was not all of that before. Whatever did it:
  * the commissioning, a payment or write-off, a ledger entry corrected or
  * deleted, the contract terms changed, the project reinstated. Once per
  * project (the event's dedupe key), so a repeat is never sent.
@@ -54,6 +55,7 @@ export function announceSettledContract(
     cancellation: project.cancellation ?? null,
     balanceDue,
     handedOverOn: project.documents_handed_over_on ?? null,
+    handedOverBeforeTracking: project.documents_handed_over_before_tracking ?? false,
   });
   announceDocumentsReady(
     actorId,

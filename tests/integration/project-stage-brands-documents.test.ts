@@ -54,7 +54,7 @@ async function stored(projectId: string) {
     await svc
       .from("projects")
       .select(
-        "current_stage, stage_entered_at, started_at, is_completed, panel_brand, inverter_brand, documents_handed_over_on, documents_handed_over_by, documents_note, updated_at",
+        "current_stage, stage_entered_at, started_at, is_completed, panel_brand, inverter_brand, documents_handed_over_on, documents_handed_over_by, documents_note, documents_handed_over_before_tracking, updated_at",
       )
       .eq("id", projectId)
       .single(),
@@ -974,6 +974,7 @@ describe("the app reads these as the database does", () => {
         cancellation: null,
         balanceDue,
         handedOverOn: project.documents_handed_over_on,
+        handedOverBeforeTracking: project.documents_handed_over_before_tracking,
       });
       expect(ready, workOrderId).toBe((await listRow(projectId)).documents_pending);
     }

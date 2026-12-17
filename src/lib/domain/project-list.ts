@@ -91,7 +91,8 @@ export type IncentiveFilter = (typeof INCENTIVE_FILTERS)[number];
 
 /**
  * `pending`: commissioned (a custom plan handed over), live and fully paid,
- * with the invoices and certificates not handed over yet — the view's
+ * with the invoices and certificates not handed over yet — neither on a
+ * recorded day nor before the app tracked handovers. The view's
  * `documents_pending`.
  */
 export const DOCUMENTS_FILTERS = ["pending"] as const;
@@ -126,7 +127,8 @@ export const DOCUMENTS_FILTER_LABELS: Record<DocumentsFilter, string> = {
 
 /**
  * The documents filter as a row predicate — the client-side twin of the
- * repository's `documents_pending = true`.
+ * repository's `documents_pending = true` (false on a plant handed over before
+ * the app tracked handovers: the view leaves those out).
  */
 export function matchesDocumentsFilter(
   row: Pick<ProjectListRow, "documents_pending">,

@@ -355,6 +355,26 @@ describe("matchesDocumentsFilter", () => {
     expect(matchesDocumentsFilter({ documents_pending: false }, "pending")).toBe(false);
     expect(matchesDocumentsFilter({ documents_pending: null }, "pending")).toBe(false);
   });
+
+  it("leaves out a plant handed over before the app tracked handovers, as the view does", () => {
+    // Commissioned and fully paid with no day recorded: the view says not pending.
+    const flagged: Pick<
+      ProjectListRow,
+      "documents_pending" | "documents_handed_over_on" | "documents_handed_over_before_tracking"
+    > = {
+      documents_handed_over_on: null,
+      documents_handed_over_before_tracking: true,
+      documents_pending: false,
+    };
+    expect(matchesDocumentsFilter(flagged, "pending")).toBe(false);
+    // Undone by the office: due again.
+    const undone: typeof flagged = {
+      ...flagged,
+      documents_handed_over_before_tracking: false,
+      documents_pending: true,
+    };
+    expect(matchesDocumentsFilter(undone, "pending")).toBe(true);
+  });
 });
 
 describe("PROJECT_STATUS_FILTERS", () => {

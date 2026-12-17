@@ -762,6 +762,11 @@ describe("updateWorkOrder", () => {
           project: liveProject({ is_completed: true, documents_handed_over_on: "2026-10-01" }),
           total: "230000",
         },
+        // Handed over before the app tracked handovers.
+        {
+          project: liveProject({ is_completed: true, documents_handed_over_before_tracking: true }),
+          total: "230000",
+        },
         { project: liveProject({ is_completed: true, cancellation: "cancelled" }), total: "230000" },
       ];
       for (const { project, total } of cases) {

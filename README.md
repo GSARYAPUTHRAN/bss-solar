@@ -101,7 +101,11 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   dashboard counts it under *Documents to hand over* (the list filter
   `?documents=pending`). The office marks the day it was done (never a future day) with an
   optional note; everyone on the sale is told, and a mistaken record can be undone. Nothing
-  is due on a cancelled or refunded project.
+  is due on a cancelled or refunded project. Handovers are recorded from 2026-12-17: plants
+  commissioned and fully paid before then show *Handed over before the app tracked
+  handovers* (no date, no person), and the office can undo that on any plant where they were
+  not. A plant settled (or whose payments or work order changed) since then shows *Ready to
+  hand over* instead.
 - **WhatsApp updates** — the project page has a *WhatsApp client* menu (the office and
   everyone on the sale) with ready-written messages for the customer: the work has started,
   a step is done and what is next, the plant is commissioned (a custom plan handed over), the

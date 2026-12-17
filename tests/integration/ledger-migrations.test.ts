@@ -16,7 +16,10 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * current database unchanged: 20261104120100 (the list views and the KPIs) and
  * 20261125120000 (guard_profile_role, profiles_delete) are superseded by the
  * 2026-12-17 ones, which take their place below; 20261104120100's backfill is
- * still replayed on its own.
+ * still replayed on its own. 20261217130000 (documents handed over before the
+ * app tracked handovers) redefines stamp_project_documents and projects_list
+ * from the two team-feedback ones, so it is replayed after each of them to put
+ * its own back.
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -105,21 +108,27 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
 }
 
 describe.each([
-  ["20261104120000", "the purposes migration"],
-  ["20261104120200", "the import v4 migration"],
-  ["20261217120000", "the supervisor enum migration"],
-  ["20261217120100", "the team-feedback schema migration"],
-  ["20261217120200", "the team-feedback views migration"],
-])("re-running %s", (prefix, what) => {
+  ["20261104120000", "the purposes migration", []],
+  ["20261104120200", "the import v4 migration", []],
+  ["20261217120000", "the supervisor enum migration", []],
+  ["20261217120100", "the team-feedback schema migration", ["20261217130000"]],
+  ["20261217120200", "the team-feedback views migration", ["20261217130000"]],
+  ["20261217130000", "the documents-before-tracking migration", []],
+] as const)("re-running %s", (prefix, what, later) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({
       workOrder: { client_name: `Replay ${prefix} ${RUN}` },
     });
     await rolledBack(async (db) => {
+      // The migration, then any later one that redefines what it defines.
+      const replay = async () => {
+        await db.query(body(prefix));
+        for (const next of later) await db.query(body(next));
+      };
       const before = await fingerprint(db);
-      await db.query(body(prefix));
+      await replay();
       expect(await fingerprint(db), "after one replay").toEqual(before);
-      await db.query(body(prefix));
+      await replay();
       expect(await fingerprint(db), "after two replays").toEqual(before);
     });
   });
