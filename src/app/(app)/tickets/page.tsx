@@ -88,7 +88,7 @@ async function ManagerTickets({ searchParams }: { searchParams: SearchParams }) 
         title="Service Tickets"
         description="Maintenance, 6-month checks and ad-hoc service requests, each assigned to a service engineer."
       >
-        <Button asChild>
+        <Button asChild className="h-10 md:h-8">
           <Link href="/tickets/new">
             <Plus className="mr-2 h-4 w-4" /> New Ticket
           </Link>
@@ -132,7 +132,8 @@ async function CoordinatorTickets({ searchParams }: { searchParams: SearchParams
         title="Service Tickets"
         description="Service visits for your clients. Raise a ticket when a client reports a problem — the service desk assigns an engineer, and you are notified as the ticket moves and when the engineer's findings are recorded."
       >
-        <Button asChild>
+        {/* Coordinators work on phones: a 40px tap target there. */}
+        <Button asChild className="h-10 md:h-8">
           <Link href="/tickets/new">
             <Plus className="mr-2 h-4 w-4" /> Raise a ticket
           </Link>

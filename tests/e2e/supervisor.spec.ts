@@ -22,6 +22,13 @@ const TICKET_NO = /BSS-\d+-\d+/;
 const ticketRow = (page: Page, ticketNo: string) =>
   page.getByRole("row").filter({ hasText: ticketNo });
 
+/**
+ * An open ticket's age in its list row — the one on screen: the row also
+ * carries a phone summary with its own copy, hidden from md up.
+ */
+const openAge = (page: Page, ticketNo: string) =>
+  ticketRow(page, ticketNo).locator('[title^="Open for"]').filter({ visible: true });
+
 /** The value of one of the ticket page's read-only fields ("Engineer", "Client"…). */
 const field = (page: Page, label: string) =>
   page.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd");
@@ -47,7 +54,7 @@ test.describe("supervisor", () => {
     await expect(page.getByRole("columnheader", { name: /^(sort by )?age$/i })).toBeVisible();
     for (const ticketNo of SEEDED_TICKETS) await expect(ticketRow(page, ticketNo)).toBeVisible();
     // An open ticket counts up from when it was raised; a closed one says how long it took.
-    await expect(ticketRow(page, "BSS-2606-1002").locator('[title^="Open for"]')).toHaveText(
+    await expect(openAge(page, "BSS-2606-1002")).toHaveText(
       /^(<1m|\d+m|\d+h( \d+m)?|\d+d( \d+h)?)$/,
     );
     await expect(ticketRow(page, "BSS-2606-1001")).toContainText(/closed (in|the same day)/i);
@@ -109,7 +116,7 @@ test.describe("supervisor", () => {
     // Back in the list, with its age and its new engineer.
     await page.goto(`/tickets?q=${ticketNo}`);
     await expect(ticketRow(page, ticketNo)).toContainText("Vineeth Nair");
-    await expect(ticketRow(page, ticketNo).locator('[title^="Open for"]')).toBeVisible();
+    await expect(openAge(page, ticketNo)).toBeVisible();
 
     // Closed: the timer stops and says how long it took (and Vineeth's list is
     // left as it was).

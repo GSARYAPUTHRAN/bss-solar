@@ -47,7 +47,8 @@ export function ProjectTicketsSection({
     <Section
       title="Service Tickets"
       actions={
-        <Button size="sm" asChild>
+        // A 40px tap target on a phone, where coordinators raise them.
+        <Button size="sm" className="h-10 md:h-7" asChild>
           <Link href={newHref}>
             <Plus className="mr-2 h-4 w-4" /> {office ? "New Ticket" : "Raise a ticket"}
           </Link>

@@ -90,6 +90,11 @@ describe("ProjectTicketsSection — the sale's coordinators", () => {
     expect(screen.queryByText(formatCurrency(1500))).not.toBeInTheDocument();
   });
 
+  it("gives Raise a ticket a 40px tap target on a phone", () => {
+    render(<ProjectTicketsSection projectId="p1" tickets={[]} viewer="coordinator" now={NOW} />);
+    expect(screen.getByRole("link", { name: /raise a ticket/i })).toHaveClass("h-10", "md:h-7");
+  });
+
   it("tells them how to ask for a visit when there are none", () => {
     render(<ProjectTicketsSection projectId="p1" tickets={[]} viewer="coordinator" now={NOW} />);
     expect(screen.getByText("No service tickets yet")).toBeInTheDocument();

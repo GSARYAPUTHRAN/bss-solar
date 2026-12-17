@@ -117,6 +117,19 @@ describe("who raises what", () => {
     expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute("href", "/projects/p1");
   });
 
+  it("a coordinator's form is sized for a phone: 40px pickers and buttons", async () => {
+    as("coordinator");
+    render(await NewTicketPage({ searchParams: Promise.resolve({ project_id: "p1" }) }));
+    for (const picker of [/project \/ site/i, /ticket type/i]) {
+      expect(screen.getByRole("combobox", { name: picker })).toHaveClass(
+        "data-[size=default]:h-10",
+        "md:data-[size=default]:h-8",
+      );
+    }
+    expect(screen.getByRole("link", { name: "Cancel" })).toHaveClass("h-10", "md:h-8");
+    expect(screen.getByRole("button", { name: "Raise ticket" })).toHaveClass("h-10", "md:h-8");
+  });
+
   it("a coordinator with no clients yet cannot raise one", async () => {
     as("coordinator");
     vi.mocked(ticketsRepository.projectOptions).mockResolvedValue([]);
