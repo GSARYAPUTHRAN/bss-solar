@@ -29,7 +29,8 @@
 --
 -- engineer_tickets(): the same site, plant brands, commissioning, plan, site
 -- kind, map pin, search keys and installer, appended (DROP + CREATE + grants
--- in this transaction: the return type grows).
+-- in this transaction: the return type grows). Like ticket_select, the
+-- assigned tickets are returned only while the caller works as an engineer.
 --
 -- ticket_site_history(ticket): the other visits to a ticket's site, newest
 -- first, last 10 — for whoever may read that ticket. No charges.
@@ -420,7 +421,10 @@ grant select on public.ticket_site_options to authenticated;
 -- the BSS project's or the service-only plant's. Engineers get NO table access
 -- to work_orders / projects / service_plants, so contract values, payments and
 -- coordinator incentives never reach them. Filterable, orderable and paginated
--- by PostgREST like a view. Columns are only ever appended.
+-- by PostgREST like a view. Columns are only ever appended. The tickets are
+-- the caller's only while they work as an engineer (ticket_select's rule): a
+-- coordinator who also holds the engineer's role sees none here until they
+-- switch.
 drop function if exists public.engineer_tickets();
 create function public.engineer_tickets()
 returns table (
@@ -480,7 +484,7 @@ language sql stable security definer set search_path = public as $$
   left join projects p on p.id = t.project_id
   left join work_orders wo on wo.id = p.work_order_id
   left join service_plants sp on sp.id = t.service_plant_id
-  where t.assigned_to = auth.uid();
+  where t.assigned_to = auth.uid() and (select is_service_engineer());
 $$;
 revoke execute on function public.engineer_tickets() from public, anon;
 grant execute on function public.engineer_tickets() to authenticated, service_role;
