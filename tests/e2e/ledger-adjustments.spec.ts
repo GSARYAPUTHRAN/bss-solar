@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { ACCOUNTS, signIn } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 import { expectNothingClipped } from "./support/layout";
 import { REFUNDED_OVERPAYMENT, WRITTEN_OFF_SHORTFALL } from "./support/seed-sales";
 
@@ -160,6 +161,7 @@ test("the office writes off a shortfall, refunds money and records the fee it pa
   await page.getByRole("option", { name: "UPI" }).click();
   await page.getByLabel(/advance received on/i).fill("2025-02-04");
   await page.getByLabel(/advance reference/i).fill("UPI 5500112233");
+  await fillFeasibilityDate(page);
   await page.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(page, "Work order created.");
 

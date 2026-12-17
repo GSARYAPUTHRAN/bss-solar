@@ -1,6 +1,7 @@
 import { test, expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { ACCOUNTS, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 import { REFUNDED_OVERPAYMENT, WRITTEN_OFF_SHORTFALL } from "./support/seed-sales";
 
 /**
@@ -58,6 +59,7 @@ async function approvedProjectOfRahul(browser: Browser, client: string): Promise
   await rahul.getByLabel(/client name/i).fill(client);
   await rahul.getByLabel(/plant capacity/i).fill("3kW");
   await rahul.getByLabel(/total cost/i).fill("180000");
+  await fillFeasibilityDate(rahul);
   await rahul.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(rahul, "Work order created.");
   await rahul.context().close();

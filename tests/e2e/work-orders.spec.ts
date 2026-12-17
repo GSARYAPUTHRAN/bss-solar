@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { ACCOUNTS, signIn, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 
 test("a coordinator can create a work order and see it listed", async ({
   page,
@@ -14,6 +15,7 @@ test("a coordinator can create a work order and see it listed", async ({
   await page.getByLabel(/client name/i).fill(client);
   await page.getByLabel(/plant capacity/i).fill("5kW");
   await page.getByLabel(/total cost/i).fill("300000");
+  await fillFeasibilityDate(page);
   await page.getByRole("button", { name: /create|save|submit/i }).click();
 
   await expect(page).toHaveURL(/\/work-orders/);
@@ -32,6 +34,7 @@ test("the office's coordinator filter finds a sale where that person is only a p
   await admin.getByLabel(/client name/i).fill(client);
   await admin.getByLabel(/plant capacity/i).fill("5kW");
   await admin.getByLabel(/total cost/i).fill("300000");
+  await fillFeasibilityDate(admin);
   const team = admin.getByRole("group", { name: "Coordinators" });
   await expect(team).toContainText("BSS Admin (me)");
   for (const person of ["Rahul Menon", "Priya Suresh"]) {
@@ -121,6 +124,7 @@ test("how the advance was paid needs an advance to describe", async ({ page }) =
   await page.getByLabel(/client name/i).fill(client);
   await page.getByLabel(/plant capacity/i).fill("5kW");
   await page.getByLabel(/total cost/i).fill("300000");
+  await fillFeasibilityDate(page);
   await page.getByRole("combobox", { name: /advance method/i }).click();
   await page.getByRole("option", { name: "UPI" }).click();
 

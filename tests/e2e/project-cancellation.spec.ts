@@ -1,6 +1,7 @@
 import { test, expect, type Browser, type Page } from "@playwright/test";
 import { ACCOUNTS, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 
 /**
  * Cancelled and refunded projects: the office records it with remarks, the
@@ -25,6 +26,7 @@ async function createApprovedProject(browser: Browser, name: string): Promise<st
   await rahul.getByLabel(/plant capacity/i).fill("3kW");
   await rahul.getByLabel(/total cost/i).fill("180000");
   await rahul.getByLabel(/advance collected/i).fill("20000");
+  await fillFeasibilityDate(rahul);
   await rahul.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(rahul, "Work order created.");
   await rahul.context().close();

@@ -1,5 +1,6 @@
 import { test, expect, type Browser, type Page } from "@playwright/test";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 
 const ADMIN = { email: "admin@bsssolar.test", password: "Admin@12345" };
 const COORD = { email: "coord@bsssolar.test", password: "Coord@12345" };
@@ -36,6 +37,7 @@ test("a coordinator's new work order reaches the office bell, and mark all read 
   await coordinator.getByLabel(/client name/i).fill(client);
   await coordinator.getByLabel(/plant capacity/i).fill("3kW");
   await coordinator.getByLabel(/total cost/i).fill("180000");
+  await fillFeasibilityDate(coordinator);
   await coordinator.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(coordinator, "Work order created.");
 

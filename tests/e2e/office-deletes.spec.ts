@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { ACCOUNTS, signIn, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 
 /**
  * The office deletes (Admin and Super Admin — DELETE_ROLES / can_delete()): a
@@ -41,6 +42,7 @@ async function createSale(
   await page.getByLabel(/client name/i).fill(client);
   await page.getByLabel(/plant capacity/i).fill("5kW");
   await page.getByLabel(/total cost/i).fill("300000");
+  await fillFeasibilityDate(page);
   if (forRahul) {
     const team = page.getByRole("group", { name: "Coordinators" });
     await team.getByRole("button", { name: "Add coordinator" }).click();

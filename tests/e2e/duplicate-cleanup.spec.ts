@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { ACCOUNTS, signIn } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 import {
   expectNoSidewaysScroll,
   expectNothingClipped,
@@ -36,6 +37,7 @@ async function enterCopy(
   await page.getByLabel(/total cost/i).fill(copy.total);
   await page.getByLabel(/order date/i).fill(copy.orderDate);
   if (copy.consumer) await page.getByLabel(/kseb consumer number/i).fill(copy.consumer);
+  await fillFeasibilityDate(page);
   await page.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(page, "Work order created.");
 }
