@@ -24,6 +24,12 @@ const UA = {
   windowsFirefox: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:127.0) Gecko/20100101 Firefox/127.0",
   linuxChrome:
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+  androidWebView:
+    "Mozilla/5.0 (Linux; Android 14; SM-A146B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.0.0 Mobile Safari/537.36",
+  iphoneInstagram:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 340.0.0.22.109",
+  androidFacebook:
+    "Mozilla/5.0 (Linux; Android 14; SM-A146B; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.0.0 Mobile Safari/537.36 [FBAN/EMA;FBLC/en_GB;FBAV/400.0.0.0;]",
 };
 
 describe("installPlatform", () => {
@@ -40,6 +46,9 @@ describe("installPlatform", () => {
     ["windowsEdge", 0, "desktop"],
     ["windowsFirefox", 0, "firefox-desktop"],
     ["linuxChrome", 0, "desktop"],
+    ["androidWebView", 5, "in-app"],
+    ["iphoneInstagram", 5, "in-app"],
+    ["androidFacebook", 5, "in-app"],
   ])("%s → %s", (name, touchPoints, expected) => {
     expect(installPlatform(UA[name], touchPoints)).toBe(expected);
   });
@@ -50,7 +59,7 @@ describe("installPlatform", () => {
 });
 
 describe("installHelp", () => {
-  it.each<InstallPlatform>(["ios", "android", "mac-safari", "firefox-desktop", "desktop"])(
+  it.each<InstallPlatform>(["in-app", "ios", "android", "mac-safari", "firefox-desktop", "desktop"])(
     "gives %s at least one step",
     (platform) => {
       expect(installHelp(platform, "app.bss-solar.com").steps.length).toBeGreaterThan(0);
@@ -59,6 +68,22 @@ describe("installHelp", () => {
 
   it("tells iPhone users to use Share → Add to Home Screen", () => {
     expect(installHelp("ios", "x").steps.join(" ")).toMatch(/Share.*Add to Home Screen/);
+  });
+
+  it("sends an in-app browser (WhatsApp, Facebook, Instagram) to a real browser first", () => {
+    const help = installHelp("in-app", "x");
+    expect(help.steps[0]).toMatch(/Open in browser/);
+    expect(help.note).toMatch(/cannot be installed/);
+  });
+
+  it("covers Samsung Internet and Edge on Android, not only Chrome", () => {
+    const steps = installHelp("android", "x").steps.join(" ");
+    expect(steps).toMatch(/Samsung Internet/);
+    expect(steps).toMatch(/Edge/);
+  });
+
+  it("does not tie the iPhone Share button to one place on screen", () => {
+    expect(installHelp("ios", "x").steps[0]).toMatch(/iPad.*top right/);
   });
 
   it("names this site when Firefox cannot install it", () => {

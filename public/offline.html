@@ -106,5 +106,34 @@
       <p>BSS Ops needs an internet connection. Check your mobile data or Wi-Fi, then try again.</p>
       <button type="button" onclick="location.reload()">Try again</button>
     </main>
+    <script>
+      // Chrome reloads its own error page when the connection returns; so does this one.
+      addEventListener("online", function () {
+        location.reload();
+      });
+      // A brief drop (moving between Wi-Fi and mobile data) leaves the phone
+      // "online", so no event fires: retry a few times, a little later each
+      // time, and at most 3 times a minute per tab so a real outage cannot loop.
+      (function () {
+        if (!navigator.onLine) return;
+        var key = "bss-offline-retries";
+        var state = { n: 0, t: 0 };
+        try {
+          state = JSON.parse(sessionStorage.getItem(key) || "") || state;
+        } catch (e) {}
+        if (Date.now() - state.t > 60000) state.n = 0;
+        if (state.n >= 3) return;
+        state.n += 1;
+        state.t = Date.now();
+        try {
+          sessionStorage.setItem(key, JSON.stringify(state));
+        } catch (e) {
+          return; // Without a counter there is no safe limit: leave it to "Try again".
+        }
+        setTimeout(function () {
+          location.reload();
+        }, 2000 * state.n);
+      })();
+    </script>
   </body>
 </html>

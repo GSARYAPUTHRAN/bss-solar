@@ -144,14 +144,22 @@ function loadWorker(windows: FakeWindow[] = [], options: WorkerOptions = {}) {
    */
   async function dispatchFetch(request: Partial<Request>, preloadResponse?: Promise<unknown>) {
     let answer: Promise<Response> | undefined;
+    const background: Promise<unknown>[] = [];
     handlers.fetch({
       request,
       preloadResponse: preloadResponse ?? Promise.resolve(undefined),
       respondWith: (p: Promise<Response>) => {
         answer = p;
       },
+      waitUntil: (p: Promise<unknown>) => {
+        background.push(p);
+      },
     });
-    return answer ? { handled: true, response: await answer } : { handled: false };
+    if (!answer) return { handled: false };
+    const response = await answer;
+    // Let whatever the worker keeps doing after answering (waitUntil) finish.
+    await Promise.all(background);
+    return { handled: true, response };
   }
 
   return {
@@ -177,7 +185,7 @@ describe("service worker: installing and the offline page", () => {
     await sw.dispatch("install");
     expect(sw.skipWaiting).toHaveBeenCalled();
     expect(sw.fetch).toHaveBeenCalledWith("/offline.html", { cache: "reload" });
-    expect(await sw.caches.match("/offline.html", { cacheName: "bss-offline-v1" })).toBeDefined();
+    expect(await sw.caches.match("/offline.html", { cacheName: "bss-offline-v2" })).toBeDefined();
   });
 
   it("still installs when the offline page cannot be fetched (push must keep working)", async () => {
@@ -188,7 +196,7 @@ describe("service worker: installing and the offline page", () => {
     });
     await expect(sw.dispatch("install")).resolves.toBeUndefined();
     expect(sw.skipWaiting).toHaveBeenCalled();
-    expect(sw.caches.store.get("bss-offline-v1")?.size ?? 0).toBe(0);
+    expect(sw.caches.store.get("bss-offline-v2")?.size ?? 0).toBe(0);
   });
 
   it.each([
@@ -200,20 +208,56 @@ describe("service worker: installing and the offline page", () => {
   ])("never caches %s as the offline page", async (_what, answer) => {
     const sw = loadWorker([], { fetch: async () => answer() });
     await sw.dispatch("install");
-    expect(sw.caches.store.get("bss-offline-v1")?.size ?? 0).toBe(0);
+    expect(sw.caches.store.get("bss-offline-v2")?.size ?? 0).toBe(0);
   });
 
   it("turns on navigation preload, drops older offline caches only, and takes control", async () => {
     const caches = fakeCaches({
       "bss-offline-v0": { "/offline.html": OFFLINE_PAGE() },
-      "bss-offline-v1": { "/offline.html": OFFLINE_PAGE() },
+      "bss-offline-v2": { "/offline.html": OFFLINE_PAGE() },
       "someone-elses-cache": {},
     });
     const sw = loadWorker([], { caches });
     await sw.dispatch("activate");
     expect(sw.navigationPreload.enable).toHaveBeenCalled();
-    expect([...caches.store.keys()].sort()).toEqual(["bss-offline-v1", "someone-elses-cache"]);
+    expect([...caches.store.keys()].sort()).toEqual(["bss-offline-v2", "someone-elses-cache"]);
     expect(sw.claim).toHaveBeenCalled();
+  });
+
+  it("keeps an older copy when this version's page could not be cached yet", async () => {
+    const caches = fakeCaches({ "bss-offline-v0": { "/offline.html": OFFLINE_PAGE() } });
+    const sw = loadWorker([], { caches });
+    await sw.dispatch("activate");
+    expect([...caches.store.keys()]).toContain("bss-offline-v0");
+  });
+
+  it("caches the offline page on the next page load when installing could not", async () => {
+    let online = false;
+    const caches = fakeCaches({ "bss-offline-v0": { "/offline.html": OFFLINE_PAGE() } });
+    const sw = loadWorker([], {
+      caches,
+      fetch: async (input) => {
+        if (!online) throw new TypeError("Failed to fetch");
+        return input === "/offline.html" ? OFFLINE_PAGE() : new Response("live page");
+      },
+    });
+    await sw.dispatch("install");
+    expect(await caches.match("/offline.html", { cacheName: "bss-offline-v2" })).toBeUndefined();
+
+    online = true;
+    const { response } = await sw.dispatchFetch(PAGE);
+    expect(await response!.text()).toBe("live page");
+    expect(await caches.match("/offline.html", { cacheName: "bss-offline-v2" })).toBeDefined();
+    // With the new copy in place, the old one goes.
+    expect([...caches.store.keys()]).toEqual(["bss-offline-v2"]);
+  });
+
+  it("does not fetch the offline page again once it is cached", async () => {
+    const caches = fakeCaches({ "bss-offline-v2": { "/offline.html": OFFLINE_PAGE() } });
+    const sw = loadWorker([], { caches, fetch: async () => new Response("live page") });
+    await sw.dispatchFetch(PAGE);
+    expect(sw.fetch).toHaveBeenCalledTimes(1);
+    expect(sw.fetch).not.toHaveBeenCalledWith("/offline.html", expect.anything());
   });
 
   it("activates in a browser without navigation preload", async () => {
@@ -225,7 +269,7 @@ describe("service worker: installing and the offline page", () => {
 
 describe("service worker: fetch", () => {
   it("loads pages from the network, never from a cache", async () => {
-    const caches = fakeCaches({ "bss-offline-v1": { "/offline.html": OFFLINE_PAGE() } });
+    const caches = fakeCaches({ "bss-offline-v2": { "/offline.html": OFFLINE_PAGE() } });
     const sw = loadWorker([], { caches, fetch: async () => new Response("live page") });
     const { handled, response } = await sw.dispatchFetch(PAGE);
     expect(handled).toBe(true);
@@ -237,11 +281,12 @@ describe("service worker: fetch", () => {
     const sw = loadWorker();
     const { response } = await sw.dispatchFetch(PAGE, Promise.resolve(new Response("preloaded")));
     expect(await response!.text()).toBe("preloaded");
-    expect(sw.fetch).not.toHaveBeenCalled();
+    // The page is not fetched twice (only the offline page, which was not cached yet).
+    expect(sw.fetch).not.toHaveBeenCalledWith(PAGE);
   });
 
   it("shows the offline page when a page cannot be loaded at all", async () => {
-    const caches = fakeCaches({ "bss-offline-v1": { "/offline.html": OFFLINE_PAGE() } });
+    const caches = fakeCaches({ "bss-offline-v2": { "/offline.html": OFFLINE_PAGE() } });
     const sw = loadWorker([], {
       caches,
       fetch: async () => {
@@ -253,7 +298,7 @@ describe("service worker: fetch", () => {
   });
 
   it("also falls back when the preload itself fails", async () => {
-    const caches = fakeCaches({ "bss-offline-v1": { "/offline.html": OFFLINE_PAGE() } });
+    const caches = fakeCaches({ "bss-offline-v2": { "/offline.html": OFFLINE_PAGE() } });
     const sw = loadWorker([], { caches });
     const { response } = await sw.dispatchFetch(
       PAGE,

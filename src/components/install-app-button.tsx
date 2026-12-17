@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -38,8 +38,9 @@ export interface InstallPromptStore {
 
 /**
  * Keeps the browser's install offer. Chromium fires `beforeinstallprompt` once
- * the page qualifies; keeping the event (and calling preventDefault, which
- * stops Android's own mini-banner) lets the button show the real prompt later.
+ * the page qualifies; keeping the event lets the button show the real prompt
+ * later. Android's own mini-banner is held back (preventDefault) only while a
+ * button is on screen to replace it — once signed in, Chrome's own UI stays.
  */
 export function createInstallPromptStore(win: Window): InstallPromptStore {
   let offer: BeforeInstallPromptEvent | null = null;
@@ -48,7 +49,7 @@ export function createInstallPromptStore(win: Window): InstallPromptStore {
   const changed = () => listeners.forEach((listener) => listener());
 
   win.addEventListener("beforeinstallprompt", (event) => {
-    event.preventDefault();
+    if (listeners.size > 0) event.preventDefault();
     offer = event as BeforeInstallPromptEvent;
     changed();
   });
@@ -110,6 +111,7 @@ export function InstallAppButton({
     SERVER_STATE,
   );
   const [help, setHelp] = useState<InstallHelp | null>(null);
+  const iconRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
@@ -135,6 +137,7 @@ export function InstallAppButton({
   return (
     <>
       <Button
+        ref={iconRef}
         variant="ghost"
         size="icon"
         aria-label="Install the BSS Ops app"
@@ -147,12 +150,20 @@ export function InstallAppButton({
       </Button>
 
       <Dialog open={help !== null} onOpenChange={(open) => !open && setHelp(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent
+          className="sm:max-w-md"
+          // Back to the icon: the dialog was opened from a click handler, so
+          // Radix has no trigger element to return focus to.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            iconRef.current?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Install BSS Ops</DialogTitle>
             <DialogDescription>
-              Get BSS Ops on your phone or computer. It opens like any other app, full screen,
-              straight to the sign-in page.
+              Get BSS Ops on your phone or computer, with your other apps. It opens in its own
+              window, without the browser around it.
             </DialogDescription>
           </DialogHeader>
           {help && (

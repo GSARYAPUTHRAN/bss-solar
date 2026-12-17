@@ -50,7 +50,7 @@ test("the service worker registers on the sign-in page and shows the offline pag
   // The offline page was cached when the worker installed.
   await expect
     .poll(() =>
-      page.evaluate(async () => Boolean(await caches.match("/offline.html", { cacheName: "bss-offline-v1" }))),
+      page.evaluate(async () => Boolean(await caches.match("/offline.html", { cacheName: "bss-offline-v2" }))),
     )
     .toBe(true);
 
@@ -58,9 +58,10 @@ test("the service worker registers on the sign-in page and shows the offline pag
   await page.reload();
   await expect(page.getByRole("heading", { name: /you.re offline/i })).toBeVisible();
 
-  // Back online, "Try again" loads the real page.
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+
+  // Back online, the page reloads by itself (as Chrome's own error page does).
   await context.setOffline(false);
-  await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
 });
 
