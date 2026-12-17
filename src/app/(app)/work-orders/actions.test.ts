@@ -729,6 +729,50 @@ describe("updateWorkOrder", () => {
       );
     });
 
+    it("terms that settle a commissioned plant make its documents due — the office and the whole sale hear", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
+      workOrders.byId.mockResolvedValue({
+        ...approved,
+        feasibility_date: FEASIBILITY,
+        coordinators: [RAHUL_ON_SALE, PRIYA_ON_SALE],
+        project: liveProject({ is_completed: true, documents_handed_over_on: null }),
+      });
+      // ₹80,000 due; a ₹2,30,000 total leaves nothing.
+      await expect(
+        updateWorkOrder(form({ ...BODY, id: "wo-1", total_cost: "230000" })),
+      ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+      expect(notified("project.documents_ready")).toEqual([
+        {
+          type: "project.documents_ready",
+          actorId: ADMIN.id,
+          coordinatorIds: [RAHUL, PRIYA],
+          projectId: "proj-1",
+          clientName: "Meera Nair",
+          planType: "solar",
+        },
+      ]);
+    });
+
+    it("says nothing when the terms leave money due, before commissioning, or once handed over", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
+      const cases = [
+        { project: liveProject({ is_completed: true }), total: "240000" },
+        { project: liveProject(), total: "230000" },
+        {
+          project: liveProject({ is_completed: true, documents_handed_over_on: "2026-10-01" }),
+          total: "230000",
+        },
+        { project: liveProject({ is_completed: true, cancellation: "cancelled" }), total: "230000" },
+      ];
+      for (const { project, total } of cases) {
+        workOrders.byId.mockResolvedValue({ ...approved, feasibility_date: FEASIBILITY, project });
+        await expect(
+          updateWorkOrder(form({ ...BODY, id: "wo-1", total_cost: total })),
+        ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+      }
+      expect(notified("project.documents_ready")).toEqual([]);
+    });
+
     it("refuses terms that would overpay the contract against the ledger", async () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
       // 1,50,000 advance + 2,00,000 ledger against a 3,10,000 contract.
