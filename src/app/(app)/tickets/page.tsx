@@ -130,7 +130,7 @@ async function CoordinatorTickets({ searchParams }: { searchParams: SearchParams
     <Page>
       <PageHeader
         title="Service Tickets"
-        description="Service visits for your clients. Raise a ticket when a client reports a problem — the service desk assigns an engineer and you are told of every update."
+        description="Service visits for your clients. Raise a ticket when a client reports a problem — the service desk assigns an engineer, and you are notified as the ticket moves and when the engineer's findings are recorded."
       >
         <Button asChild>
           <Link href="/tickets/new">

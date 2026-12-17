@@ -97,7 +97,8 @@ export type TicketUpdateReason = "rescheduled" | "cancelled" | "reopened" | "sta
 /**
  * How a ticket moved, as the supervisors and the client's coordinators hear it
  * (`ticket.progress`): an engineer put on it, a visit date set or moved, work
- * started, done, called off or reopened.
+ * started, done, called off or reopened, or the engineer's findings (defects
+ * found, action taken) recorded on the service sheet.
  */
 export type TicketProgressChange =
   | "assigned"
@@ -106,7 +107,8 @@ export type TicketProgressChange =
   | "in_progress"
   | "completed"
   | "cancelled"
-  | "reopened";
+  | "reopened"
+  | "findings";
 
 export type NotificationEvent = Actor &
   (
@@ -496,6 +498,10 @@ function ticketProgressTitle(event: TicketProgressEvent): string {
       return `${subject} was cancelled`;
     case "reopened":
       return `${subject} was reopened`;
+    case "findings":
+      return event.ticketNo
+        ? `${event.ticketNo}: the engineer's findings are recorded`
+        : "The engineer's findings are recorded on a service ticket";
   }
 }
 

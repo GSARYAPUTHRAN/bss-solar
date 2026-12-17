@@ -32,7 +32,7 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
     they **share** with other coordinators (enforced by RLS). In **Service Tickets** they see
     their clients' tickets (no charges) and **raise a ticket** for one of their clients —
     open and unassigned until the service desk assigns an engineer; they are notified as it
-    moves, but cannot edit, reassign or close it.
+    moves and when the engineer's findings are recorded, but cannot edit, reassign or close it.
   - `supervisor` (the service desk) — runs **Service Tickets** like the office: sees every
     ticket, raises them with an engineer and a date, assigns, reschedules, edits the service
     sheet and changes status, and reads the **Service report**. Not delete; no sales, money,
@@ -156,8 +156,9 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   and PCs (new work order, approval, payment recorded, ticket raised / assigned / rescheduled /
   started / completed, feasibility expiring or expired, incentive set or paid, being added to
   a sale, a project cancelled, refunded or reinstated, its documents ready to hand over or
-  handed over). Supervisors and the client's
-  coordinators hear how each service ticket moves. Being taken off a sale appears in the bell and the
+  handed over). Supervisors and the client's coordinators hear how each service ticket
+  moves — assigned, scheduled or moved, started, completed, cancelled or reopened — and when
+  the engineer's findings are recorded. Being taken off a sale appears in the bell and the
   inbox only — it sends no push. Each person gets only what concerns them — every
   coordinator on a shared sale, never someone who is not on it. On iPhone, push works once
   the app is added to the Home Screen (Safari → Share → *Add to Home Screen*, iOS 16.4+).

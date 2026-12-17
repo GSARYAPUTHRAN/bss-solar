@@ -216,7 +216,10 @@ export async function updateTicket(formData: FormData) {
   const id = text(formData.get("id"));
   const formPath = `/tickets/${id}/edit`;
 
-  const before = await ticketsRepository.summary(id);
+  const [before, findingsBefore] = await Promise.all([
+    ticketsRepository.summary(id),
+    ticketsRepository.findings(id),
+  ]);
   if (!before) redirect(withFlash("/tickets", NOT_FOUND, "error"));
 
   const rawStatus = formData.get("status");
@@ -248,6 +251,10 @@ export async function updateTicket(formData: FormData) {
   const serviceCharge = dec(formData.get("service_charge")) ?? 0;
   const costOfSpares = dec(formData.get("cost_of_spares")) ?? 0;
   const amcCharge = dec(formData.get("amc_charge")) ?? 0;
+  const findings = {
+    defectsFound: str(formData.get("defects_found")),
+    actionTaken: str(formData.get("action_taken")),
+  };
 
   const { error } = await ticketsRepository.update(id, {
     ticket_type: enumValue<TicketType>(formData.get("ticket_type"), "routine_6m"),
@@ -282,8 +289,8 @@ export async function updateTicket(formData: FormData) {
     battery_water_level: str(formData.get("battery_water_level")),
 
     nature_of_complaint: str(formData.get("nature_of_complaint")),
-    defects_found: str(formData.get("defects_found")),
-    action_taken: str(formData.get("action_taken")),
+    defects_found: findings.defectsFound,
+    action_taken: findings.actionTaken,
 
     service_charge: serviceCharge,
     cost_of_spares: costOfSpares,
@@ -304,6 +311,9 @@ export async function updateTicket(formData: FormData) {
     engineerId: assignedTo,
     previousStatus: before.status,
     previousScheduledDate: before.scheduled_date,
+    // The client's coordinators hear when the engineer's findings go on the
+    // sheet. Unread before, they are not compared (no news rather than false news).
+    ...(findingsBefore ? { findings: { before: findingsBefore, after: findings } } : {}),
   };
   notify(
     ...ticketUpdateEvents(update),

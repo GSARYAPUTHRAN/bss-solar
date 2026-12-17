@@ -12,6 +12,7 @@ import {
 import {
   UNASSIGNED_ENGINEER_FILTER,
   isTicketStatus,
+  type TicketFindings,
 } from "@/lib/domain/ticket-workflow";
 import type {
   EngineerTicketRow,
@@ -383,6 +384,20 @@ export const ticketsRepository = {
       .eq("id", id)
       .maybeSingle();
     return (data as TicketSummary | null) ?? null;
+  },
+
+  /**
+   * The engineer's findings on a ticket's service sheet — defects found and
+   * action taken — as the service desk reads them; null when it cannot be read.
+   */
+  async findings(id: string): Promise<TicketFindings | null> {
+    const supabase = await createClient();
+    const { data } = await supabase
+      .from("service_tickets")
+      .select("defects_found, action_taken")
+      .eq("id", id)
+      .maybeSingle();
+    return data ? { defectsFound: data.defects_found, actionTaken: data.action_taken } : null;
   },
 
   async listByProject(projectId: string): Promise<ServiceTicket[]> {

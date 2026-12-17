@@ -299,6 +299,7 @@ const VARIANTS: NotificationEvent[] = [
   { ...EVENTS["ticket.progress"], change: "completed", ticketNo: null },
   { ...EVENTS["ticket.progress"], change: "cancelled" },
   { ...EVENTS["ticket.progress"], change: "reopened" },
+  { ...EVENTS["ticket.progress"], change: "findings" },
   { ...EVENTS["feasibility.expiring"], daysLeft: 1, threshold: 1 },
   { ...EVENTS["feasibility.expiring"], daysLeft: 0, threshold: 0 },
   // A pending work order: no project yet.
@@ -1142,6 +1143,13 @@ describe("describe — content per type", () => {
     expect(message({ change: "completed" }).title).toBe("ST-2026-0001 was completed");
     expect(message({ change: "cancelled" }).title).toBe("ST-2026-0001 was cancelled");
     expect(message({ change: "reopened" }).title).toBe("ST-2026-0001 was reopened");
+    expect(message({ change: "findings" })).toMatchObject({
+      title: "ST-2026-0001: the engineer's findings are recorded",
+      body: "Anil Kumar · by Shyam",
+    });
+    expect(message({ change: "findings", ticketNo: null }).title).toBe(
+      "The engineer's findings are recorded on a service ticket",
+    );
   });
 
   // `ticketNo` is nullable (a fresh insert may not have its number yet), so

@@ -21,6 +21,7 @@ vi.mock("@/server/data", () => ({
   profilesRepository: { byId: vi.fn() },
   ticketsRepository: {
     summary: vi.fn(),
+    findings: vi.fn(),
     engineerTicket: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
@@ -102,6 +103,7 @@ beforeEach(() => {
     full_name: "Anil",
   } as Profile);
   tickets.summary.mockResolvedValue(summary());
+  tickets.findings.mockResolvedValue({ defectsFound: null, actionTaken: null });
   tickets.create.mockResolvedValue({ id: "t9", error: null });
   tickets.update.mockResolvedValue({ error: null });
   tickets.setStatus.mockResolvedValue({ error: null });
@@ -289,10 +291,85 @@ describe("updateTicket — the service desk", () => {
   });
 
   it("looks the sale's coordinators up only when there is news for them", async () => {
+    await expect(
+      updateTicket(sheet({ nature_of_complaint: "Inverter shows a fault light", sys_make: "X" })),
+    ).rejects.toThrow(/flash=/);
+    expect(tickets.coordinatorIdsFor).not.toHaveBeenCalled();
+    expect(announced()).toEqual([]);
+  });
+});
+
+describe("updateTicket — the engineer's findings", () => {
+  const FINDINGS = {
+    type: "ticket.progress",
+    actorId: "admin-1",
+    actorName: "BSS Office",
+    ticketId: "t1",
+    ticketNo: "BSS-2610-1001",
+    clientName: "Anand Kumar",
+    coordinatorIds: ["coord-1", "coord-2"],
+    change: "findings",
+    engineerName: "Suresh",
+    scheduledDate: "2026-10-12",
+  };
+
+  it("tells the supervisors and the client's coordinators when they are first recorded — once per save", async () => {
+    await expect(
+      updateTicket(
+        sheet({ defects_found: "Loose MC4 connector", action_taken: "Re-crimped and tightened" }),
+      ),
+    ).rejects.toThrow(/flash=/);
+    expect(announced()).toEqual([FINDINGS]);
+  });
+
+  it("and when they change, on a completed ticket too", async () => {
+    tickets.summary.mockResolvedValue(summary({ status: "completed" }));
+    tickets.findings.mockResolvedValue({
+      defectsFound: "Loose MC4 connector",
+      actionTaken: null,
+    });
+    await expect(
+      updateTicket(
+        sheet({
+          status: "completed",
+          defects_found: "Loose MC4 connector",
+          action_taken: "Re-crimped",
+        }),
+      ),
+    ).rejects.toThrow(/flash=/);
+    expect(announcedOf("ticket.progress")).toEqual([FINDINGS]);
+  });
+
+  it("says nothing when they are saved unchanged, or cleared", async () => {
+    tickets.findings.mockResolvedValue({ defectsFound: "Loose MC4 connector", actionTaken: "Re-crimped" });
+    await expect(
+      updateTicket(
+        sheet({ defects_found: " Loose MC4 connector ", action_taken: "Re-crimped" }),
+      ),
+    ).rejects.toThrow(/flash=/);
+    await expect(updateTicket(sheet({ defects_found: "", action_taken: "" }))).rejects.toThrow(
+      /flash=/,
+    );
+    expect(announced()).toEqual([]);
+  });
+
+  it("a bigger change in the same save is the one told", async () => {
+    await expect(
+      updateTicket(
+        sheet({ status: "completed", service_date: "2026-10-12", defects_found: "Dust on panels" }),
+      ),
+    ).rejects.toThrow(/flash=/);
+    expect(announcedOf("ticket.progress").map((e) => e.type === "ticket.progress" && e.change)).toEqual([
+      "completed",
+    ]);
+  });
+
+  it("tells nothing of them when the sheet as it was could not be read", async () => {
+    tickets.findings.mockResolvedValue(null);
     await expect(updateTicket(sheet({ defects_found: "Loose MC4 connector" }))).rejects.toThrow(
       /flash=/,
     );
-    expect(tickets.coordinatorIdsFor).not.toHaveBeenCalled();
+    expect(announced()).toEqual([]);
   });
 });
 
@@ -359,9 +436,15 @@ describe("updateTicket — telling the engineer who holds it", () => {
   });
 
   it("says nothing when only the service sheet's details changed", async () => {
-    await save({ defects_found: "Loose MC4 connector" });
+    await save({ battery_voltage: "12.6", amc_charge: "1500" });
     expect(tickets.update).toHaveBeenCalled();
     expect(announced()).toEqual([]);
+  });
+
+  it("does not tell the engineer of the findings they found (the desk and the sale hear)", async () => {
+    await save({ defects_found: "Loose MC4 connector" });
+    expect(announcedOf("ticket.updated")).toEqual([]);
+    expect(announced().map((e) => e.type)).toEqual(["ticket.progress"]);
   });
 });
 
