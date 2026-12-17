@@ -2,16 +2,17 @@ import { createClient } from "@/lib/supabase/server";
 import { RANGE_NOT_SATISFIABLE } from "@/lib/pagination";
 import type { ServiceEngineerRef, ServiceTicketFact } from "@/lib/domain/service-report";
 import type { TicketStatus, TicketType } from "@/lib/types";
-import { oneToOne } from "./embeds";
 
 /**
  * Data access for the Services report: every service ticket (with its
- * customer and assignee names) and every service engineer. It fetches and maps
- * types only — the counting lives in lib/domain/service-report.ts.
+ * customer, assignee and the plant's brands) and every service engineer. It
+ * fetches and maps types only — the counting lives in
+ * lib/domain/service-report.ts.
  *
- * Runs as the signed-in admin (the page is office only), who reads every
- * ticket. A failed read throws: a report with some tickets missing would show
- * wrong numbers as if they were right.
+ * Runs as the signed-in office user or supervisor, who read every ticket
+ * through `service_tickets_list` (a definer view: supervisors cannot read the
+ * sales tables the names and brands come from). A failed read throws: a report
+ * with some tickets missing would show wrong numbers as if they were right.
  *
  * Imported by path, not through `index.ts`: only the Services report uses it.
  */
@@ -19,15 +20,10 @@ import { oneToOne } from "./embeds";
 /** PostgREST answers at most this many rows per request (`max_rows`). */
 export const PAGE_SIZE = 1000;
 
-/** Only what the report reads; the customer comes through the project's sale. */
-const TICKET_COLUMNS = `id, ticket_no, ticket_type, status, assigned_to, scheduled_date,
-  service_date, total, created_at, updated_at,
-  project:projects!service_tickets_project_id_fkey(
-    work_order:work_orders!projects_work_order_id_fkey(client_name)
-  ),
-  assignee:profiles!service_tickets_assigned_to_fkey(full_name)`;
-
-type Embed<T> = T | T[] | null;
+/** Only what the report reads. */
+const TICKET_COLUMNS = `id, ticket_no, ticket_type, status, assigned_to, assignee_name,
+  scheduled_date, service_date, total, created_at, updated_at,
+  project_id, client_name, panel_brand, inverter_brand`;
 
 interface TicketRow {
   id: string;
@@ -35,13 +31,16 @@ interface TicketRow {
   ticket_type: TicketType;
   status: TicketStatus;
   assigned_to: string | null;
+  assignee_name: string | null;
   scheduled_date: string | null;
   service_date: string | null;
   total: number | string | null;
   created_at: string;
   updated_at: string;
-  project: Embed<{ work_order: Embed<{ client_name: string | null }> }>;
-  assignee: Embed<{ full_name: string | null }>;
+  project_id: string | null;
+  client_name: string | null;
+  panel_brand: string | null;
+  inverter_brand: string | null;
 }
 
 interface PageReply<T> {
@@ -80,15 +79,17 @@ function amount(value: number | string | null): number | null {
 }
 
 export function toTicketFact(row: TicketRow): ServiceTicketFact {
-  const workOrder = oneToOne(oneToOne(row.project)?.work_order);
   return {
     id: row.id,
     ticketNo: row.ticket_no,
     ticketType: row.ticket_type,
     status: row.status,
     engineerId: row.assigned_to,
-    engineerName: oneToOne(row.assignee)?.full_name ?? null,
-    clientName: workOrder?.client_name ?? null,
+    engineerName: row.assignee_name,
+    clientName: row.client_name,
+    projectId: row.project_id,
+    panelBrand: row.panel_brand,
+    inverterBrand: row.inverter_brand,
     scheduledDate: row.scheduled_date,
     serviceDate: row.service_date,
     total: amount(row.total),
@@ -103,7 +104,7 @@ export const serviceReportRepository = {
     const supabase = await createClient();
     const rows = await fetchAllPages<TicketRow>("service tickets", async (from, to) => {
       const { data, error } = await supabase
-        .from("service_tickets")
+        .from("service_tickets_list")
         .select(TICKET_COLUMNS)
         .order("id", { ascending: true })
         .range(from, to);

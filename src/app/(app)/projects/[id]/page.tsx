@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FastForward, PackageCheck, Pencil } from "lucide-react";
 import { requireWorkOrderRole } from "@/lib/auth";
-import { projectsRepository, ticketsRepository } from "@/server/data";
+import { equipmentRepository, projectsRepository, ticketsRepository } from "@/server/data";
 import { paymentsRepository } from "@/server/data/payments.repository";
 import { advanceProject, deleteProject } from "../actions";
 import { FormError, Page, PageHeader, Section } from "@/components/layout";
@@ -18,9 +18,12 @@ import {
 } from "@/components/status-badges";
 import { ProjectPaymentsSection } from "@/components/payments/project-payments-section";
 import { CoordinatorIncentivesSection } from "@/components/projects/coordinator-incentives-section";
+import { DocumentsHandoverSection } from "@/components/projects/documents-handover-section";
 import { KsebFeasibilitySection } from "@/components/projects/kseb-feasibility-section";
 import { MilestoneTimeline } from "@/components/projects/milestone-timeline";
 import { OwnIncentiveSection } from "@/components/projects/own-incentive-section";
+import { CommissionDialog } from "@/components/projects/plant-equipment-dialogs";
+import { PlantEquipmentSection } from "@/components/projects/plant-equipment-section";
 import { ProjectClientDetails } from "@/components/projects/project-client-details";
 import { ProjectSettingsForm } from "@/components/projects/project-settings-form";
 import {
@@ -32,8 +35,23 @@ import {
   type SummaryIncentive,
 } from "@/components/projects/project-summary-card";
 import { ProjectTicketsSection } from "@/components/projects/project-tickets-section";
+import { ClientUpdateCallout } from "@/components/whatsapp/whatsapp-buttons";
+import { WhatsAppClientMenu } from "@/components/whatsapp/whatsapp-client-menu";
 import { DeleteSaleButton } from "@/components/work-orders/delete-sale-button";
+import {
+  clientUpdate,
+  clientUpdateLinks,
+  clientUpdates,
+  isClientUpdateKey,
+  type ClientUpdateFacts,
+} from "@/lib/domain/client-updates";
 import { isSaleCoordinator } from "@/lib/domain/coordinators";
+import { documentsHandover } from "@/lib/domain/documents-handover";
+import {
+  brandSuggestions,
+  commissioningBrandsRefusal,
+  type RecordedBrand,
+} from "@/lib/domain/equipment";
 import { feasibilityStatus } from "@/lib/domain/kseb";
 import {
   ledgerTotals,
@@ -46,19 +64,21 @@ import {
   saleIncentives,
   unpaidIncentives,
 } from "@/lib/domain/project-settings";
+import { stageLabel } from "@/lib/domain/plan";
 import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
-import { formatDate, todayISO } from "@/lib/format";
+import { daysInStage } from "@/lib/domain/stage-clock";
+import { formatDate, nowEpochMs, todayISO } from "@/lib/format";
 
 export default async function ProjectDetailPage({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; wa?: string | string[] }>;
 }) {
   const profile = await requireWorkOrderRole();
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, wa } = await searchParams;
   const isOffice = isOfficeRole(profile.role);
   // Deleters (DELETE_ROLES): the project, the whole sale, ledger entries, incentives.
   const canDelete = canDeleteRole(profile.role);
@@ -71,9 +91,18 @@ export default async function ProjectDetailPage({
   const isMember = isSaleCoordinator(project, profile.id);
   const canSeeTickets = isOffice || isMember;
 
-  const [ledger, tickets] = await Promise.all([
+  const [ledger, tickets, recordedBrands] = await Promise.all([
     paymentsRepository.listForWorkOrder(project.work_order_id),
     canSeeTickets ? ticketsRepository.listByProject(project.id) : Promise.resolve([]),
+    // The brand suggestions are the office's (it records them): every brand on
+    // record, so the one already in use is picked. A convenience the page
+    // opens without.
+    isOffice
+      ? equipmentRepository.brands().catch((failure: unknown): RecordedBrand[] => {
+          console.error("[project] recorded brands unavailable:", failure);
+          return [];
+        })
+      : Promise.resolve([]),
   ]);
 
   const today = todayISO();
@@ -104,6 +133,33 @@ export default async function ProjectDetailPage({
 
   const canEditWorkOrder = isOffice || isMember;
 
+  const stageDays = daysInStage({
+    stageEnteredAt: project.stage_entered_at,
+    isCompleted: project.is_completed,
+    cancelled,
+    today,
+  });
+  const equipment = { panel_brand: project.panel_brand, inverter_brand: project.inverter_brand };
+  const brandsMissing = commissioningBrandsRefusal(plan, equipment) !== null;
+  const brandOptions = {
+    panel: brandSuggestions("panel", recordedBrands),
+    inverter: brandSuggestions("inverter", recordedBrands),
+  };
+  // Only the last step left: completing it commissions the plant, so a solar
+  // plant's "Complete Next Milestone" asks for the brands first. So it does
+  // with every step done but the plant not commissioned (a commissioning that
+  // stopped after its last step was saved): the dialog finishes it.
+  const openSteps = milestones.filter((m) => m.status !== "completed");
+  const commissioningStep = openSteps.length === 0 ? milestones.at(-1) : openSteps[0];
+  const commissionsNext =
+    !custom && !project.is_completed && openSteps.length <= 1 && commissioningStep !== undefined;
+  const handover = documentsHandover({
+    isCompleted: project.is_completed,
+    cancellation: project.cancellation,
+    balanceDue: payment.balanceDue,
+    handedOverOn: project.documents_handed_over_on,
+  });
+
   // The incentive the viewer may see: the whole sale's to the office, their own
   // to a coordinator (the repository only loads what RLS allows anyway).
   const sale = saleIncentives(project.coordinators);
@@ -120,13 +176,35 @@ export default async function ProjectDetailPage({
       ? { view: "own", amount: own?.amount ?? null, paid: own?.paid ?? 0 }
       : undefined;
 
+  // WhatsApp updates for the customer (free click-to-chat): the office and the
+  // sale's coordinators. The menu offers what fits the project now; after the
+  // office records news (`?wa=`), a callout offers that message.
+  const updateFacts: ClientUpdateFacts = {
+    clientName: wo?.client_name ?? "",
+    plan,
+    capacity: wo?.plant_capacity ?? null,
+    startedAt: project.started_at,
+    isCompleted: project.is_completed,
+    completedAt: project.completed_at,
+    cancellation: project.cancellation,
+    documentsHandedOverOn: project.documents_handed_over_on,
+    milestones,
+  };
+  const canMessageClient = isOffice || isMember;
+  const whatsapp = clientUpdateLinks(
+    wo?.client_phone,
+    canMessageClient ? clientUpdates(updateFacts) : [],
+  );
+  const nudge =
+    canMessageClient && isClientUpdateKey(wa) ? clientUpdate(updateFacts, wa) : null;
+  const nudgeLink = nudge ? clientUpdateLinks(wo?.client_phone, [nudge]).links[0] : undefined;
+
   const clockImpact =
     cancelled && !custom
       ? reinstateClockImpact({
           feasibilityDate: project.feasibility_date,
           completedAt: project.completed_at,
           isCompleted: project.is_completed,
-          cancelledOn: project.cancelled_on,
           today,
         })
       : null;
@@ -143,6 +221,7 @@ export default async function ProjectDetailPage({
         <CancellationBadge cancellation={project.cancellation} />
         {/* A custom plan has no feasibility clock to be "not set". */}
         {!custom && <FeasibilityBadge status={feasibility} />}
+        <WhatsAppClientMenu links={whatsapp.links} unavailable={whatsapp.unavailable} />
         {canEditWorkOrder && (
           <Button variant="outline" className="h-10 md:h-8" asChild>
             <Link href={`/work-orders/${project.work_order_id}/edit`}>
@@ -153,6 +232,14 @@ export default async function ProjectDetailPage({
       </PageHeader>
 
       <FormError message={error} />
+
+      {nudgeLink && (
+        <ClientUpdateCallout
+          clientName={wo?.client_name ?? "the client"}
+          link={nudgeLink}
+          dismissHref={`/projects/${project.id}`}
+        />
+      )}
 
       {!isOffice && <ClosedProjectBanner project={project} />}
 
@@ -168,7 +255,18 @@ export default async function ProjectDetailPage({
             isOffice ? `/work-orders/${project.work_order_id}#coordinators` : undefined
           }
         >
-          {isOffice && !project.is_completed && !cancelled && (
+          {isOffice && !project.is_completed && !cancelled && commissionsNext && commissioningStep && (
+            <div className="pt-2">
+              <CommissionDialog
+                projectId={project.id}
+                stepLabel={stageLabel(commissioningStep.stage, plan)}
+                stepDone={openSteps.length === 0}
+                equipment={equipment}
+                suggestions={brandOptions}
+              />
+            </div>
+          )}
+          {isOffice && !project.is_completed && !cancelled && !commissionsNext && (
             <form action={advanceProject} className="pt-2">
               <input type="hidden" name="project_id" value={project.id} />
               <SubmitButton variant="outline" className="w-full" loadingText="Updating…">
@@ -232,9 +330,33 @@ export default async function ProjectDetailPage({
             plan={plan}
             canEdit={isOffice && !cancelled}
             feasibilityCaptured={Boolean(project.feasibility_date)}
+            stageDays={stageDays}
+            brandsMissing={brandsMissing && !project.is_completed}
           />
         </Section>
       </div>
+
+      {(isOffice || isMember) && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <PlantEquipmentSection
+            projectId={project.id}
+            equipment={equipment}
+            plan={plan}
+            isCompleted={project.is_completed}
+            canEdit={isOffice}
+            suggestions={isOffice ? brandOptions : undefined}
+          />
+          <DocumentsHandoverSection
+            projectId={project.id}
+            handover={handover}
+            plan={plan}
+            handedOverByName={project.documents_handed_over_by_name}
+            note={project.documents_note}
+            canEdit={isOffice}
+            today={today}
+          />
+        </div>
+      )}
 
       {isOffice && (
         <div className="grid gap-4 md:grid-cols-2">
@@ -295,7 +417,8 @@ export default async function ProjectDetailPage({
         <ProjectTicketsSection
           projectId={project.id}
           tickets={tickets}
-          readOnly={!isOffice}
+          viewer={isOffice ? "office" : "coordinator"}
+          now={nowEpochMs()}
         />
       )}
     </Page>

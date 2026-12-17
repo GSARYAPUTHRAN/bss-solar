@@ -11,8 +11,9 @@ import { fail } from "@/lib/result";
  * Run one of the project actions that answer with a result (cancel/refund,
  * reinstate, a coordinator's incentive and its instalments) from a form.
  *
- *   - success: the action's message is toasted, then `onSaved` runs (a dialog
- *     closes);
+ *   - success: the action's message is toasted, then `onSaved` runs with what
+ *     the action answered (a dialog closes; the page may offer a WhatsApp
+ *     update);
  *   - refusal: the message comes back as `error`, for the form to show next to
  *     what was typed;
  *   - a request that never completed (offline, dropped mobile data) is shown the
@@ -23,9 +24,11 @@ import { fail } from "@/lib/result";
  * React resets a form after every action-prop submission, which would wipe what
  * the person typed when the server refuses it.
  */
+export type ProjectActionSaved = Extract<NonNullable<ProjectFormState>, { ok: true }>["data"];
+
 export function useProjectAction(
   action: (prev: ProjectFormState, formData: FormData) => Promise<ProjectFormState>,
-  onSaved?: () => void,
+  onSaved?: (saved: ProjectActionSaved) => void,
 ) {
   const [state, dispatch, pending] = useActionState(
     async (prev: ProjectFormState, formData: FormData): Promise<ProjectFormState> => {
@@ -38,7 +41,7 @@ export function useProjectAction(
       }
       if (result?.ok) {
         toast.success(result.data.message);
-        onSaved?.();
+        onSaved?.(result.data);
       }
       return result;
     },

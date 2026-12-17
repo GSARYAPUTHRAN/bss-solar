@@ -1,20 +1,26 @@
-import type { TicketStatus, UserRole } from "@/lib/types";
-import type { NotificationEvent, TicketUpdateReason } from "./notifications";
+import type { TicketStatus, TicketType, UserRole } from "@/lib/types";
+import type {
+  NotificationEvent,
+  TicketProgressChange,
+  TicketUpdateReason,
+} from "./notifications";
 import { diffDays, isIsoDate } from "./dates";
-import { isOfficeRole, isServiceEngineerRole } from "./role";
+import { canManageTickets, isOfficeRole, isServiceEngineerRole } from "./role";
 import { TICKET_STATUS } from "./status";
 
 /**
  * How a service ticket moves, and who may move it.
  *
  *   open ──► scheduled ──► in_progress ──► completed
- *     └──────────┴──────────────┴─────────► cancelled   (office only)
+ *     └──────────┴──────────────┴─────────► cancelled   (office / supervisors)
  *
  * Service engineers work only the forward path: they start work and mark it
- * done. The office keeps full control (any status, via the service sheet).
- * The database enforces the same boundary for engineers (guard_service_ticket),
- * so these rules decide what the UI offers and the action accepts — the
- * trigger is the backstop.
+ * done. The office and supervisors (TICKET_MANAGER_ROLES) keep full control
+ * (any status, via the service sheet or the quick buttons). Coordinators raise
+ * requests for their clients and read their tickets, but never move them.
+ * The database enforces the same boundary (guard_service_ticket and the RLS
+ * policies), so these rules decide what the UI offers and the action accepts —
+ * the trigger is the backstop.
  */
 
 /** Statuses that still need an engineer's attention. */
@@ -81,9 +87,9 @@ export function statusChangeError(
   to: TicketStatus,
 ): string | null {
   if (from === to) return "The ticket already has that status.";
-  if (isOfficeRole(role)) return null;
+  if (canManageTickets(role)) return null;
   if (!isServiceEngineerRole(role)) {
-    return "Only service engineers and the office can update tickets.";
+    return "Only service engineers, supervisors and the office can update tickets.";
   }
   if (engineerActions(from).some((action) => action.to === to)) return null;
   return isActiveTicket(from)
@@ -136,10 +142,35 @@ export interface TicketAssignment {
   engineerId: string | null;
 }
 
-/** An office edit of an existing ticket: the assignment plus where it stood before. */
+/** What the engineer found and did, as the service sheet records it. */
+export interface TicketFindings {
+  defectsFound: string | null;
+  actionTaken: string | null;
+}
+
+/** An edit of an existing ticket: the assignment plus where it stood before. */
 export interface TicketUpdate extends TicketAssignment {
   previousStatus: TicketStatus;
   previousScheduledDate: string | null;
+  /**
+   * The engineer's findings before and after an edit of the service sheet;
+   * absent for a status move, which never touches them.
+   */
+  findings?: { before: TicketFindings; after: TicketFindings };
+}
+
+/**
+ * Whether an edit recorded the engineer's findings or changed them: defects
+ * found or the action taken is on the sheet now and reads differently from
+ * before. Clearing them is not news.
+ */
+export function findingsRecorded(findings: TicketUpdate["findings"]): boolean {
+  if (!findings) return false;
+  const tidy = (value: string | null) => value?.trim() || null;
+  return (["defectsFound", "actionTaken"] as const).some((field) => {
+    const after = tidy(findings.after[field]);
+    return after !== null && after !== tidy(findings.before[field]);
+  });
 }
 
 /**
@@ -217,6 +248,96 @@ export function ticketUpdateEvents(update: TicketUpdate): NotificationEvent[] {
       status: update.status,
       scheduledDate: update.scheduledDate,
       stillAssigned,
+    },
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// What the service desk and the client's coordinators hear
+// ---------------------------------------------------------------------------
+
+/**
+ * The `ticket.created` event for a ticket just raised: the supervisors and the
+ * coordinators of the client's sale always hear; the office too when someone
+ * outside it raised the ticket (a coordinator or a supervisor).
+ */
+export function ticketCreatedEvent(created: {
+  actor: { id: string; full_name: string; role: UserRole };
+  ticketId: string;
+  ticketNo: string | null;
+  clientName: string | null;
+  ticketType: TicketType;
+  coordinatorIds: readonly string[];
+}): NotificationEvent {
+  return {
+    type: "ticket.created",
+    actorId: created.actor.id,
+    actorName: created.actor.full_name,
+    ticketId: created.ticketId,
+    ticketNo: created.ticketNo,
+    clientName: created.clientName,
+    ticketType: created.ticketType,
+    coordinatorIds: [...created.coordinatorIds],
+    notifyOffice: !isOfficeRole(created.actor.role),
+  };
+}
+
+/**
+ * The one thing worth telling about an edit — one notice per save, however
+ * much changed — most important first: the ticket was closed (cancelled,
+ * completed) or reopened; an engineer was put on it; work started; a visit
+ * date was set or moved; the engineer's findings were recorded or changed
+ * (open or closed, the client's coordinators want to know what was found).
+ * Null when nothing the service desk follows changed — the complaint, the
+ * readings, the charges, a closed ticket's status.
+ */
+export function ticketProgressChange(update: TicketUpdate): TicketProgressChange | null {
+  const wasActive = isActiveTicket(update.previousStatus);
+  const isActive = isActiveTicket(update.status);
+  const findings = findingsRecorded(update.findings) ? ("findings" as const) : null;
+  if (!wasActive && !isActive) return findings;
+  if (update.status !== update.previousStatus) {
+    if (update.status === "cancelled") return "cancelled";
+    if (update.status === "completed") return "completed";
+    if (!wasActive) return "reopened";
+  }
+  if (update.engineerId && update.engineerId !== update.previousEngineerId) return "assigned";
+  if (update.status === "in_progress" && update.previousStatus !== "in_progress") {
+    return "in_progress";
+  }
+  if (update.scheduledDate && update.scheduledDate !== update.previousScheduledDate) {
+    return update.previousScheduledDate ? "rescheduled" : "scheduled";
+  }
+  return findings;
+}
+
+/**
+ * The `ticket.progress` event an edit or a status move warrants — to the
+ * supervisors and the coordinators of the client's sale, whoever made it (an
+ * engineer in the field, a supervisor, the office) — or none.
+ */
+export function ticketProgressEvents(
+  update: TicketUpdate & {
+    actorName: string;
+    coordinatorIds: readonly string[];
+    /** Who holds the ticket after the change. */
+    engineerName: string | null;
+  },
+): NotificationEvent[] {
+  const change = ticketProgressChange(update);
+  if (!change) return [];
+  return [
+    {
+      type: "ticket.progress",
+      actorId: update.actorId,
+      actorName: update.actorName,
+      ticketId: update.ticketId,
+      ticketNo: update.ticketNo,
+      clientName: update.clientName,
+      coordinatorIds: [...update.coordinatorIds],
+      change,
+      engineerName: update.engineerName,
+      scheduledDate: update.scheduledDate,
     },
   ];
 }

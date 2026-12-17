@@ -254,9 +254,14 @@ describe("what a member can read", () => {
 
   it("shows partners each other's profile, and nobody else's", async () => {
     await sharedSale();
+    // Every coordinator also sees the service engineers (who services their
+    // clients; profiles_select_engineers) — set aside here.
     const names = async (user: SeedUser) =>
       must(
-        await (await signedInAs(user)).from("profiles").select("id, full_name, phone"),
+        await (await signedInAs(user))
+          .from("profiles")
+          .select("id, full_name, phone")
+          .neq("role", "service_engineer"),
         "profiles",
       );
 

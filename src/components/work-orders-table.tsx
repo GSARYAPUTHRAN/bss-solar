@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   CancellationBadge,
+  FeasibilityBadge,
   FinancingBadge,
   PaymentBadge,
   PlanBadge,
@@ -18,6 +19,7 @@ import { PLAN_TYPE, PLAN_TYPES } from "@/lib/domain/plan";
 import { FINANCING, statusOptions } from "@/lib/domain/status";
 import { matchesCoordinator } from "@/lib/domain/project-list";
 import { paymentSummary } from "@/lib/domain/payment";
+import { workOrderListFeasibility } from "@/lib/domain/work-order-feasibility";
 import {
   isWorkOrderPaymentFilter,
   isWorkOrderStatusFilter,
@@ -156,18 +158,24 @@ export function WorkOrdersTable({
     {
       id: "status",
       header: "Status",
-      cell: (w) => (
-        <div className="flex flex-col items-start gap-1">
-          <WorkOrderStatusBadge status={w.status} />
-          {w.cancellation ? (
-            <CancellationBadge cancellation={w.cancellation} />
-          ) : (
-            w.status === "approved" && (
-              <PaymentBadge source={w} isCompleted={w.is_completed} />
-            )
-          )}
-        </div>
-      ),
+      cell: (w) => {
+        // The KSEB clock runs from the sale — pending ones included — until
+        // commissioning; the view says when it runs (null days left otherwise).
+        const feasibility = workOrderListFeasibility(w);
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <WorkOrderStatusBadge status={w.status} />
+            {w.cancellation ? (
+              <CancellationBadge cancellation={w.cancellation} />
+            ) : (
+              w.status === "approved" && (
+                <PaymentBadge source={w} isCompleted={w.is_completed} />
+              )
+            )}
+            {feasibility.daysLeft !== null && <FeasibilityBadge status={feasibility} />}
+          </div>
+        );
+      },
     },
   ];
 

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { feasibilityStatus } from "@/lib/domain/kseb";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
 import { KsebFeasibilitySection } from "./kseb-feasibility-section";
 import { IncentiveAmount } from "./incentive-badge";
 
@@ -49,8 +49,29 @@ describe("KsebFeasibilitySection", () => {
     expect(screen.getByText(/“Hybrid” has no kW figure/)).toBeInTheDocument();
   });
 
-  it("shows the running clock and what renewals have cost BSS", () => {
-    // 40 days in: second period, 20 days left, one ₹1,000 renewal.
+  it("shows the deadline and the days left, and no renewal cost", () => {
+    // Dated 25 days ago: the deadline is 5 days away.
+    const status = feasibilityStatus({ feasibilityDate: "2026-09-15", today: TODAY });
+    render(
+      <KsebFeasibilitySection
+        feasibility={status}
+        feasibilityDate="2026-09-15"
+        capacityKw={3}
+        capacityLabel="3kW"
+        ksebCollected={0}
+      />,
+    );
+    expect(valueOf("Deadline")).toBe(formatDate("2026-10-15"));
+    expect(valueOf("Days left")).toBe("5 days");
+    expect(screen.getByText("Expiring · 5 days left")).toBeInTheDocument();
+    expect(screen.queryByText("Renewals")).not.toBeInTheDocument();
+    expect(screen.queryByText(/extension cost/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/is not renewed — commission the plant before the deadline/)).toBeInTheDocument();
+    expect(screen.getByText(/the date comes with the work order/i)).toBeInTheDocument();
+  });
+
+  it("says how long ago a live project's feasibility expired", () => {
+    // Dated 40 days ago: the deadline passed 10 days ago.
     const status = feasibilityStatus({ feasibilityDate: "2026-08-31", today: TODAY });
     render(
       <KsebFeasibilitySection
@@ -61,10 +82,9 @@ describe("KsebFeasibilitySection", () => {
         ksebCollected={0}
       />,
     );
-    expect(valueOf("Days left")).toBe("20 days");
-    expect(valueOf("Renewals")).toBe("1");
-    expect(valueOf("BSS extension cost")).toBe(formatCurrency(1000));
-    expect(screen.getByText("Extended ×1")).toBeInTheDocument();
+    expect(valueOf("Deadline")).toBe(formatDate("2026-09-30"));
+    expect(valueOf("Days left")).toBe("Expired 10 days ago");
+    expect(screen.getByText("Expired 10 days ago", { selector: "span, div" })).toBeInTheDocument();
   });
 
   it("reads 'closed' once the plant is commissioned", () => {
@@ -125,9 +145,8 @@ describe("KsebFeasibilitySection — custom plan and cancellation", () => {
   });
 
   it.each(["cancelled", "refunded"] as const)(
-    "says where the clock stopped on a %s project, with the renewals BSS already bore",
+    "says the clock stopped on a %s project, with no renewal cost",
     (cancellation) => {
-      // Feasibility 2026-08-01, stopped 2026-09-15: 45 days, one renewal.
       const status = feasibilityStatus({
         feasibilityDate: "2026-08-01",
         cancelledOn: "2026-09-15",
@@ -145,8 +164,8 @@ describe("KsebFeasibilitySection — custom plan and cancellation", () => {
         />,
       );
       expect(valueOf("Days left")).toBe(`Stopped — project ${cancellation}`);
-      expect(valueOf("Renewals")).toBe("1");
-      expect(valueOf("BSS extension cost")).toBe(formatCurrency(1000));
+      expect(valueOf("Deadline")).toBe(formatDate("2026-08-31"));
+      expect(screen.queryByText("Renewals")).not.toBeInTheDocument();
     },
   );
 

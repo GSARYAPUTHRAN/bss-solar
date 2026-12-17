@@ -6,7 +6,19 @@
  * no such prompt, so the button explains the steps for that browser instead.
  */
 
-export type InstallPlatform = "ios" | "android" | "mac-safari" | "firefox-desktop" | "desktop";
+export type InstallPlatform =
+  | "in-app"
+  | "ios"
+  | "android"
+  | "mac-safari"
+  | "firefox-desktop"
+  | "desktop";
+
+/**
+ * Browsers built into another app (WhatsApp, Facebook, Instagram, LINE, an
+ * Android WebView): none of them can install a web app.
+ */
+const IN_APP_BROWSER = /FBAN|FBAV|Instagram|Line\/|; wv\)/i;
 
 /**
  * Which set of install steps fits this browser. `maxTouchPoints` tells an iPad
@@ -14,6 +26,7 @@ export type InstallPlatform = "ios" | "android" | "mac-safari" | "firefox-deskto
  */
 export function installPlatform(userAgent: string, maxTouchPoints = 0): InstallPlatform {
   const ua = userAgent;
+  if (IN_APP_BROWSER.test(ua)) return "in-app";
   if (/iPhone|iPad|iPod/i.test(ua)) return "ios";
   if (/Macintosh/i.test(ua) && maxTouchPoints > 1) return "ios";
   if (/Android/i.test(ua)) return "android";
@@ -33,10 +46,18 @@ export interface InstallHelp {
 /** The install steps for a platform. `host` names this site, e.g. app.bss-solar.com. */
 export function installHelp(platform: InstallPlatform, host: string): InstallHelp {
   switch (platform) {
+    case "in-app":
+      return {
+        steps: [
+          "Open the menu (⋮ or •••) and choose “Open in browser” — or “Open in Chrome” / “Open in Safari”.",
+          "In the browser, tap the install icon again.",
+        ],
+        note: "A page opened inside another app (WhatsApp, Facebook, Instagram) cannot be installed.",
+      };
     case "ios":
       return {
         steps: [
-          "Tap the Share button — the square with an arrow, at the bottom of Safari (in Chrome, at the top).",
+          "Tap the Share button (a square with an arrow). On iPhone it is at the bottom of Safari, or in the ••• menu; on iPad and in Chrome it is at the top right.",
           "Scroll down and tap “Add to Home Screen”.",
           "Tap “Add”. BSS Ops appears on your Home Screen with your other apps.",
         ],
@@ -44,10 +65,11 @@ export function installHelp(platform: InstallPlatform, host: string): InstallHel
     case "android":
       return {
         steps: [
-          "Open the browser menu (⋮) at the top right.",
-          "Tap “Install app” or “Add to Home screen”.",
-          "Tap “Install”. BSS Ops appears with your other apps.",
+          "Open the browser menu: ⋮ at the top right in Chrome, ≡ at the bottom right in Samsung Internet, … at the bottom in Edge.",
+          "Tap “Install app” or “Add to Home screen” (Samsung Internet: “Add page to” → “Home screen”).",
+          "Confirm. BSS Ops appears with your other apps.",
         ],
+        note: "Don’t see the option? Open this page in Chrome.",
       };
     case "mac-safari":
       return {

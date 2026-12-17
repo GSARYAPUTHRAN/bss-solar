@@ -43,7 +43,7 @@ export default async function TeamPage({
     <Page>
       <PageHeader
         title="Team Management"
-        description="Manage staff accounts and assign roles. Admins see all data; coordinators see only the sales they log or share; service engineers see only the tickets assigned to them."
+        description="Manage staff accounts and assign roles. Admins see all data; coordinators see only the sales they log or share; service engineers see only the tickets assigned to them; supervisors run every service ticket."
       >
         <Button asChild>
           <Link href="/team/new">
@@ -80,7 +80,7 @@ export default async function TeamPage({
           e-mail or password — a member created with a placeholder e-mail has no
           sign-in until you set a real one. Admins can edit the name and phone of
           anyone except the Super Admin, and the e-mail and password of
-          coordinators, service engineers and themselves; another admin&apos;s
+          coordinators, service engineers, supervisors and themselves; another admin&apos;s
           sign-in and the Super Admin&apos;s details are the Super Admin&apos;s
           alone to change.
         </p>
@@ -92,10 +92,17 @@ export default async function TeamPage({
           changes or the account is deleted.
         </p>
         <p>
+          <strong>Supervisors</strong> run the service desk: they see every
+          service ticket, raise and assign tickets, change any status and read the
+          services report — but never see work orders, projects or payments, and
+          cannot delete a ticket. A member who owns or shares sales cannot be made
+          a supervisor.
+        </p>
+        <p>
           <strong>Deleting</strong> team members, sales, projects and payments is
           for {deleteRolesLabel()} only, and cannot be undone.{" "}
           {canDeleteRole("admin") &&
-            "Admins can delete coordinators and service engineers; only the Super Admin can delete an admin. "}
+            "Admins can delete coordinators, service engineers and supervisors; only the Super Admin can delete an admin. "}
           Nobody can delete the Super Admin, and nobody can delete their own
           account.
         </p>

@@ -9,6 +9,7 @@ import {
   PlanBadge,
 } from "@/components/status-badges";
 import { SaleIncentiveLine } from "./incentive-badge";
+import { StageDaysChip } from "./stage-days";
 import { amount } from "@/lib/domain/payment";
 import { completionLabel } from "@/lib/domain/plan";
 import { listRowFeasibility, listRowProgress } from "@/lib/domain/project-list";
@@ -19,9 +20,10 @@ import type { ProjectListRow } from "@/lib/types";
 const CHIP = "text-[10px]";
 
 /**
- * A project on the kanban board. Flags only what needs attention: a project
- * that was cancelled or refunded, a custom plan, a feasibility that is about to
- * lapse or already costing BSS renewals, and a commissioned plant that is not
+ * A project on the kanban board. Flags only what needs attention: how long it
+ * has sat in its stage (amber from a week, red from two), a project that was
+ * cancelled or refunded, a custom plan, a feasibility that is about to expire
+ * or already has (KSEB never renews it), and a commissioned plant that is not
  * fully paid.
  *
  * The office (`showCoordinator`) sees everyone on the sale; a coordinator sees
@@ -40,7 +42,7 @@ export function ProjectBoardCard({
   const progress = listRowProgress(p);
   const feasibility = listRowFeasibility(p);
   const flagFeasibility =
-    feasibility.state === "expiring" || feasibility.state === "extended";
+    feasibility.state === "expiring" || feasibility.state === "expired";
   const team = teamNote(p, { id: viewerId, office: showCoordinator });
   const done = completionLabel(p.plan_type);
 
@@ -72,6 +74,7 @@ export function ProjectBoardCard({
           label={showCoordinator ? "Incentive" : "Your incentive"}
         />
         <div className="flex flex-wrap gap-1">
+          <StageDaysChip days={p.days_in_stage} className={CHIP} />
           <CancellationBadge cancellation={p.cancellation} />
           <PlanBadge plan={p.plan_type} />
           <FinancingBadge

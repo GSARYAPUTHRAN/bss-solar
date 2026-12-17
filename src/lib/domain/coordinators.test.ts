@@ -677,6 +677,7 @@ describe("coordinatorChangeEvents", () => {
       const [event] = coordinatorChangeEvents(input);
       return resolveRecipients(audienceFor(event), {
         officeIds: [ADMIN, "root"],
+        supervisorIds: ["sup-1"],
         actorId: event.actorId,
       }).sort();
     };
@@ -719,7 +720,7 @@ describe("coordinatorChangeEvents", () => {
       added: [],
       removed: [PRIYA],
     });
-    expect(audienceFor(event)).toEqual({ office: false, users: [PRIYA] });
+    expect(audienceFor(event)).toEqual({ office: false, supervisors: false, users: [PRIYA] });
   });
 
   it("words the copy for the people who read it", () => {

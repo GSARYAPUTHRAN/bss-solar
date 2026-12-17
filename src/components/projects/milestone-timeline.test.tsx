@@ -107,3 +107,95 @@ describe("MilestoneTimeline", () => {
     expect(screen.getByText(/records today as the KSEB feasibility/i)).toBeInTheDocument();
   });
 });
+
+describe("MilestoneTimeline — days in stage", () => {
+  it("the current step says how long the project has been in it, toned by how long", () => {
+    render(
+      <MilestoneTimeline
+        projectId="p1"
+        milestones={SOLAR}
+        plan="solar"
+        canEdit={false}
+        feasibilityCaptured={false}
+        stageDays={15}
+      />,
+    );
+    const note = screen.getByText("In this stage for 15 days");
+    // On the first open step (KSEB Feasibility Clearance), not the last.
+    expect(note.closest("li")).toHaveTextContent("KSEB Feasibility Clearance");
+    expect(note.className).toMatch(/red/);
+    expect(screen.getAllByText(/in this stage/i)).toHaveLength(1);
+  });
+
+  it("a custom plan is waiting for its handover", () => {
+    render(
+      <MilestoneTimeline
+        projectId="p1"
+        milestones={HANDOVER}
+        plan="custom"
+        canEdit={false}
+        feasibilityCaptured={false}
+        stageDays={0}
+      />,
+    );
+    expect(screen.getByText("Waiting for handover · since today")).toBeInTheDocument();
+  });
+
+  it("says nothing without a count (commissioned, cancelled)", () => {
+    render(
+      <MilestoneTimeline
+        projectId="p1"
+        milestones={SOLAR}
+        plan="solar"
+        canEdit={false}
+        feasibilityCaptured={false}
+      />,
+    );
+    expect(screen.queryByText(/in this stage/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("MilestoneTimeline — brands before commissioning", () => {
+  const HINT = /record the panel and inverter brands under plant equipment/i;
+
+  it("the office is told on the last open step while a brand is missing", () => {
+    render(
+      <MilestoneTimeline
+        projectId="p1"
+        milestones={SOLAR}
+        plan="solar"
+        canEdit
+        feasibilityCaptured={false}
+        brandsMissing
+      />,
+    );
+    const hint = screen.getByText(HINT);
+    expect(hint.closest("li")).toHaveTextContent("Plant Commissioning");
+    expect(screen.getAllByText(HINT)).toHaveLength(1);
+  });
+
+  it("not once they are recorded, nor where nothing can be edited", () => {
+    const { unmount } = render(
+      <MilestoneTimeline
+        projectId="p1"
+        milestones={SOLAR}
+        plan="solar"
+        canEdit
+        feasibilityCaptured={false}
+      />,
+    );
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+    unmount();
+    render(
+      <MilestoneTimeline
+        projectId="p1"
+        milestones={SOLAR}
+        plan="solar"
+        canEdit={false}
+        feasibilityCaptured={false}
+        brandsMissing
+      />,
+    );
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+  });
+});

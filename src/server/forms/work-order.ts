@@ -14,6 +14,11 @@ import {
 } from "@/lib/domain/payment";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
 import { isPlanType, planLabelProblem } from "@/lib/domain/plan";
+import { parseFeasibilitySetting } from "@/lib/domain/project-settings";
+import {
+  FEASIBILITY_LOCKED_ERROR,
+  FEASIBILITY_REQUIRED_ERROR,
+} from "@/lib/domain/work-order-feasibility";
 import { fail, ok, type ActionResult } from "@/lib/result";
 import type { PlanType } from "@/lib/types";
 import type { WorkOrderPatch } from "@/server/data/work-orders.repository";
@@ -58,6 +63,19 @@ export interface WorkOrderFormOptions {
    */
   previousCapacity?: string | null;
   previousPlan?: PlanType | null;
+  /**
+   * A new solar order must carry its KSEB feasibility date (the clock starts
+   * with the sale), and so must a custom plan switched to solar on edit. An
+   * edit of a solar order may leave it blank.
+   */
+  requireFeasibilityDate?: boolean;
+  /** The date already stored (an edit): kept when the form does not post one. */
+  previousFeasibilityDate?: string | null;
+  /**
+   * The submitter may not change the stored date (`feasibilityDateLocked`): a
+   * posted date that differs from it refuses the whole edit.
+   */
+  feasibilityDateLocked?: boolean;
 }
 
 /** Money is rejected rather than silently coerced to 0. */
@@ -176,14 +194,41 @@ function parsePlan(
 }
 
 /**
+ * The KSEB feasibility date. A custom plan has none (whatever was posted). A
+ * posted date is a real day that has happened (today at the latest, IST); a
+ * blank one clears it; none posted keeps the stored one. Required for a new
+ * solar order (and one switched to solar); frozen when `feasibilityDateLocked`.
+ */
+function parseFeasibilityDate(
+  formData: FormData,
+  today: string,
+  plan: PlanType,
+  options: WorkOrderFormOptions,
+): ActionResult<string | null> {
+  const previous = options.previousFeasibilityDate ?? null;
+  const posted = formData.get("feasibility_date");
+  if (options.feasibilityDateLocked) {
+    // Switching a reviewed order to a custom plan would clear it, too.
+    const kept = plan === "custom" ? null : posted === null ? previous : text(posted) || null;
+    return kept === previous ? ok(previous) : fail(FEASIBILITY_LOCKED_ERROR);
+  }
+  if (plan === "custom") return ok(null);
+  const date = posted === null ? previous : text(posted) || null;
+  if (date === null && options.requireFeasibilityDate) return fail(FEASIBILITY_REQUIRED_ERROR);
+  return parseFeasibilitySetting(date, today);
+}
+
+/**
  * Read the shared work-order body (create + edit) from a submitted form.
  *
  * The plan label (`plant_capacity`) depends on the plan: a solar plant's
  * capacity must put a unit on its number ("3kW") because KSEB registration is
  * priced per kW from it; a custom plan describes what was sold, in words. A
  * bank name is only kept for a loan, so switching an order to self-financed
- * cannot leave a stale bank behind. `today` (IST) is the default order date.
- * With `lockedTerms`, the total cost, advance and advance details stay as stored.
+ * cannot leave a stale bank behind, and a KSEB feasibility date only for a solar
+ * plant. `today` (IST) is the default order date and the latest feasibility
+ * date. With `lockedTerms`, the total cost, advance and advance details stay as
+ * stored.
  */
 export function parseWorkOrderForm(
   formData: FormData,
@@ -222,6 +267,9 @@ export function parseWorkOrderForm(
     return fail("Choose how the customer is paying: self-financed or bank loan.");
   }
 
+  const feasibility = parseFeasibilityDate(formData, today, plan.data, options);
+  if (!feasibility.ok) return feasibility;
+
   return ok({
     client_name: clientName,
     client_phone: str(formData.get("client_phone")),
@@ -237,5 +285,6 @@ export function parseWorkOrderForm(
     kseb_section: str(formData.get("kseb_section")),
     financing_type: financing,
     loan_bank_name: financing === "loan" ? str(formData.get("loan_bank_name")) : null,
+    feasibility_date: feasibility.data,
   });
 }

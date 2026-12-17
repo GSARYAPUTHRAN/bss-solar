@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 import { ACCOUNTS, signIn, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 
 /**
  * The monthly management report (/reports): office only, a month picker that
@@ -56,6 +57,7 @@ test("the monthly report shows a new sale and its advance, on screen and in ever
     await page.getByLabel(/plant capacity/i).fill("5kW");
     await page.getByLabel(/total cost/i).fill("300000");
     await page.getByLabel(/advance collected/i).fill("25000");
+    await fillFeasibilityDate(page);
     await page.getByRole("button", { name: /create work order/i }).click();
     await expectFlash(page, /work order created/i);
   });

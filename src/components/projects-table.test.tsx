@@ -287,20 +287,80 @@ describe("ProjectsTable — columns", () => {
     expect(cellUnder("Plain", "Feasibility")).toHaveTextContent("Feasibility not set");
   });
 
-  it("keeps the renewal cost visible on a cancelled project whose clock ran", () => {
+  it("shows nothing once the project is cancelled — its deadline no longer counts", () => {
     renderTable([
       projectListRow({
         cancellation: "refunded",
         cancelled_on: "2026-09-20",
         feasibility_date: "2026-07-01",
-        feasibility_periods: 3,
-        feasibility_renewals: 2,
-        feasibility_valid_until: "2026-09-29",
+        feasibility_periods: 1,
+        feasibility_renewals: 0,
+        feasibility_valid_until: "2026-07-31",
         feasibility_days_left: null,
-        feasibility_extension_cost: 2000,
+        feasibility_extension_cost: 0,
       }),
     ]);
-    expect(cellUnder("Anand Kumar", "Feasibility")).toHaveTextContent("Closed · 2 renewals");
+    expect(cellUnder("Anand Kumar", "Feasibility")).toHaveTextContent(/^—$/);
+  });
+
+  it("says how long ago a live project's feasibility expired, and how long one has left", () => {
+    renderTable([
+      projectListRow({
+        client_name: "Late",
+        feasibility_date: "2026-07-01",
+        feasibility_periods: 1,
+        feasibility_renewals: 0,
+        feasibility_valid_until: "2026-07-31",
+        feasibility_days_left: -3,
+        feasibility_extension_cost: 0,
+      }),
+      projectListRow({
+        id: "2",
+        client_name: "Soon",
+        feasibility_date: "2026-07-01",
+        feasibility_periods: 1,
+        feasibility_renewals: 0,
+        feasibility_valid_until: "2026-07-31",
+        feasibility_days_left: 4,
+        feasibility_extension_cost: 0,
+      }),
+    ]);
+    expect(cellUnder("Late", "Feasibility")).toHaveTextContent("Expired 3 days ago");
+    expect(cellUnder("Soon", "Feasibility")).toHaveTextContent("Expiring · 4 days left");
+  });
+
+  it("filters to expired feasibility, offered beside expiring and not set (no renewals)", async () => {
+    const dated = (id: string, client_name: string, days: number | null, extra = {}) =>
+      projectListRow({
+        id,
+        client_name,
+        feasibility_date: "2026-07-01",
+        feasibility_valid_until: "2026-07-31",
+        feasibility_days_left: days,
+        ...extra,
+      });
+    renderTable([
+      dated("1", "Late", -3, { feasibility_expired: true }),
+      dated("2", "Soon", 4),
+      dated("3", "Done", null, { is_completed: true }),
+    ]);
+    const user = userEvent.setup();
+    await user.click(
+      screen.getAllByRole("combobox").find((c) => c.textContent === "Any feasibility")!,
+    );
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual([
+      "Any feasibility",
+      "Expiring (≤ 10 days)",
+      "Feasibility expired",
+      "Feasibility not set",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Feasibility expired" }));
+    expect(
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => within(r).getAllByRole("cell")[0].textContent),
+    ).toEqual([expect.stringContaining("Late")]);
   });
 
   it("says nothing is due on a cancelled project, whatever its ledger shows", () => {
@@ -524,6 +584,66 @@ describe("ProjectsTable — filters", () => {
     expect(screen.queryByText("Pending Sale")).toBeNull();
     expect(screen.queryByText("Paid Sale")).toBeNull();
     expect(screen.queryByText("No Incentive Sale")).toBeNull();
+  });
+});
+
+describe("ProjectsTable — days in stage", () => {
+  it("adds the days to a live project's stage, and has its own In stage column", () => {
+    renderTable([projectListRow({ client_name: "Stuck Sale", days_in_stage: 15 })], {
+      isAdmin: true,
+    });
+    expect(cellUnder("Stuck Sale", "Current Stage")).toHaveTextContent("· 15 days");
+    expect(cellUnder("Stuck Sale", "In stage")).toHaveTextContent("15 days");
+  });
+
+  it("says today on the day the stage was entered", () => {
+    renderTable([projectListRow({ client_name: "Fresh Sale", days_in_stage: 0 })]);
+    expect(cellUnder("Fresh Sale", "Current Stage")).toHaveTextContent("· today");
+    expect(cellUnder("Fresh Sale", "In stage")).toHaveTextContent("Today");
+  });
+
+  it("counts nothing once commissioned or cancelled", () => {
+    renderTable([
+      projectListRow({ client_name: "Done Sale", is_completed: true, days_in_stage: null }),
+    ]);
+    expect(cellUnder("Done Sale", "Current Stage")).not.toHaveTextContent("·");
+    expect(cellUnder("Done Sale", "In stage")).toHaveTextContent("—");
+  });
+
+  it("sorts by the days in stage, the closed projects at the short end", async () => {
+    const user = userEvent.setup();
+    renderTable(
+      [
+        projectListRow({ client_name: "Week", days_in_stage: 7 }),
+        projectListRow({ id: "2", client_name: "Closed", is_completed: true, days_in_stage: null }),
+        projectListRow({ id: "3", client_name: "Month", days_in_stage: 30 }),
+      ],
+      { isAdmin: true },
+    );
+    const order = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => within(r).getAllByRole("cell")[0].querySelector("span")?.textContent ?? "");
+
+    await user.click(screen.getByRole("button", { name: "In stage" }));
+    expect(order()).toEqual(["Closed", "Week", "Month"]);
+    await user.click(screen.getByRole("button", { name: "In stage" }));
+    expect(order()).toEqual(["Month", "Week", "Closed"]);
+  });
+});
+
+describe("ProjectsTable — documents filter", () => {
+  it("finds the commissioned, fully-paid projects still owed their documents", async () => {
+    renderTable([
+      projectListRow({ client_name: "Due Sale", is_completed: true, documents_pending: true }),
+      projectListRow({ id: "2", client_name: "Given Sale", is_completed: true, documents_pending: false }),
+      projectListRow({ id: "3", client_name: "Live Sale" }),
+    ]);
+    await pickFilter("Any documents", "Documents to hand over");
+    expect(screen.getByText("Due Sale")).toBeInTheDocument();
+    expect(screen.queryByText("Given Sale")).not.toBeInTheDocument();
+    expect(screen.queryByText("Live Sale")).not.toBeInTheDocument();
   });
 });
 

@@ -71,7 +71,9 @@ export function LoginShell({
           className,
         )}
       >
-        <div className="absolute right-3 top-3 flex items-center gap-1">
+        {/* z-10: above the form column, which would otherwise cover the bottom
+            of the 40px tap target on a short phone screen. */}
+        <div className="absolute right-3 top-3 z-10 flex items-center gap-1">
           <InstallAppButton />
           <ThemeToggle />
         </div>

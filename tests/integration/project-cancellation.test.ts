@@ -10,15 +10,15 @@ import {
 } from "./helpers";
 import { createFixtures, must, uniqueTag } from "./fixtures";
 import { addDays } from "@/lib/domain/dates";
-import { KSEB_FEES, feasibilityStatus } from "@/lib/domain/kseb";
 import { CANCELLATION_REMARKS_MAX } from "@/lib/domain/cancellation";
 
 /**
  * The office can mark a project cancelled or refunded, with remarks, and
  * reinstate it (migrations 20261022120100 / 20261022120200). The money ledger
  * is never rewritten; the project leaves "payment pending", and its KSEB
- * feasibility clock stops on the day it was cancelled. The same rules exist in
- * `lib/domain/kseb.ts`, so the two are pinned together here.
+ * feasibility stops being an alert. Since 2026-12-17 a feasibility is valid 30
+ * days from its date and never renewed, so there is no clock to stop and
+ * nothing to pay (feasibility.test.ts pins the view to `lib/domain/kseb.ts`).
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -72,7 +72,7 @@ async function listRow(projectId: string) {
     await svc
       .from("projects_list")
       .select(
-        "is_completed, completed_at, feasibility_date, cancellation, cancelled_on, cancellation_remarks, payment_pending, balance_due, feasibility_periods, feasibility_renewals, feasibility_valid_until, feasibility_days_left, feasibility_extension_cost",
+        "is_completed, completed_at, feasibility_date, cancellation, cancelled_on, cancellation_remarks, payment_pending, balance_due, feasibility_periods, feasibility_renewals, feasibility_valid_until, feasibility_days_left, feasibility_extension_cost, feasibility_expired",
       )
       .eq("id", projectId)
       .single(),
@@ -440,85 +440,71 @@ describe("what a cancelled project does to the money views", () => {
   });
 });
 
-describe("the feasibility clock of a cancelled project", () => {
-  /** What the view reports, in the shape the app's rules produce it. */
-  async function expectViewMatchesApp(projectId: string, today: string) {
-    const row = await listRow(projectId);
-    const app = feasibilityStatus({
-      feasibilityDate: row.feasibility_date,
-      completedAt: row.completed_at,
-      isCompleted: row.is_completed,
-      cancelledOn: row.cancelled_on,
-      isCancelled: row.cancellation !== null,
-      today,
+describe("the feasibility of a cancelled project", () => {
+  /**
+   * The no-renewal meanings of the previous build's columns: one period, no
+   * renewal, no cost, valid until date + 30 — whatever happened to the project.
+   */
+  function expectNoRenewal(
+    row: Awaited<ReturnType<typeof listRow>>,
+    feasibilityDate: string,
+  ) {
+    expect(row).toMatchObject({
+      feasibility_periods: 1,
+      feasibility_renewals: 0,
+      feasibility_valid_until: addDays(feasibilityDate, 30),
     });
-    expect({
-      periods: row.feasibility_periods,
-      renewals: row.feasibility_renewals ?? 0,
-      validUntil: row.feasibility_valid_until,
-      daysLeft: row.feasibility_days_left,
-      extensionCost: Number(row.feasibility_extension_cost),
-    }).toEqual({
-      periods: app.periods,
-      renewals: app.renewals,
-      validUntil: app.validUntil,
-      daysLeft: app.daysLeft,
-      extensionCost: app.extensionCost,
-    });
-    return { row, app };
+    expect(Number(row.feasibility_extension_cost)).toBe(0);
   }
 
-  it("stops on the day it was cancelled, and agrees with the app", async () => {
+  it("has no days left and never expires once cancelled", async () => {
     const today = await istToday();
-    // 70 days in; stopped 50 days in → a second period, one renewal — where
-    // the open clock would have been on a third, two renewals.
+    // 70 days after its date, cancelled 50 days in: long past the deadline,
+    // but a cancelled plant has nothing to commission.
+    const date = addDays(today, -70);
     const { projectId } = await project("Clock Frozen", {
-      feasibility_date: addDays(today, -70),
+      feasibility_date: date,
       cancellation: "cancelled",
       cancelled_on: addDays(today, -20),
     });
-    const { row, app } = await expectViewMatchesApp(projectId, today);
+    const row = await listRow(projectId);
+    expectNoRenewal(row, date);
     expect(row.feasibility_days_left).toBeNull();
-    expect(row.feasibility_renewals).toBe(1);
-    expect(Number(row.feasibility_extension_cost)).toBe(
-      KSEB_FEES.feasibilityRenewalFee,
-    );
-    expect(app.state).toBe("closed");
+    expect(row.feasibility_expired).toBe(false);
   });
 
-  it("stops at the earlier of commissioning and cancellation", async () => {
+  it("keeps the same deadline whether it was commissioned or cancelled first", async () => {
     const today = await istToday();
     const start = addDays(today, -100);
-    // Commissioned on day 40, cancelled on day 90: the clock stopped on day 40.
     const afterHandover = await project("Clock Commissioned First", {
       feasibility_date: start,
       completed_at: `${addDays(start, 40)}T06:30:00Z`,
       cancellation: "refunded",
       cancelled_on: addDays(start, 90),
     });
-    const a = await expectViewMatchesApp(afterHandover.projectId, today);
-    expect(a.row.feasibility_periods).toBe(2);
-
-    // Cancelled on day 20, commissioned (as recorded) on day 60: day 20 wins.
     const beforeHandover = await project("Clock Cancelled First", {
       feasibility_date: start,
       completed_at: `${addDays(start, 60)}T06:30:00Z`,
       cancellation: "cancelled",
       cancelled_on: addDays(start, 20),
     });
-    const b = await expectViewMatchesApp(beforeHandover.projectId, today);
-    expect(b.row.feasibility_periods).toBe(1);
-    expect(b.row.feasibility_extension_cost).toBe(0);
+    for (const { projectId } of [afterHandover, beforeHandover]) {
+      const row = await listRow(projectId);
+      expectNoRenewal(row, start);
+      expect(row.feasibility_days_left).toBeNull();
+      expect(row.feasibility_expired).toBe(false);
+    }
   });
 
-  it("is not an alert any more, and its renewal cost stays counted", async () => {
+  it("is not an alert any more, and costs nothing", async () => {
     const today = await istToday();
-    // Would be on its last day today if it were still running.
+    // On its last day today.
     const expiring = await project("Clock Expiring", {
       feasibility_date: addDays(today, -30),
     });
     const before = await listRow(expiring.projectId);
     expect(before.feasibility_days_left).toBe(0);
+    expect(before.feasibility_expired).toBe(false);
 
     const admin = await signedInAs(USERS.admin);
     await admin
@@ -528,96 +514,100 @@ describe("the feasibility clock of a cancelled project", () => {
     const after = await listRow(expiring.projectId);
     expect(after.feasibility_days_left).toBeNull();
 
-    // The dashboard no longer counts it as expiring, but still counts what
-    // BSS has paid in renewals on cancelled projects.
-    const renewed = await project("Clock Renewed", {
+    // Expired 15 days ago, then cancelled: not counted as expired either.
+    const lapsed = await project("Clock Lapsed", {
       feasibility_date: addDays(today, -45),
       cancellation: "cancelled",
       cancelled_on: today,
     });
+    expect((await listRow(lapsed.projectId)).feasibility_expired).toBe(false);
+
     const metrics = must(
       await admin.rpc("dashboard_metrics").single(),
       "dashboard_metrics",
     );
     const everyone = must(
-      await svc.from("projects_list").select("feasibility_extension_cost, feasibility_days_left"),
+      await svc
+        .from("projects_list")
+        .select("feasibility_extension_cost, feasibility_days_left, feasibility_expired"),
       "projects_list",
     );
-    expect(Number(metrics.feasibility_extension_cost)).toBe(
-      everyone.reduce((sum, r) => sum + Number(r.feasibility_extension_cost), 0),
-    );
+    expect(Number(metrics.feasibility_extension_cost)).toBe(0);
+    expect(everyone.every((r) => Number(r.feasibility_extension_cost) === 0)).toBe(true);
     expect(Number(metrics.feasibility_expiring)).toBe(
       everyone.filter(
-        (r) => r.feasibility_days_left !== null && r.feasibility_days_left <= 7,
+        (r) =>
+          r.feasibility_days_left !== null &&
+          r.feasibility_days_left >= 0 &&
+          r.feasibility_days_left <= 10,
       ).length,
     );
-    expect(
-      Number((await listRow(renewed.projectId)).feasibility_extension_cost),
-    ).toBe(KSEB_FEES.feasibilityRenewalFee);
+    expect(Number(metrics.feasibility_expired)).toBe(
+      everyone.filter((r) => r.feasibility_expired).length,
+    );
   });
 
-  it("restarts on reinstating: renewals are counted to today on the old date, or from a new one", async () => {
+  it("runs again on reinstating: from the old date, or from a new one", async () => {
     const today = await istToday();
-    // Cancelled on day 20 of a feasibility that began 100 days ago.
+    // Cancelled on day 20 of a feasibility dated 100 days ago.
+    const old = addDays(today, -100);
     const { projectId } = await project("Clock Reinstated", {
-      feasibility_date: addDays(today, -100),
+      feasibility_date: old,
       cancellation: "cancelled",
       cancelled_on: addDays(today, -80),
       cancellation_remarks: "Paused by the customer",
     });
-    const frozen = await listRow(projectId);
-    expect(frozen.feasibility_periods).toBe(1);
-    expect(Number(frozen.feasibility_extension_cost)).toBe(0);
+    expect((await listRow(projectId)).feasibility_days_left).toBeNull();
 
     const admin = await signedInAs(USERS.admin);
 
-    // Reinstated on the old date: the cancelled months count as renewals BSS
-    // paid — 100 days in is a fourth period, three renewals.
+    // Reinstated on the old date: it expired 70 days ago.
     await admin
       .from("projects")
       .update({ cancellation: null, cancelled_on: null })
       .eq("id", projectId);
-    const reopened = await expectViewMatchesApp(projectId, today);
-    expect(reopened.row.feasibility_periods).toBe(4);
-    expect(Number(reopened.row.feasibility_extension_cost)).toBe(
-      3 * KSEB_FEES.feasibilityRenewalFee,
-    );
-    expect(reopened.row.feasibility_days_left).toBe(20);
+    const reopened = await listRow(projectId);
+    expectNoRenewal(reopened, old);
+    expect(reopened.feasibility_days_left).toBe(-70);
+    expect(reopened.feasibility_expired).toBe(true);
     // The remarks stay as the note from the earlier cancellation.
     expect((await stored(projectId)).cancellation_remarks).toBe(
       "Paused by the customer",
     );
 
     // Cancel again, then reinstate WITH a new feasibility date in the same
-    // update: the clock counts from the new date, never from the old one.
+    // update: the deadline counts from the new date, never from the old one.
     await admin
       .from("projects")
       .update({ cancellation: "cancelled", cancelled_on: addDays(today, -1) })
       .eq("id", projectId);
+    const fresh = addDays(today, -5);
     await admin
       .from("projects")
       .update({
         cancellation: null,
         cancelled_on: null,
-        feasibility_date: addDays(today, -5),
+        feasibility_date: fresh,
       })
       .eq("id", projectId);
-    const fresh = await expectViewMatchesApp(projectId, today);
-    expect(fresh.row.feasibility_periods).toBe(1);
-    expect(Number(fresh.row.feasibility_extension_cost)).toBe(0);
-    expect(fresh.row.feasibility_days_left).toBe(25);
+    const row = await listRow(projectId);
+    expectNoRenewal(row, fresh);
+    expect(row.feasibility_days_left).toBe(25);
+    expect(row.feasibility_expired).toBe(false);
   });
 
   it("has no clock at all when there is no feasibility date", async () => {
-    const today = await istToday();
     const { projectId } = await project("Clock None", {
       cancellation: "refunded",
     });
-    const { row } = await expectViewMatchesApp(projectId, today);
+    const row = await listRow(projectId);
     expect(row).toMatchObject({
       feasibility_periods: null,
+      feasibility_renewals: null,
+      feasibility_valid_until: null,
       feasibility_days_left: null,
       feasibility_extension_cost: 0,
+      feasibility_expired: false,
     });
   });
 });

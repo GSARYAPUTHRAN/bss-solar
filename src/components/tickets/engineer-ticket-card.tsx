@@ -5,6 +5,7 @@ import { TicketStatusBadge } from "@/components/status-badges";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
 import { AddressLink, PhoneLink } from "./contact-links";
 import { ScheduleHint } from "./schedule-hint";
+import { TicketAge } from "./ticket-age";
 import { TicketStatusActions } from "./ticket-status-actions";
 import type { EngineerTicketRow } from "@/lib/types";
 
@@ -17,9 +18,12 @@ import type { EngineerTicketRow } from "@/lib/types";
 export function EngineerTicketCard({
   ticket,
   today,
+  now,
 }: {
   ticket: EngineerTicketRow;
   today: string;
+  /** The server's time (epoch ms), for the live age. */
+  now: number;
 }) {
   const ticketLabel = ticket.ticket_no ?? "Service ticket";
 
@@ -45,11 +49,21 @@ export function EngineerTicketCard({
       </Link>
 
       <div className="space-y-1 px-4 pb-4">
-        <ScheduleHint
-          status={ticket.status}
-          scheduledDate={ticket.scheduled_date}
-          today={today}
-        />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <ScheduleHint
+            status={ticket.status}
+            scheduledDate={ticket.scheduled_date}
+            today={today}
+          />
+          <TicketAge
+            ticket={{
+              status: ticket.status,
+              createdAt: ticket.created_at,
+              serviceDate: ticket.service_date,
+            }}
+            now={now}
+          />
+        </div>
         {ticket.nature_of_complaint && (
           <p className="line-clamp-2 text-sm text-muted-foreground">
             {ticket.nature_of_complaint}

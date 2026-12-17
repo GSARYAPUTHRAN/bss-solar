@@ -18,7 +18,7 @@ const ICON = "/icons/icon-192.png";
 const BADGE = "/icons/badge-72.png";
 
 /** Bump the version when offline.html changes, so the old copy is replaced. */
-const OFFLINE_CACHE = "bss-offline-v1";
+const OFFLINE_CACHE = "bss-offline-v2";
 const OFFLINE_URL = "/offline.html";
 
 /**
@@ -33,8 +33,14 @@ async function cacheOfflinePage() {
     const cache = await caches.open(OFFLINE_CACHE);
     await cache.put(OFFLINE_URL, response);
   } catch {
-    // Offline while installing: the page is cached on the next update instead.
+    // Offline while installing: the next page that loads from the network
+    // caches it instead (see the fetch handler).
   }
+}
+
+/** Whether this version's offline page is cached. */
+async function hasOfflinePage() {
+  return Boolean(await caches.match(OFFLINE_URL, { cacheName: OFFLINE_CACHE }));
 }
 
 self.addEventListener("install", (event) => {
@@ -42,8 +48,12 @@ self.addEventListener("install", (event) => {
   event.waitUntil(cacheOfflinePage());
 });
 
-/** Drop offline caches of earlier versions; never touch anything else. */
+/**
+ * Drop offline caches of earlier versions; never touch anything else. Only once
+ * this version's copy is in place, so a failed fetch never leaves none at all.
+ */
 async function removeOldCaches() {
+  if (!(await hasOfflinePage())) return;
   const names = await caches.keys();
   await Promise.all(
     names
@@ -79,8 +89,17 @@ self.addEventListener("fetch", (event) => {
     (async () => {
       try {
         const preloaded = await event.preloadResponse;
-        if (preloaded) return preloaded;
-        return await fetch(request);
+        const response = preloaded || (await fetch(request));
+        // Online now: cache the offline page if installing could not.
+        event.waitUntil(
+          (async () => {
+            if (!(await hasOfflinePage())) {
+              await cacheOfflinePage();
+              await removeOldCaches();
+            }
+          })(),
+        );
+        return response;
       } catch {
         const offline = await caches.match(OFFLINE_URL, { cacheName: OFFLINE_CACHE });
         return offline || Response.error();
@@ -125,6 +144,11 @@ self.addEventListener("push", (event) => {
     // still buzzes.
     options.tag = tag;
     options.renotify = true;
+  }
+  if (payload.urgent === true) {
+    // An urgent alert (a feasibility about to expire) stays on screen until
+    // the person taps or dismisses it.
+    options.requireInteraction = true;
   }
 
   event.waitUntil(self.registration.showNotification(title, options));

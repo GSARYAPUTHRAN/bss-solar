@@ -51,8 +51,15 @@ export async function deliver(
   };
 
   const audience = audienceFor(event);
-  const officeIds = audience.office ? await store.officeIds() : [];
-  const recipients = resolveRecipients(audience, { officeIds, actorId: event.actorId });
+  const [officeIds, supervisorIds] = await Promise.all([
+    audience.office ? store.officeIds() : [],
+    audience.supervisors ? store.supervisorIds() : [],
+  ]);
+  const recipients = resolveRecipients(audience, {
+    officeIds,
+    supervisorIds,
+    actorId: event.actorId,
+  });
   report.recipients = recipients.length;
   if (recipients.length === 0) return report;
 
@@ -80,7 +87,8 @@ export async function deliver(
       title: message.title,
       body: message.body,
       url: message.link ?? "/notifications",
-      tag: message.dedupeKey ?? undefined,
+      tag: message.pushTag ?? message.dedupeKey ?? undefined,
+      ...(message.urgent ? { urgent: true as const } : {}),
     },
     push,
     deps.send,

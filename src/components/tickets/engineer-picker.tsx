@@ -17,6 +17,10 @@ import type { ServiceEngineer } from "@/server/data/profiles.repository";
  * the DB rejects anyone else. `current` keeps a legacy assignee who is no
  * longer an engineer selectable, so editing the sheet never silently drops
  * them; choosing someone else then requires an engineer.
+ *
+ * With no engineer to offer, the office is pointed to the team page to add
+ * one (`canAddEngineer`); a supervisor, who cannot open it, is told to ask the
+ * office.
  */
 export function EngineerPicker({
   id = "assigned_to",
@@ -25,6 +29,7 @@ export function EngineerPicker({
   defaultValue,
   current,
   required,
+  canAddEngineer = false,
 }: {
   id?: string;
   name?: string;
@@ -32,6 +37,8 @@ export function EngineerPicker({
   defaultValue?: string | null;
   current?: ServiceEngineer | null;
   required?: boolean;
+  /** The viewer may add a member to the team (the office). */
+  canAddEngineer?: boolean;
 }) {
   const options = engineers.map((e) => ({ value: e.id, label: e.full_name }));
   if (current && !engineers.some((e) => e.id === current.id)) {
@@ -48,14 +55,22 @@ export function EngineerPicker({
         role="status"
         className="flex flex-col gap-3 rounded-md border border-dashed bg-muted/30 p-4 text-sm sm:flex-row sm:items-center sm:justify-between"
       >
-        <p className="text-muted-foreground">
-          No service engineers yet. Add one to the team to assign tickets.
-        </p>
-        <Button asChild variant="outline" className="h-10">
-          <Link href="/team/new">
-            <UserPlus className="mr-2 h-4 w-4" /> Add engineer
-          </Link>
-        </Button>
+        {canAddEngineer ? (
+          <>
+            <p className="text-muted-foreground">
+              No service engineers yet. Add one to the team to assign tickets.
+            </p>
+            <Button asChild variant="outline" className="h-10">
+              <Link href="/team/new">
+                <UserPlus className="mr-2 h-4 w-4" /> Add engineer
+              </Link>
+            </Button>
+          </>
+        ) : (
+          <p className="text-muted-foreground">
+            No service engineers yet. Ask the office to add one to the team.
+          </p>
+        )}
       </div>
     );
   }

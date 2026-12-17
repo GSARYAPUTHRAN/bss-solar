@@ -5,22 +5,24 @@ import { formatCurrency } from "@/lib/format";
 import type { ServiceTicketFact } from "@/lib/domain/service-report";
 
 /**
- * The Services report page: office only, the period from `?month=` (the
- * current IST month by default, "all" for all time), the figures from the
- * domain module, and the trend only for a month.
+ * The Services report page: the office and supervisors, the period from
+ * `?month=` (the current IST month by default, "all" for all time), the
+ * figures from the domain module, and the trend only for a month.
  */
 
-const { requireAdmin, tickets, engineers, csvButton } = vi.hoisted(() => ({
-  requireAdmin: vi.fn(),
+const { requireTicketManager, tickets, engineers, brandStats, csvButton } = vi.hoisted(() => ({
+  requireTicketManager: vi.fn(),
   tickets: vi.fn(),
   engineers: vi.fn(),
+  brandStats: vi.fn(),
   csvButton: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({ requireAdmin }));
+vi.mock("@/lib/auth", () => ({ requireTicketManager }));
 vi.mock("@/server/data/service-report.repository", () => ({
   serviceReportRepository: { tickets, engineers },
 }));
+vi.mock("@/server/data", () => ({ equipmentRepository: { brandStats } }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
@@ -42,6 +44,9 @@ function ticket(over: Partial<ServiceTicketFact>): ServiceTicketFact {
     engineerId: "e-anil",
     engineerName: "Anil Kumar",
     clientName: "Rajesh Babu",
+    projectId: "p1",
+    panelBrand: null,
+    inverterBrand: null,
     scheduledDate: null,
     serviceDate: "2026-11-10",
     total: 1850,
@@ -91,8 +96,11 @@ beforeEach(() => {
   // 24 Nov 2026, 10:00 in India. Only Date is faked, so nothing else waits on timers.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-24T04:30:00Z"));
-  requireAdmin.mockReset().mockResolvedValue({ id: "admin", full_name: "BSS Admin", role: "admin" });
+  requireTicketManager
+    .mockReset()
+    .mockResolvedValue({ id: "admin", full_name: "BSS Admin", role: "admin" });
   tickets.mockReset().mockResolvedValue(TICKETS);
+  brandStats.mockReset().mockResolvedValue([]);
   engineers.mockReset().mockResolvedValue([
     { id: "e-vineeth", name: "Vineeth Nair" },
     { id: "e-anil", name: "Anil Kumar" },
@@ -104,13 +112,20 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("Services report — access", () => {
-  it("is office only: nothing is read before the role check passes", async () => {
-    requireAdmin.mockRejectedValue(new Error("NEXT_REDIRECT"));
+  it("is the office's and the service desk's: nothing is read before the role check passes", async () => {
+    requireTicketManager.mockRejectedValue(new Error("NEXT_REDIRECT"));
     await expect(ServicesReportPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
       "NEXT_REDIRECT",
     );
     expect(tickets).not.toHaveBeenCalled();
     expect(engineers).not.toHaveBeenCalled();
+    expect(brandStats).not.toHaveBeenCalled();
+  });
+
+  it("opens for a supervisor", async () => {
+    requireTicketManager.mockResolvedValue({ id: "sup", full_name: "Shyam", role: "supervisor" });
+    await renderPage();
+    expect(screen.getByRole("table", { name: "Service visits per engineer" })).toBeInTheDocument();
   });
 });
 
@@ -238,6 +253,69 @@ describe("Services report — no data yet", () => {
     expect(engineerRow("Neethu S")[0]).toBe("0");
     expect(
       screen.getByText("No service visits completed in November 2026 (so far)."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Services report — complaints by brand", () => {
+  const complaint = (over: Partial<ServiceTicketFact>) =>
+    ticket({
+      ticketType: "adhoc",
+      status: "open",
+      serviceDate: null,
+      createdAt: "2026-11-03T04:30:00Z",
+      ...over,
+    });
+
+  beforeEach(() => {
+    brandStats.mockResolvedValue([
+      { kind: "panel", brand: "Demo Panels A", plants: 4 },
+      { kind: "panel", brand: "Demo Panels B", plants: 1 },
+      { kind: "inverter", brand: "Demo Inverters X", plants: 5 },
+    ]);
+    tickets.mockResolvedValue([
+      complaint({ id: "c1", panelBrand: "Demo Panels A", inverterBrand: "Demo Inverters X" }),
+      complaint({ id: "c2", panelBrand: "Demo Panels B", inverterBrand: null }),
+      // Last month's: not in November's figures.
+      complaint({ id: "c3", panelBrand: "Demo Panels A", createdAt: "2026-10-03T04:30:00Z" }),
+    ]);
+  });
+
+  function brandRows(caption: string): string[][] {
+    const table = screen.getByRole("table", { name: caption });
+    return within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => [...row.querySelectorAll("th, td")].map((c) => c.textContent ?? ""));
+  }
+
+  it("rates the panel and the inverter brands by complaints per plant, in the month", async () => {
+    await renderPage();
+    expect(screen.getAllByText("Complaints by brand")[0]).toBeInTheDocument();
+    expect(brandRows("Complaints per panel brand")).toEqual([
+      ["Demo Panels B", "1", "1", "1.00"],
+      ["Demo Panels A", "4", "1", "0.25"],
+    ]);
+    expect(brandRows("Complaints per inverter brand")).toEqual([
+      ["Demo Inverters X", "5", "1", "0.20"],
+      ["Not recorded", "—", "1", "—"],
+    ]);
+  });
+
+  it("counts every complaint for all time", async () => {
+    await renderPage("all");
+    expect(brandRows("Complaints per panel brand")[1]).toEqual(["Demo Panels A", "4", "2", "0.50"]);
+  });
+
+  it("says so when no brands are recorded yet", async () => {
+    brandStats.mockResolvedValue([]);
+    tickets.mockResolvedValue([]);
+    await renderPage();
+    expect(
+      screen.getByText("No panel brands recorded on commissioned plants yet."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("No inverter brands recorded on commissioned plants yet."),
     ).toBeInTheDocument();
   });
 });

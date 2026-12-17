@@ -1,4 +1,5 @@
 import type { NotificationEvent } from "./notifications";
+import { deriveProjectStage, type StageMilestone } from "./project";
 import type { MilestoneStatus, PlanType, ProjectStage } from "@/lib/types";
 
 /**
@@ -32,6 +33,27 @@ export function completionStamp(input: {
 }): string | null {
   if (!input.completed) return null;
   return input.wasCompleted ? input.previous : input.now;
+}
+
+/**
+ * Whether setting milestone `milestoneId` to `status` would commission a
+ * project that is not commissioned yet: every milestone completed once the
+ * change is applied. Worked out BEFORE anything is written, so a change that
+ * may not commission (a solar plant without its brands) is refused whole —
+ * never a completed milestone on a project that could not follow it.
+ */
+export function commissionsProject(input: {
+  milestones: readonly (StageMilestone & { id: string })[];
+  milestoneId: string;
+  status: MilestoneStatus;
+  /** The project is commissioned already (re-saving its last step is no change). */
+  isCompleted: boolean;
+}): boolean {
+  if (input.isCompleted) return false;
+  const after = input.milestones.map((m) =>
+    m.id === input.milestoneId ? { ...m, status: input.status } : m,
+  );
+  return deriveProjectStage(after)?.isCompleted ?? false;
 }
 
 export function isNewlyCompleted(

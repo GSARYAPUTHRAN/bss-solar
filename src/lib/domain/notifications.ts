@@ -1,8 +1,7 @@
 import { formatCurrency, formatDate } from "@/lib/format";
-import { STAGE_LABELS, TICKET_STATUS_LABELS } from "@/lib/constants";
+import { STAGE_LABELS, TICKET_STATUS_LABELS, TICKET_TYPE_LABELS } from "@/lib/constants";
 import { coordinatorsLabel } from "./coordinators";
-import { addDays, diffDays } from "./dates";
-import { feasibilityStatus, FEASIBILITY_WARNING_DAYS, KSEB_FEES } from "./kseb";
+import { feasibilityStatus, FEASIBILITY_WARNING_DAYS } from "./kseb";
 import { isActiveTicket } from "./ticket-workflow";
 import type {
   PaymentPurpose,
@@ -10,6 +9,7 @@ import type {
   ProjectCancellation,
   ProjectStage,
   TicketStatus,
+  TicketType,
 } from "@/lib/types";
 
 /**
@@ -19,12 +19,15 @@ import type {
  *
  * Rules that hold for every type:
  *   - the actor never notifies themselves;
- *   - "office" means every admin and the SuperAdmin;
+ *   - "office" means every admin and the SuperAdmin; "supervisors" every
+ *     supervisor (the service desk hears of every ticket raised and moved);
  *   - a sale is shared by one or more coordinators: events about the sale name
  *     them all (`coordinatorIds`) and each hears it once; a person's incentive
  *     is theirs alone (`incentive.updated` and `incentive.paid` keep a single
  *     `coordinatorId`);
- *   - links are in-app paths (the DB rejects anything else).
+ *   - links are in-app paths (the DB rejects anything else);
+ *   - a dedupe key makes an alert once-only per recipient: the scheduled
+ *     feasibility alerts, and "documents ready" (once per project).
  */
 
 export type NotificationCategory = "sales" | "project" | "payment" | "service" | "kseb";
@@ -48,6 +51,8 @@ export const NOTIFICATION_TYPES = {
   "project.commissioned": { label: "Plant commissioned", push: true, category: "project" },
   "project.cancelled": { label: "Project cancelled or refunded", push: true, category: "project" },
   "project.reinstated": { label: "Project reinstated", push: true, category: "project" },
+  "project.documents_ready": { label: "Documents ready to hand over", push: true, category: "project" },
+  "project.documents_handed_over": { label: "Documents handed over", push: true, category: "project" },
   "payment.recorded": { label: "Payment recorded", push: true, category: "payment" },
   "incentive.updated": { label: "Incentive updated", push: true, category: "payment" },
   "incentive.paid": { label: "Incentive instalment paid", push: true, category: "payment" },
@@ -55,11 +60,22 @@ export const NOTIFICATION_TYPES = {
   "ticket.unassigned": { label: "Service ticket reassigned", push: true, category: "service" },
   "ticket.status_changed": { label: "Service ticket updated", push: true, category: "service" },
   "ticket.updated": { label: "Service ticket changed by the office", push: true, category: "service" },
+  "ticket.created": { label: "New service ticket", push: true, category: "service" },
+  "ticket.progress": { label: "Service ticket progress", push: true, category: "service" },
   "feasibility.expiring": { label: "Feasibility expiring", push: true, category: "kseb" },
+  "feasibility.expired": { label: "Feasibility expired", push: true, category: "kseb" },
+  // Retired 2026-12-17 (KSEB no longer renews a feasibility): never emitted
+  // again, kept so the rows already stored keep their label and category.
   "feasibility.extended": { label: "Feasibility extended", push: true, category: "kseb" },
 } as const satisfies Record<string, CatalogueEntry>;
 
 export type NotificationType = keyof typeof NOTIFICATION_TYPES;
+
+/** Catalogue types the app no longer emits (old stored rows still carry them). */
+export const RETIRED_NOTIFICATION_TYPES = ["feasibility.extended"] as const;
+export type RetiredNotificationType = (typeof RETIRED_NOTIFICATION_TYPES)[number];
+/** The types an event can still have — one `NotificationEvent` variant each. */
+export type EmittedNotificationType = Exclude<NotificationType, RetiredNotificationType>;
 
 export function isNotificationType(value: string): value is NotificationType {
   return Object.hasOwn(NOTIFICATION_TYPES, value);
@@ -77,6 +93,22 @@ interface Actor {
 
 /** What the office changed on a ticket an engineer holds (`ticket.updated`). */
 export type TicketUpdateReason = "rescheduled" | "cancelled" | "reopened" | "status_changed";
+
+/**
+ * How a ticket moved, as the supervisors and the client's coordinators hear it
+ * (`ticket.progress`): an engineer put on it, a visit date set or moved, work
+ * started, done, called off or reopened, or the engineer's findings (defects
+ * found, action taken) recorded on the service sheet.
+ */
+export type TicketProgressChange =
+  | "assigned"
+  | "scheduled"
+  | "rescheduled"
+  | "in_progress"
+  | "completed"
+  | "cancelled"
+  | "reopened"
+  | "findings";
 
 export type NotificationEvent = Actor &
   (
@@ -170,6 +202,23 @@ export type NotificationEvent = Actor &
         previous: ProjectCancellation;
       }
     | {
+        /** Commissioned (a custom plan handed over) and fully paid: once per project. */
+        type: "project.documents_ready";
+        coordinatorIds: readonly string[];
+        projectId: string;
+        clientName: string;
+        planType: PlanType;
+      }
+    | {
+        type: "project.documents_handed_over";
+        actorName: string;
+        coordinatorIds: readonly string[];
+        projectId: string;
+        clientName: string;
+        /** The day the office recorded. */
+        handedOverOn: string;
+      }
+    | {
         type: "payment.recorded";
         coordinatorIds: readonly string[];
         workOrderId: string;
@@ -241,30 +290,62 @@ export type NotificationEvent = Actor &
         stillAssigned: boolean;
       }
     | {
+        type: "ticket.created";
+        actorName: string;
+        ticketId: string;
+        ticketNo: string | null;
+        clientName: string | null;
+        ticketType: TicketType;
+        /** The coordinators of the ticket's sale: it is their client. */
+        coordinatorIds: readonly string[];
+        /** Raised outside the office (a coordinator or a supervisor): the office hears too. */
+        notifyOffice: boolean;
+      }
+    | {
+        type: "ticket.progress";
+        actorName: string;
+        ticketId: string;
+        ticketNo: string | null;
+        clientName: string | null;
+        /** The coordinators of the ticket's sale. */
+        coordinatorIds: readonly string[];
+        change: TicketProgressChange;
+        /** Who holds it after the change. */
+        engineerName?: string | null;
+        /** The visit date after the change. */
+        scheduledDate?: string | null;
+      }
+    | {
         type: "feasibility.expiring";
         coordinatorIds: readonly string[];
-        projectId: string;
+        /** The sale: the clock runs from it, before approval too (dedupe key). */
+        workOrderId: string;
+        /** Its project once approved; null while the work order is pending. */
+        projectId: string | null;
         clientName: string;
+        /** 0 on the deadline day. */
         daysLeft: number;
+        /** The deadline: feasibility date + 30 days (KSEB never renews it). */
         validUntil: string;
-        period: number;
-        /** The warning threshold crossed (7 or 1) — part of the dedupe key. */
+        /** The alert step reached (FEASIBILITY_ALERT_STEPS) — part of the dedupe key. */
         threshold: number;
       }
     | {
-        type: "feasibility.extended";
+        type: "feasibility.expired";
         coordinatorIds: readonly string[];
-        projectId: string;
+        workOrderId: string;
+        projectId: string | null;
         clientName: string;
-        renewals: number;
+        /** The deadline that has passed. */
         validUntil: string;
-        extensionCost: number;
       }
   );
 
 export interface Audience {
   /** Every admin + the SuperAdmin. */
   office: boolean;
+  /** Every supervisor (the service desk). */
+  supervisors: boolean;
   users: string[];
 }
 
@@ -272,41 +353,56 @@ export function audienceFor(event: NotificationEvent): Audience {
   switch (event.type) {
     case "work_order.submitted":
     case "ticket.status_changed":
-      return { office: true, users: [] };
+      return { office: true, supervisors: false, users: [] };
     case "work_order.assigned":
     case "work_order.approved":
     case "work_order.rejected":
     case "project.milestone_completed":
     case "payment.recorded":
-      return { office: false, users: [...event.coordinatorIds] };
+      return { office: false, supervisors: false, users: [...event.coordinatorIds] };
     case "work_order.updated":
     case "project.commissioned":
     case "project.cancelled":
     case "project.reinstated":
+    case "project.documents_ready":
+    case "project.documents_handed_over":
     case "feasibility.expiring":
-    case "feasibility.extended":
-      return { office: true, users: [...event.coordinatorIds] };
+    case "feasibility.expired":
+      return { office: true, supervisors: false, users: [...event.coordinatorIds] };
     case "work_order.coordinator_added":
-      return { office: event.notifyOffice, users: [...event.addedIds] };
+      return { office: event.notifyOffice, supervisors: false, users: [...event.addedIds] };
     case "work_order.coordinator_removed":
-      return { office: false, users: [...event.removedIds] };
+      return { office: false, supervisors: false, users: [...event.removedIds] };
     case "incentive.updated":
     case "incentive.paid":
-      return { office: false, users: [event.coordinatorId] };
+      return { office: false, supervisors: false, users: [event.coordinatorId] };
     case "ticket.assigned":
     case "ticket.unassigned":
     case "ticket.updated":
-      return { office: false, users: [event.engineerId] };
+      return { office: false, supervisors: false, users: [event.engineerId] };
+    case "ticket.created":
+      return {
+        office: event.notifyOffice,
+        supervisors: true,
+        users: [...event.coordinatorIds],
+      };
+    case "ticket.progress":
+      return { office: false, supervisors: true, users: [...event.coordinatorIds] };
   }
 }
 
 /** Unique recipient ids for an audience, never including the actor. */
 export function resolveRecipients(
   audience: Audience,
-  context: { officeIds: readonly string[]; actorId: string | null },
+  context: {
+    officeIds: readonly string[];
+    supervisorIds: readonly string[];
+    actorId: string | null;
+  },
 ): string[] {
   const ids = new Set<string>(audience.users.filter(Boolean));
   if (audience.office) context.officeIds.forEach((id) => ids.add(id));
+  if (audience.supervisors) context.supervisorIds.forEach((id) => ids.add(id));
   if (context.actorId) ids.delete(context.actorId);
   return [...ids];
 }
@@ -315,8 +411,24 @@ export interface NotificationMessage {
   title: string;
   body: string | null;
   link: string | null;
-  /** Makes scheduled alerts idempotent per recipient; null for one-offs. */
+  /**
+   * Makes an alert idempotent per recipient (the scheduled feasibility alerts,
+   * "documents ready" once per project); null for one-offs.
+   */
   dedupeKey: string | null;
+  /**
+   * The push's tag when it is not the dedupe key: a newer push with the same
+   * tag replaces the one still on the device. The feasibility ladder gives
+   * every step of one sale the same tag (its dedupe keys differ per step), so
+   * today's "expires in 2 days" takes the place of yesterday's "3 days" instead
+   * of piling up beside it.
+   */
+  pushTag?: string;
+  /**
+   * Present (and true) only for an alert that must not slip by: its push stays
+   * on screen until the person acts on it (`requireInteraction`).
+   */
+  urgent?: true;
 }
 
 /** "BSS-2610-1001" or, before a number is assigned, a phrase that starts a title. */
@@ -359,6 +471,38 @@ function remarkSnippet(remarks: string | null): string | null {
   return chars.length > REMARKS_SNIPPET_MAX
     ? `${chars.slice(0, REMARKS_SNIPPET_MAX).join("").trimEnd()}…`
     : text;
+}
+
+type TicketProgressEvent = Extract<NotificationEvent, { type: "ticket.progress" }>;
+
+function ticketProgressTitle(event: TicketProgressEvent): string {
+  const subject = ticketSubject(event.ticketNo);
+  switch (event.change) {
+    case "assigned":
+      return event.engineerName
+        ? `${subject} assigned to ${event.engineerName}`
+        : `${subject} was assigned`;
+    case "scheduled":
+      return event.scheduledDate
+        ? `${subject} scheduled for ${formatDate(event.scheduledDate)}`
+        : `${subject} was scheduled`;
+    case "rescheduled":
+      return event.scheduledDate
+        ? `${subject} moved to ${formatDate(event.scheduledDate)}`
+        : `${subject} was rescheduled`;
+    case "in_progress":
+      return `${subject} is in progress`;
+    case "completed":
+      return `${subject} was completed`;
+    case "cancelled":
+      return `${subject} was cancelled`;
+    case "reopened":
+      return `${subject} was reopened`;
+    case "findings":
+      return event.ticketNo
+        ? `${event.ticketNo}: the engineer's findings are recorded`
+        : "The engineer's findings are recorded on a service ticket";
+  }
 }
 
 type PaymentRecordedEvent = Extract<NotificationEvent, { type: "payment.recorded" }>;
@@ -482,6 +626,25 @@ export function describe(event: NotificationEvent): NotificationMessage {
         `${event.clientName} is back in the pipeline (was ${event.previous}).`,
         `/projects/${event.projectId}`,
       );
+    case "project.documents_ready":
+      return {
+        title: "Documents ready to hand over",
+        body: `${event.clientName} — ${
+          event.planType === "custom" ? "handed over" : "commissioned"
+        } and fully paid. Hand over every invoice and certificate.`,
+        link: `/projects/${event.projectId}`,
+        // Once per project: settlement can come and go (a refund, a payment
+        // corrected), the reminder is sent the first time only.
+        dedupeKey: `project.documents_ready:${event.projectId}`,
+      };
+    case "project.documents_handed_over":
+      return plain(
+        "Documents handed over",
+        `${event.clientName} — invoices and certificates handed over on ${formatDate(
+          event.handedOverOn,
+        )} (by ${event.actorName})`,
+        `/projects/${event.projectId}`,
+      );
     case "payment.recorded":
       return plain(
         paymentTitle(event),
@@ -538,111 +701,160 @@ export function describe(event: NotificationEvent): NotificationMessage {
         // Off their list, the ticket page is closed to them (as for unassigned).
         event.stillAssigned ? `/tickets/${event.ticketId}` : "/tickets",
       );
+    case "ticket.created":
+      return plain(
+        event.ticketNo ? `New service ticket ${event.ticketNo}` : "New service ticket",
+        [event.clientName, TICKET_TYPE_LABELS[event.ticketType], `raised by ${event.actorName}`]
+          .filter(Boolean)
+          .join(" · "),
+        `/tickets/${event.ticketId}`,
+      );
+    case "ticket.progress":
+      return plain(
+        ticketProgressTitle(event),
+        [
+          event.clientName,
+          event.change === "assigned" && event.scheduledDate
+            ? `visit on ${formatDate(event.scheduledDate)}`
+            : null,
+          `by ${event.actorName}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        `/tickets/${event.ticketId}`,
+      );
     case "feasibility.expiring":
       return {
         title:
           event.daysLeft <= 0
-            ? "Feasibility expires today"
-            : `Feasibility expires in ${event.daysLeft} day${event.daysLeft === 1 ? "" : "s"}`,
-        body: `${event.clientName} — valid until ${formatDate(event.validUntil)}. Commission before then to avoid a ${formatCurrency(KSEB_FEES.feasibilityRenewalFee)} renewal.`,
-        link: `/projects/${event.projectId}`,
-        // Keyed on the validity window, not its ordinal: if the office corrects
-        // the feasibility date, the new window's alerts must not collide with
-        // the old window's rows in UNIQUE (recipient_id, dedupe_key).
-        dedupeKey: `feasibility.expiring:${event.projectId}:${event.validUntil}:d${event.threshold}`,
+            ? `Feasibility expires today — finish ${event.clientName}'s plant`
+            : `Feasibility expires in ${event.daysLeft} day${event.daysLeft === 1 ? "" : "s"} — finish ${event.clientName}'s plant`,
+        body: feasibilityBody(event),
+        link: feasibilityLink(event),
+        // Keyed on the sale (the clock starts before approval, so an alert sent
+        // while the work order was pending is not repeated once the project
+        // exists) and on the deadline, not its ordinal: if the office corrects
+        // the feasibility date, the new deadline's alerts must not collide with
+        // the old one's rows in UNIQUE (recipient_id, dedupe_key).
+        dedupeKey: `feasibility.expiring:${event.workOrderId}:${event.validUntil}:d${event.threshold}`,
+        pushTag: feasibilityPushTag(event),
+        ...(event.daysLeft <= FEASIBILITY_URGENT_DAYS ? { urgent: true as const } : {}),
       };
-    case "feasibility.extended":
+    case "feasibility.expired":
       return {
-        title: `Feasibility renewed (${event.renewals}×) — BSS cost ${formatCurrency(event.extensionCost)}`,
-        body: `${event.clientName} — now valid until ${formatDate(event.validUntil)}.`,
-        link: `/projects/${event.projectId}`,
-        dedupeKey: `feasibility.extended:${event.projectId}:${event.validUntil}`,
+        title: "Feasibility expired",
+        body: feasibilityBody(event),
+        link: feasibilityLink(event),
+        dedupeKey: `feasibility.expired:${event.workOrderId}:${event.validUntil}`,
+        pushTag: feasibilityPushTag(event),
+        urgent: true,
       };
   }
 }
 
-/** Second, final reminder before a period lapses. */
-export const FEASIBILITY_FINAL_WARNING_DAYS = 1;
+type FeasibilityEvent = Extract<
+  NotificationEvent,
+  { type: "feasibility.expiring" | "feasibility.expired" }
+>;
+
+function feasibilityBody(event: FeasibilityEvent): string {
+  return `${event.clientName} · deadline ${formatDate(event.validUntil)}. KSEB will not renew it.`;
+}
+
+/** One per sale: each day's step replaces the last one on the device. */
+function feasibilityPushTag(event: FeasibilityEvent): string {
+  return `feasibility:${event.workOrderId}`;
+}
+
+/** The project once there is one; the work order while it waits for approval. */
+function feasibilityLink(event: FeasibilityEvent): string {
+  return event.projectId ? `/projects/${event.projectId}` : `/work-orders/${event.workOrderId}`;
+}
 
 /**
- * Days into a renewed period during which the renewal is still announced. It is
- * news the day it happens; the slack covers missed daily runs. An older renewal
- * — a legacy project from the onboarding import, or a feasibility date entered
- * after the fact — is history, not an alert.
+ * Days left at which the daily alert fires: each step once per deadline (the
+ * step reached is the smallest one at or above the days left, so a missed run
+ * still sends it the next day). The first step is the expiring window,
+ * FEASIBILITY_WARNING_DAYS.
  */
-export const FEASIBILITY_RENEWAL_GRACE_DAYS = 3;
+export const FEASIBILITY_ALERT_STEPS = [FEASIBILITY_WARNING_DAYS, 7, 5, 3, 2, 1, 0] as const;
+
+/** At or below this many days left an alert is urgent (it stays on screen). */
+export const FEASIBILITY_URGENT_DAYS = 3;
 
 /**
- * The feasibility alerts a project warrants today (the daily cron emits these;
- * dedupe keys make re-runs harmless). An active project:
- *   - in a period renewed within the last 3 days → one "extended" alert per
- *     renewal;
- *   - within 7 days of its period ending → an "expiring" alert at the 7-day
- *     threshold and again at the 1-day threshold.
- * Each goes to the office and every coordinator of the sale. A cancelled or
- * refunded project has no running clock, so it warrants none.
+ * The one "expired" alert goes out in the first days after the deadline (a few,
+ * so a missed run still sends it) — never later, so the projects that expired
+ * long ago (before the release, say) do not flood everyone's inbox.
  */
-export function feasibilityEvents(
-  project: {
-    projectId: string;
-    coordinatorIds: readonly string[];
-    clientName: string;
-    feasibilityDate: string | null;
-    completedAt: string | null;
-    isCompleted: boolean;
-    cancellation?: ProjectCancellation | null;
-    cancelledOn?: string | null;
-  },
-  today: string,
-): NotificationEvent[] {
-  if (project.cancellation != null || project.cancelledOn != null) return [];
+export const FEASIBILITY_EXPIRED_ALERT_DAYS = 3;
+
+/** The alert step reached with `daysLeft` (0–10) left: the smallest step at or above it. */
+export function feasibilityAlertStep(daysLeft: number): number {
+  let step: number = FEASIBILITY_ALERT_STEPS[0];
+  for (const candidate of FEASIBILITY_ALERT_STEPS) {
+    if (candidate >= daysLeft) step = candidate;
+  }
+  return step;
+}
+
+/** One sale's feasibility clock, as the daily alerts read it. */
+export interface FeasibilityClock {
+  workOrderId: string;
+  /** Null while the work order is pending (no project yet). */
+  projectId: string | null;
+  /** Everyone on the sale, in order. */
+  coordinatorIds: readonly string[];
+  clientName: string;
+  feasibilityDate: string | null;
+  completedAt: string | null;
+  isCompleted: boolean;
+  /** Cancelled or refunded: no clock runs, so no alerts. */
+  cancellation?: ProjectCancellation | null;
+  cancelledOn?: string | null;
+}
+
+/**
+ * The feasibility alerts a sale warrants today (the daily cron emits these;
+ * dedupe keys make re-runs harmless). KSEB never renews a feasibility, so the
+ * plant must be commissioned within 30 days of its date:
+ *   - "expiring" at 10, 7, 5, 3, 2, 1 and 0 days left (FEASIBILITY_ALERT_STEPS),
+ *     each once; urgent from 3 days left;
+ *   - "expired" once, 1–3 days after the deadline; urgent.
+ * Each goes to the office and every coordinator of the sale. The clock runs for
+ * a pending work order with a date and for a live project; a commissioned,
+ * cancelled or refunded one warrants nothing.
+ */
+export function feasibilityEvents(sale: FeasibilityClock, today: string): NotificationEvent[] {
+  if (sale.cancellation != null || sale.cancelledOn != null) return [];
   const status = feasibilityStatus({
-    feasibilityDate: project.feasibilityDate,
-    completedAt: project.completedAt,
-    isCompleted: project.isCompleted,
+    feasibilityDate: sale.feasibilityDate,
+    completedAt: sale.completedAt,
+    isCompleted: sale.isCompleted,
     today,
   });
-  if (
-    status.state === "not_set" ||
-    status.state === "closed" ||
-    status.periods === null ||
-    status.validUntil === null ||
-    status.daysLeft === null
-  ) {
-    return [];
-  }
+  if (status.validUntil === null || status.daysLeft === null) return [];
 
-  const base = {
+  const common = {
     actorId: null,
-    coordinatorIds: project.coordinatorIds,
-    projectId: project.projectId,
-    clientName: project.clientName,
+    coordinatorIds: sale.coordinatorIds,
+    workOrderId: sale.workOrderId,
+    projectId: sale.projectId,
+    clientName: sale.clientName,
+    validUntil: status.validUntil,
   };
-  const events: NotificationEvent[] = [];
-
-  // The current period began the day after the previous one ended.
-  const periodStart = addDays(status.validUntil, 1 - KSEB_FEES.feasibilityValidityDays);
-  if (status.renewals > 0 && diffDays(periodStart, today) <= FEASIBILITY_RENEWAL_GRACE_DAYS) {
-    events.push({
-      ...base,
-      type: "feasibility.extended",
-      renewals: status.renewals,
-      validUntil: status.validUntil,
-      extensionCost: status.extensionCost,
-    });
+  if (status.state === "expiring") {
+    return [
+      {
+        ...common,
+        type: "feasibility.expiring",
+        daysLeft: status.daysLeft,
+        threshold: feasibilityAlertStep(status.daysLeft),
+      },
+    ];
   }
-  if (status.daysLeft <= FEASIBILITY_WARNING_DAYS) {
-    events.push({
-      ...base,
-      type: "feasibility.expiring",
-      daysLeft: status.daysLeft,
-      validUntil: status.validUntil,
-      period: status.periods,
-      threshold:
-        status.daysLeft <= FEASIBILITY_FINAL_WARNING_DAYS
-          ? FEASIBILITY_FINAL_WARNING_DAYS
-          : FEASIBILITY_WARNING_DAYS,
-    });
+  if (status.state === "expired" && -status.daysLeft <= FEASIBILITY_EXPIRED_ALERT_DAYS) {
+    return [{ ...common, type: "feasibility.expired" }];
   }
-  return events;
+  return [];
 }

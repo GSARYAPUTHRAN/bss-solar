@@ -3,7 +3,7 @@
 // section: the contract summary, the advance line and the ledger. These render
 // it for a sale with every kind of entry in its ledger.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("next/navigation", () => ({
@@ -37,7 +37,8 @@ vi.mock("@/app/(app)/payments/actions", () => ({
 import { requireWorkOrderRole } from "@/lib/auth";
 import { profilesRepository, workOrdersRepository } from "@/server/data";
 import { paymentsRepository } from "@/server/data/payments.repository";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, todayISO } from "@/lib/format";
+import { addDays } from "@/lib/domain/dates";
 import type { Payment, Profile } from "@/lib/types";
 import type { WorkOrderDetail } from "@/server/data/work-orders.repository";
 import WorkOrderDetailPage from "./page";
@@ -120,12 +121,16 @@ const LEDGER = [
   }),
 ];
 
-async function renderPage(profile: Profile, wo: WorkOrderDetail | null = WORK_ORDER) {
+async function renderPage(
+  profile: Profile,
+  wo: WorkOrderDetail | null = WORK_ORDER,
+  search: { error?: string; wa?: string | string[] } = {},
+) {
   vi.mocked(requireWorkOrderRole).mockResolvedValue(profile);
   vi.mocked(workOrdersRepository.byId).mockResolvedValue(wo);
   const ui = await WorkOrderDetailPage({
     params: Promise.resolve({ id: "wo-1" }),
-    searchParams: Promise.resolve({}),
+    searchParams: Promise.resolve(search),
   });
   return render(ui);
 }
@@ -283,3 +288,121 @@ describe("the work order's page — deleting", () => {
   });
 });
 
+
+describe("the work order's page — the KSEB feasibility date", () => {
+  const today = todayISO();
+
+  it("shows the date, its deadline and the days left while the order is pending", async () => {
+    const date = addDays(today, -27);
+    await renderPage(RAHUL, {
+      ...WORK_ORDER,
+      status: "pending",
+      project: null,
+      feasibility_date: date,
+    } as WorkOrderDetail);
+    const value = valueOf("KSEB feasibility date");
+    expect(value).toHaveTextContent(formatDate(date));
+    expect(value).toHaveTextContent(`deadline ${formatDate(addDays(date, 30))}`);
+    expect(within(value).getByText("Expiring · 3 days left")).toBeInTheDocument();
+  });
+
+  it("counts down on a live project, and says how long ago it expired", async () => {
+    const date = addDays(today, -32);
+    await renderPage(ADMIN, {
+      ...WORK_ORDER,
+      feasibility_date: date,
+      project: { id: "proj-1", current_stage: "material_dispatch", is_completed: false, cancellation: null },
+    } as WorkOrderDetail);
+    expect(within(valueOf("KSEB feasibility date")).getByText("Expired 2 days ago")).toBeInTheDocument();
+  });
+
+  it("shows the deadline without a countdown once the plant is commissioned", async () => {
+    const date = addDays(today, -60);
+    await renderPage(ADMIN, { ...WORK_ORDER, feasibility_date: date } as WorkOrderDetail);
+    const value = valueOf("KSEB feasibility date");
+    expect(value).toHaveTextContent(`deadline ${formatDate(addDays(date, 30))}`);
+    expect(within(value).queryByText(/left|expired|expires/i)).toBeNull();
+  });
+
+  it("says when it has not been recorded", async () => {
+    await renderPage(ADMIN, { ...WORK_ORDER, feasibility_date: null } as WorkOrderDetail);
+    expect(valueOf("KSEB feasibility date")).toHaveTextContent("Not recorded yet");
+  });
+
+  it("is not shown for a custom plan, which has no KSEB process", async () => {
+    await renderPage(ADMIN, {
+      ...WORK_ORDER,
+      plan_type: "custom",
+      plant_capacity: "Inverter + panel",
+      feasibility_date: null,
+    } as WorkOrderDetail);
+    expect(screen.queryByText("KSEB feasibility date")).toBeNull();
+  });
+});
+
+describe("the work order's page — telling the client the work has started", () => {
+  /** Approved, its project under way. */
+  const UNDER_WAY = {
+    ...WORK_ORDER,
+    project: { id: "proj-1", current_stage: "material_dispatch", is_completed: false, cancellation: null },
+  } as WorkOrderDetail;
+  const callout = () => screen.queryByRole("status", { name: "WhatsApp update" });
+
+  it("offers the 'work started' message as a link to the client's chat", async () => {
+    await renderPage(RAHUL, UNDER_WAY);
+    const link = screen.getByRole("link", { name: "WhatsApp client: Work started" });
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    const href = link.getAttribute("href")!;
+    expect(href).toMatch(/^https:\/\/wa\.me\/919847012121\?text=/);
+    expect(decodeURIComponent(href.split("text=")[1])).toBe(
+      [
+        "Dear Gopinathan Pillai,",
+        "",
+        "Work on your 5kW solar plant has started. We will keep you updated.",
+        "",
+        "— BSS Solar",
+      ].join("\n"),
+    );
+    expect(callout()).toBeNull();
+  });
+
+  it("is disabled with the reason when the client has no mobile number", async () => {
+    await renderPage(ADMIN, { ...UNDER_WAY, client_phone: "0481-2531234" } as WorkOrderDetail);
+    const button = screen.getByRole("button", { name: /whatsapp client/i });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(
+      "Could not read a mobile number from the client's phone, so WhatsApp cannot be opened.",
+    );
+  });
+
+  it("is not offered before approval, once commissioned, or on a cancelled project", async () => {
+    for (const wo of [
+      { ...WORK_ORDER, status: "pending", project: null },
+      WORK_ORDER,
+      { ...UNDER_WAY, project: { ...UNDER_WAY.project!, cancellation: "cancelled" } },
+    ]) {
+      await renderPage(ADMIN, wo as WorkOrderDetail, { wa: "started" });
+      expect(screen.queryByRole("link", { name: /whatsapp client/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /whatsapp client/i })).toBeNull();
+      expect(callout()).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("after approving (?wa=started), a callout offers it in one tap", async () => {
+    await renderPage(ADMIN, UNDER_WAY, { wa: "started" });
+    const box = callout()!;
+    expect(box).toHaveTextContent("Let Gopinathan Pillai know on WhatsApp");
+    expect(box).toHaveTextContent("Work started");
+    expect(within(box).getByRole("link", { name: /send on whatsapp/i }).getAttribute("href")).toMatch(
+      /^https:\/\/wa\.me\/919847012121\?text=/,
+    );
+    expect(within(box).getByRole("link", { name: /dismiss/i })).toHaveAttribute("href", "/work-orders/wo-1");
+  });
+
+  it("no callout for any other key", async () => {
+    await renderPage(ADMIN, UNDER_WAY, { wa: "commissioned" });
+    expect(callout()).toBeNull();
+  });
+});

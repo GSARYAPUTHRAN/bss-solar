@@ -6,8 +6,16 @@
  *   admin             office; everything. For now also deletes (DELETE_ROLES):
  *                     coordinators and engineers, never another admin.
  *   superadmin        exactly one; admin + may delete admins. Immutable from the app.
+ *   supervisor        the service desk: every service ticket, with the office's
+ *                     powers inside the ticket module only (no sales, money or
+ *                     deletes).
  */
-export type UserRole = "admin" | "coordinator" | "superadmin" | "service_engineer";
+export type UserRole =
+  | "admin"
+  | "coordinator"
+  | "superadmin"
+  | "service_engineer"
+  | "supervisor";
 export type WorkOrderStatus = "pending" | "approved" | "rejected";
 export type MilestoneStatus = "pending" | "in_progress" | "completed";
 export type TicketType = "routine_6m" | "adhoc";
@@ -121,6 +129,11 @@ export interface WorkOrderDetails {
   kseb_section: string | null;
   financing_type: FinancingType;
   loan_bank_name: string | null;
+  /**
+   * Date KSEB issued the feasibility (solar only): valid 30 days, never renewed.
+   * Kept equal to the project's by the database.
+   */
+  feasibility_date: string | null;
 }
 
 export interface WorkOrder extends WorkOrderDetails {
@@ -175,6 +188,16 @@ export interface Project extends ProjectCancellationFields {
   updated_at: string;
   /** Date KSEB issued feasibility; starts the 30-day validity clock. */
   feasibility_date: string | null;
+  /** When the project entered its current stage (restamped by the database). */
+  stage_entered_at: string;
+  /** The plant's panel brand; a solar plant is commissioned with both on record. */
+  panel_brand: string | null;
+  inverter_brand: string | null;
+  /** The day every invoice and certificate was handed to the customer. */
+  documents_handed_over_on: string | null;
+  /** Who recorded it (stamped by the database from the session). */
+  documents_handed_over_by: string | null;
+  documents_note: string | null;
   /**
    * @deprecated Each coordinator's incentive is in `coordinators[].incentive`
    * (`coordinator_incentives`). Kept only for the build before 2026-10-22.
@@ -260,6 +283,12 @@ export interface WorkOrderListRow extends WorkOrderDetails, LedgerAggregates {
   /** The linked project's state; null while live or before approval. */
   cancellation: ProjectCancellation | null;
   cancelled_on: string | null;
+  /**
+   * Days to the feasibility deadline (negative once passed) while the clock
+   * runs: a pending order, or an approved one with a live project. Null
+   * otherwise, and without a date.
+   */
+  feasibility_days_left: number | null;
 }
 
 export interface TicketListRow {
@@ -275,7 +304,43 @@ export interface TicketListRow {
   client_name: string | null;
   assigned_to: string | null;
   assignee_name: string | null;
+  // 2026-12-17 — the view is a definer view: readable as far as the ticket is
+  // (office and supervisors every ticket, an engineer theirs, a coordinator
+  // their clients'), with the site details and the plant's brands.
+  updated_at: string;
+  /** When it was completed or cancelled; null while it is open. */
+  closed_at: string | null;
+  created_by: string | null;
+  /** Who raised it. */
+  created_by_name: string | null;
+  client_phone: string | null;
+  address: string | null;
+  /** The capacity, or a custom plan's details. */
+  plant_capacity: string | null;
+  consumer_number: string | null;
+  kseb_section: string | null;
+  panel_brand: string | null;
+  inverter_brand: string | null;
 }
+
+/**
+ * Where a ticket's plant is and what is in it, plus who holds and raised the
+ * ticket — read from `service_tickets_list`, so every role that may read the
+ * ticket gets it without reading the sales tables.
+ */
+export type TicketSite = Pick<
+  TicketListRow,
+  | "client_name"
+  | "client_phone"
+  | "address"
+  | "plant_capacity"
+  | "consumer_number"
+  | "kseb_section"
+  | "panel_brand"
+  | "inverter_brand"
+  | "assignee_name"
+  | "created_by_name"
+>;
 
 /**
  * A service engineer's worklist row (`engineer_tickets()` RPC): the ticket plus
@@ -328,12 +393,18 @@ export interface ProjectListRow extends LedgerAggregates {
   /** Commissioned, not cancelled or refunded, and the contract is not fully collected. */
   payment_pending: boolean | null;
   feasibility_date: string | null;
+  /** @deprecated KSEB never renews a feasibility: 1 when a date is set. */
   feasibility_periods: number | null;
+  /** @deprecated Always 0 when a date is set — there are no renewals. */
   feasibility_renewals: number | null;
+  /** The deadline: feasibility date + 30 days. */
   feasibility_valid_until: string | null;
-  /** Days left in the current validity period; null once commissioned or cancelled. */
+  /**
+   * Days to the deadline for a live project (negative once it has passed);
+   * null once commissioned, cancelled or refunded.
+   */
   feasibility_days_left: number | null;
-  /** Renewals × ₹1,000 — borne by BSS. */
+  /** @deprecated Always 0 — nothing is borne without renewals. */
   feasibility_extension_cost: number | null;
   /**
    * @deprecated The caller's visible incentives, summed — use `incentive_total`.
@@ -364,6 +435,18 @@ export interface ProjectListRow extends LedgerAggregates {
   incentive_unpaid_count: number;
   incentive_unpaid_coordinator_ids: string[];
   incentive_paid_coordinator_ids: string[];
+  // 2026-12-17
+  /** When the project entered its current stage. */
+  stage_entered_at: string;
+  /** Whole IST days in the current stage; null once commissioned, cancelled or refunded. */
+  days_in_stage: number | null;
+  panel_brand: string | null;
+  inverter_brand: string | null;
+  documents_handed_over_on: string | null;
+  /** Commissioned, live, fully paid — and the invoices and certificates not handed over yet. */
+  documents_pending: boolean | null;
+  /** A live project past its feasibility deadline. */
+  feasibility_expired: boolean | null;
 }
 
 export interface ProjectMilestone {
@@ -450,12 +533,17 @@ export interface ServiceTicket {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  /** When it was completed or cancelled (stamped by the database); null while open. */
+  closed_at: string | null;
 
-  // joined
+  // Joined, from service_tickets_list (see ticketsRepository.byId): whoever
+  // may read the ticket gets its client and engineer, supervisors included.
   project?:
-    | (Pick<Project, "id" | "work_order_id"> & {
+    | {
+        id: string;
         work_order?: Pick<WorkOrder, "client_name" | "address" | "client_phone"> | null;
-      })
+      }
     | null;
   assignee?: Pick<Profile, "id" | "full_name"> | null;
+  site?: TicketSite | null;
 }

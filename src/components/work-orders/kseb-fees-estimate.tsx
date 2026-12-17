@@ -7,9 +7,9 @@ import type { PlanType } from "@/lib/types";
 
 const FEE_NOTE =
   `Registration is ${formatCurrency(KSEB_FEES.registrationFeePerKw)} per kW + ` +
-  `${Math.round(KSEB_FEES.gstRate * 100)}% GST. If the plant is not commissioned ` +
-  `within the feasibility validity, each further ${KSEB_FEES.feasibilityValidityDays}-day ` +
-  `period costs BSS ${formatCurrency(KSEB_FEES.feasibilityRenewalFee)}.`;
+  `${Math.round(KSEB_FEES.gstRate * 100)}% GST. KSEB feasibility is valid for ` +
+  `${KSEB_FEES.feasibilityValidityDays} days and is not renewed — commission the ` +
+  `plant before the deadline.`;
 
 /** A custom plan never goes to KSEB: nothing to estimate. */
 export const NO_KSEB_NOTE = "Custom plan — no KSEB registration or feasibility.";

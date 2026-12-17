@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { ACCOUNTS, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 
 /**
  * A custom plan ("Inverter + panel", "1 panel") is not a kW solar plant: no
@@ -28,6 +29,7 @@ test("a custom plan is a single Handover step with no KSEB, and solar refuses '1
   await admin.getByLabel(/client name/i).fill(client);
   await admin.getByLabel(/plant capacity/i).fill("1 panel");
   await admin.getByLabel(/total cost/i).fill("40000");
+  await fillFeasibilityDate(admin);
   await admin.getByRole("button", { name: /create work order/i }).click();
   await expect(admin.getByText(/choose custom plan/i).first()).toBeVisible();
   await expect(admin).toHaveURL(/\/work-orders\/new/);

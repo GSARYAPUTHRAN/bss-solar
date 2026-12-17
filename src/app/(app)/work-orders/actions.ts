@@ -17,9 +17,11 @@ import { text } from "@/server/form";
 import { readCoordinatorIds } from "@/server/forms/coordinators";
 import { checkContractTerms } from "@/server/forms/payment";
 import { parseWorkOrderForm } from "@/server/forms/work-order";
+import { announceSettledContract } from "@/server/documents-ready";
 import { notify } from "@/server/notifications";
 import { todayISO } from "@/lib/format";
 import { withFlash } from "@/lib/flash";
+import { withClientUpdate } from "@/lib/domain/client-updates";
 import {
   coordinatorChangeEvents,
   coordinatorsLabel,
@@ -37,7 +39,9 @@ import {
   parseSaleIds,
 } from "@/lib/domain/duplicate-sales";
 import { canEditContractTerms } from "@/lib/domain/payment";
+import { feasibilityDateRefusal } from "@/lib/domain/project-settings";
 import { isOfficeRole } from "@/lib/domain/role";
+import { approvalMessage, feasibilityDateLocked } from "@/lib/domain/work-order-feasibility";
 
 function withError(path: string, message: string): string {
   return `${path}?error=${encodeURIComponent(message)}`;
@@ -83,7 +87,8 @@ function coordinatorFailure({ error, code }: { error: string; code?: string }): 
 export async function createWorkOrder(formData: FormData) {
   const profile = await requireWorkOrderRole();
 
-  const parsed = parseWorkOrderForm(formData, todayISO());
+  // A solar sale comes with its KSEB feasibility date: the 30 days start there.
+  const parsed = parseWorkOrderForm(formData, todayISO(), { requireFeasibilityDate: true });
   if (!parsed.ok) redirect(withError("/work-orders/new", parsed.error));
 
   const directory = await profilesRepository.coordinatorDirectory();
@@ -193,6 +198,13 @@ export async function createWorkOrder(formData: FormData) {
  * The plan (solar or custom) is chosen while the order is pending; once a
  * project exists its milestones were seeded from it and it is fixed.
  *
+ * The KSEB feasibility date (solar only) moves the project's clock with it (a
+ * database trigger copies it). Once the office has reviewed the order, a
+ * coordinator may add a missing date but not change one (the database refuses
+ * it too); and the date obeys the project's own rules (`feasibilityDateRefusal`
+ * — e.g. a cancelled project must say when it stopped), checked here so the
+ * person gets a sentence rather than a constraint name.
+ *
  * A project reads its client, capacity, financials and KSEB details straight
  * from the work order (live joins, nothing denormalised), so an edit here is
  * immediately visible on the project — the project routes are revalidated so no
@@ -212,14 +224,39 @@ export async function updateWorkOrder(formData: FormData) {
     lockedPlan: workOrder.project ? workOrder.plan_type : null,
     previousCapacity: workOrder.plant_capacity,
     previousPlan: workOrder.plan_type,
+    previousFeasibilityDate: workOrder.feasibility_date,
+    feasibilityDateLocked: feasibilityDateLocked(profile.role, workOrder),
+    // A custom plan switched to a solar plant is a new solar sale: it comes
+    // with its date, as one logged that way does. (Still a custom plan, the
+    // order carries none, so this asks nothing.)
+    requireFeasibilityDate: workOrder.plan_type !== "solar",
   });
   if (!parsed.ok) redirect(withError(editPath, parsed.error));
+
+  const project = workOrder.project;
+  if (project && parsed.data.feasibility_date !== workOrder.feasibility_date) {
+    const refusal = feasibilityDateRefusal(
+      {
+        plan_type: parsed.data.plan_type,
+        cancellation: project.cancellation,
+        cancelled_on: project.cancelled_on ?? null,
+        is_completed: project.is_completed,
+        completed_at: project.completed_at ?? null,
+      },
+      parsed.data.feasibility_date,
+    );
+    if (refusal) redirect(withError(editPath, refusal));
+  }
 
   const terms = checkContractTerms({ current: workOrder, terms: parsed.data, ledger });
   if (!terms.ok) redirect(withError(editPath, terms.error));
 
   const { error } = await workOrdersRepository.update(id, parsed.data);
   if (error) redirect(withError(editPath, error));
+
+  // New terms can settle a commissioned plant (a lower total, a larger advance):
+  // its invoices and certificates are then due.
+  announceSettledContract(profile.id, contract, terms.data.balanceAfter);
 
   // The office approves on these details, so it hears about field edits — and
   // so do the sale's other coordinators.
@@ -332,9 +369,11 @@ export async function approveWorkOrder(formData: FormData) {
     if (projRes.error) redirect(withError(`/work-orders/${id}`, projRes.error));
   }
 
-  const projectId = (await workOrdersRepository.byId(id))?.project?.id ?? null;
+  const project = (await workOrdersRepository.byId(id))?.project ?? null;
+  const projectId = project?.id ?? null;
+  const approvedNow = wo.status !== "approved";
   // Announce the transition, not a repeated press on an approved order.
-  if (wo.status !== "approved") {
+  if (approvedNow) {
     notify({
       type: "work_order.approved",
       actorId: profile.id,
@@ -346,7 +385,17 @@ export async function approveWorkOrder(formData: FormData) {
   }
 
   revalidateWorkOrder(id, projectId);
-  redirect(withFlash(`/work-orders/${id}`, "Work order approved — project created."));
+  const back = withFlash(
+    `/work-orders/${id}`,
+    approvalMessage({
+      planType: wo.plan_type,
+      feasibilityDate: wo.feasibility_date,
+      stage: approvedNow ? (project?.current_stage ?? null) : null,
+    }),
+  );
+  // The work has started: offer to tell the customer on WhatsApp (the page
+  // shows the message when it is still true — a live project, not completed).
+  redirect(approvedNow && project ? withClientUpdate(back, "started") : back);
 }
 
 export async function rejectWorkOrder(formData: FormData) {

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { ACCOUNTS, signIn, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
+import { fillFeasibilityDate } from "./support/work-orders";
 
 /**
  * A sale shared by coordinators, end to end: Rahul logs it on his phone with
@@ -47,6 +48,7 @@ test("a sale shared by two coordinators is logged, edited, approved and re-staff
   await rahul.getByLabel(/client name/i).fill(client);
   await rahul.getByLabel(/plant capacity/i).fill("5kW");
   await rahul.getByLabel(/total cost/i).fill("300000");
+  await fillFeasibilityDate(rahul);
 
   // He is first and cannot be taken off; partners come from a bottom sheet.
   const team = rahul.getByRole("group", { name: "Coordinators" });
@@ -153,6 +155,7 @@ test("only the coordinator who logged a pending order can add a partner, and onl
   await rahul.getByLabel(/client name/i).fill(client);
   await rahul.getByLabel(/plant capacity/i).fill("4kW");
   await rahul.getByLabel(/total cost/i).fill("240000");
+  await fillFeasibilityDate(rahul);
   await rahul.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(rahul, "Work order created.");
 

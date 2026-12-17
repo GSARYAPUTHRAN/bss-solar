@@ -3,7 +3,7 @@ import { todayISO } from "@/lib/format";
 import { checkCronRequest } from "@/server/cron/auth";
 import {
   cronDeliverer,
-  loadActiveFeasibilityProjects,
+  loadFeasibilityClocks,
   runFeasibilityAlerts,
 } from "@/server/cron/feasibility";
 
@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
   try {
     const feasibility = await runFeasibilityAlerts({
       today: todayISO(),
-      loadProjects: loadActiveFeasibilityProjects,
+      loadSales: loadFeasibilityClocks,
       deliver: cronDeliverer(),
     });
     return NextResponse.json({ ok: true, feasibility }, { headers: NO_STORE });

@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 
 const ADMIN = { email: "admin@bsssolar.test", password: "Admin@12345" };
 const COORD = { email: "coord@bsssolar.test", password: "Coord@12345" };
+const SUPERVISOR = { email: "supervisor@bsssolar.test", password: "Supervisor@12345" };
 
 async function signIn(page: import("@playwright/test").Page, email: string, password: string) {
   await page.goto("/login");
@@ -24,6 +25,12 @@ test("admin signs in and lands on the dashboard", async ({ page }) => {
 test("coordinator signs in and lands on work orders", async ({ page }) => {
   await signIn(page, COORD.email, COORD.password);
   await expect(page).toHaveURL(/\/work-orders/);
+});
+
+test("supervisor signs in and lands on the service tickets", async ({ page }) => {
+  await signIn(page, SUPERVISOR.email, SUPERVISOR.password);
+  await expect(page).toHaveURL(/\/tickets$/);
+  await expect(page.getByRole("heading", { name: "Service Tickets", exact: true })).toBeVisible();
 });
 
 test("invalid credentials show an error and stay on login", async ({ page }) => {

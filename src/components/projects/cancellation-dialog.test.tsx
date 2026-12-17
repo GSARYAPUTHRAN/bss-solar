@@ -56,7 +56,6 @@ describe("CancellationDialog — cancel or refund", () => {
       <CancellationDialog
         {...CANCEL}
         triggerLabel="Mark cancelled"
-        // 39 days in on the day it is cancelled: one renewal already borne.
         clock={{ feasibilityDate: "2026-09-01", completedAt: null, isCompleted: false }}
         unpaid={{ count: 2, total: 5500 }}
       />,
@@ -68,32 +67,32 @@ describe("CancellationDialog — cancel or refund", () => {
       "Leaves the active pipeline and KPIs",
       `${formatCurrency(120000)} collected stays in the ledger`,
       `${formatCurrency(75000)} balance is no longer counted as outstanding`,
-      `The feasibility clock stops (${formatCurrency(1000)} of renewals already borne stays a cost)`,
+      "The feasibility clock stops",
       `2 unpaid incentives (${formatCurrency(5500)} still to pay) stay owed — lower or clear them under Coordinator incentives if they won't be paid in full`,
     ]) {
       expect(within(dialog).getByText(line)).toBeInTheDocument();
     }
   });
 
-  it("recomputes what the clock has cost when another date is chosen", async () => {
+  it("names no renewal cost — KSEB never renews a feasibility — whatever date is chosen", async () => {
     const user = userEvent.setup();
     render(
       <CancellationDialog
         {...CANCEL}
         triggerLabel="Mark cancelled"
+        // 39 days in: past the 30-day deadline.
         clock={{ feasibilityDate: "2026-09-01", completedAt: null, isCompleted: false }}
       />,
     );
     await user.click(screen.getByRole("button", { name: "Mark cancelled" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/\(.*of renewals already borne stays a cost\)/)).toBeInTheDocument();
+    expect(within(dialog).getByText("The feasibility clock stops")).toBeInTheDocument();
 
-    // Cancelled on day 9: still inside the first 30-day period, nothing renewed.
     const date = within(dialog).getByLabelText(/cancelled on/i);
     await user.clear(date);
     await user.type(date, "2026-09-10");
     expect(within(dialog).getByText("The feasibility clock stops")).toBeInTheDocument();
-    expect(within(dialog).queryByText(/renewals already borne/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/renewal/i)).not.toBeInTheDocument();
   });
 
   it("posts the project, outcome, date and remarks, then closes with the action's message", async () => {
@@ -209,7 +208,7 @@ describe("ReinstateDialog", () => {
     orderDate: "2026-08-01",
     remarks: "Refunded in full",
     canSetFeasibility: true,
-    clockImpact: { feasibilityDate: "2026-01-12", costNow: 1000, costReopened: 4000 },
+    clockImpact: { feasibilityDate: "2026-01-12", validUntil: "2026-02-11" },
   };
 
   it("explains the way back and keeps the remarks as the history note", async () => {
@@ -225,20 +224,20 @@ describe("ReinstateDialog", () => {
     expect(within(dialog).getByLabelText(/remarks/i)).toHaveValue("Refunded in full");
   });
 
-  it("warns what reopening the old clock costs, with both figures", async () => {
+  it("warns that the old feasibility has expired and is not renewed", async () => {
     const user = userEvent.setup();
     render(<ReinstateDialog {...REINSTATE} />);
     await user.click(screen.getByRole("button", { name: "Reinstate" }));
     const dialog = await screen.findByRole("dialog");
 
     const note = within(dialog).getByRole("note");
-    expect(note).toHaveTextContent("Reopening the clock on the old feasibility date (12 Jan 2026)");
     expect(note).toHaveTextContent(
-      `renewal cost ${formatCurrency(1000)} → ${formatCurrency(4000)}`,
+      "The feasibility dated 12 Jan 2026 expired on 11 Feb 2026 and KSEB does not renew it.",
     );
+    expect(note).not.toHaveTextContent(/renewal cost|₹/);
   });
 
-  it("says nothing about the clock when reopening it costs the same", async () => {
+  it("says nothing about the clock when the old feasibility is still valid", async () => {
     const user = userEvent.setup();
     render(<ReinstateDialog {...REINSTATE} clockImpact={null} />);
     await user.click(screen.getByRole("button", { name: "Reinstate" }));
@@ -264,7 +263,7 @@ describe("ReinstateDialog", () => {
     expect(date).toHaveAttribute("min", "2026-08-01");
     expect(date).toHaveAttribute("max", TODAY);
     await user.type(date, "2026-10-05");
-    // The count now restarts from the new date: the old-date warning no longer applies.
+    // The 30 days now count from the new date: the old-date warning no longer applies.
     expect(within(dialog).queryByRole("note")).not.toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "Reinstate project" }));

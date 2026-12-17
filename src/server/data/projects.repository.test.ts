@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DOCUMENTS_FILTERS,
+  FEASIBILITY_FILTERS,
   PROJECT_STATUS_FILTERS,
   matchesCoordinator,
+  matchesDocumentsFilter,
   matchesFeasibilityFilter,
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
-  type FeasibilityFilter,
   type IncentiveFilter,
 } from "@/lib/domain/project-list";
 import type { PageParams } from "@/lib/pagination";
@@ -112,6 +114,8 @@ function passes(row: Row, [op, col, ...args]: Call): boolean {
       return value != null && (value as number) > (args[0] as number);
     case "gte":
       return value != null && (value as number) >= (args[0] as number);
+    case "lt":
+      return value != null && (value as number) < (args[0] as number);
     case "lte":
       return value != null && (value as number) <= (args[0] as number);
     case "contains":
@@ -144,7 +148,6 @@ function listRow(id: string, over: Partial<ProjectListRow> = {}): ProjectListRow
     balance_due: 0,
     feasibility_date: null,
     feasibility_days_left: null,
-    feasibility_renewals: 0,
     coordinator_ids: [RAVI],
     incentive_count: 0,
     incentive_unpaid_count: 0,
@@ -153,10 +156,13 @@ function listRow(id: string, over: Partial<ProjectListRow> = {}): ProjectListRow
     incentive_paid_coordinator_ids: [],
     ...over,
   } as ProjectListRow;
-  // The view's own rule: only a commissioned, live project can be payment-pending.
+  // The view's own rules: only a commissioned, live project can be payment-pending
+  // — or have its documents pending (fully paid, not handed over).
+  const live = base.is_completed && base.cancellation == null;
   return {
     ...base,
-    payment_pending: base.is_completed && base.cancellation == null && base.balance_due! > 0,
+    payment_pending: live && base.balance_due! > 0,
+    documents_pending: live && base.balance_due! <= 0 && !base.documents_handed_over_on,
   };
 }
 
@@ -165,18 +171,19 @@ const ROWS: ProjectListRow[] = [
   listRow("active-clock", {
     feasibility_date: "2026-09-25",
     feasibility_days_left: 3,
-    feasibility_renewals: 0,
     coordinator_ids: [RAVI, ABHIJITH],
   }),
   listRow("active-far", { feasibility_date: "2026-10-05", feasibility_days_left: 25 }),
-  listRow("active-extended", {
+  // Past its deadline: KSEB never renews a feasibility.
+  listRow("active-expired", {
     feasibility_date: "2026-08-01",
-    feasibility_days_left: 20,
-    feasibility_renewals: 1,
+    feasibility_days_left: -40,
+    feasibility_expired: true,
   }),
   listRow("done-paid", { is_completed: true }),
   listRow("done-unpaid", { is_completed: true, balance_due: 40000, coordinator_ids: [ABHIJITH] }),
-  listRow("done-extended", { is_completed: true, feasibility_date: "2026-01-01", feasibility_renewals: 2 }),
+  listRow("done-late", { is_completed: true, feasibility_date: "2026-01-01" }),
+  listRow("done-handed-over", { is_completed: true, documents_handed_over_on: "2026-12-01" }),
   listRow("cancelled", { cancellation: "cancelled", cancelled_on: "2026-10-01", balance_due: 15000 }),
   listRow("refunded", {
     cancellation: "refunded",
@@ -184,7 +191,6 @@ const ROWS: ProjectListRow[] = [
     feasibility_date: "2026-08-01",
     // The view leaves days-left null once a project is cancelled.
     feasibility_days_left: null,
-    feasibility_renewals: 1,
     coordinator_ids: [RAVI, MANOHAR],
   }),
   listRow("refunded-after-commissioning", {
@@ -256,7 +262,23 @@ describe("projectsRepository.page — filters agree with the row predicates", ()
     ]);
   });
 
-  it.each(["expiring", "extended", "not_set"] as FeasibilityFilter[])(
+  it.each(DOCUMENTS_FILTERS)("documents=%s", async (documents) => {
+    expect(idsOf(await filtered({ documents }))).toEqual(
+      idsOf(ROWS.filter((r) => matchesDocumentsFilter(r, documents)) as unknown as Row[]),
+    );
+  });
+
+  it("documents: commissioned, live, fully paid and not handed over", async () => {
+    expect(idsOf(await filtered({ documents: "pending" }))).toEqual(["done-late", "done-paid"]);
+    expect(callsNamed("eq")).toContainEqual(["eq", "documents_pending", true]);
+  });
+
+  it("ignores an unknown documents value instead of failing the page", async () => {
+    await projectsRepository.page(params({ documents: "all" }));
+    expect(filtersOf()).toEqual([]);
+  });
+
+  it.each(FEASIBILITY_FILTERS)(
     "feasibility=%s",
     async (feasibility) => {
       expect(idsOf(await filtered({ feasibility }))).toEqual(
@@ -270,8 +292,14 @@ describe("projectsRepository.page — filters agree with the row predicates", ()
     expect(notSet).not.toContain("custom");
     expect(notSet).not.toContain("cancelled");
     expect(notSet).toContain("active");
-    // Renewals BSS bore stay visible after the clock stopped.
-    expect(idsOf(await filtered({ feasibility: "extended" }))).toContain("refunded");
+    // Only a live project is expired: commissioning or a refund stops the clock.
+    expect(idsOf(await filtered({ feasibility: "expired" }))).toEqual(["active-expired"]);
+    expect(idsOf(await filtered({ feasibility: "expiring" }))).toEqual(["active-clock"]);
+  });
+
+  it("ignores the old 'extended' filter instead of failing the page", async () => {
+    await projectsRepository.page(params({ feasibility: "extended" }));
+    expect(filtersOf()).toEqual([]);
   });
 
   it("coordinator matches any member of the sale, not only the first", async () => {
@@ -379,6 +407,15 @@ describe("projectsRepository.page — search and order", () => {
       "order",
       "incentive_total",
       { ascending: true, nullsFirst: false },
+    ]);
+  });
+
+  it("sorts by the days in the current stage, the closed projects (none) last", async () => {
+    await projectsRepository.page(params({}, { sort: "days_in_stage", dir: "desc" }));
+    expect(callsNamed("order")[0]).toEqual([
+      "order",
+      "days_in_stage",
+      { ascending: false, nullsFirst: false },
     ]);
   });
 
@@ -529,6 +566,9 @@ describe("projectsRepository.byId", () => {
       },
     ]);
     expect(project?.cancelled_by_name).toBe("BSS Admin");
+    // Nobody marked the documents handed over on this one.
+    expect(project?.documents_handed_over_by_name).toBeNull();
+    expect(project).not.toHaveProperty("documents_by_profile");
     // The work order is the order alone; the people live on the project.
     expect(project?.work_order).not.toHaveProperty("coordinators");
     expect(project?.work_order).toMatchObject({ client_name: "Anand Kumar", plan_type: "solar" });
@@ -621,6 +661,24 @@ describe("projectsRepository.byId", () => {
     });
   });
 
+  it("names who marked the documents handed over, as far as the viewer may read", async () => {
+    response = {
+      data: {
+        ...DETAIL,
+        documents_handed_over_on: "2026-12-10",
+        documents_handed_over_by: "admin-1",
+        documents_note: "Invoice and warranty cards",
+        documents_by_profile: [{ full_name: "BSS Admin" }],
+      },
+      error: null,
+    };
+    expect(await projectsRepository.byId("p1")).toMatchObject({
+      documents_handed_over_on: "2026-12-10",
+      documents_handed_over_by_name: "BSS Admin",
+      documents_note: "Invoice and warranty cards",
+    });
+  });
+
   it("is null for a project that is not there", async () => {
     response = { data: null, error: null };
     expect(await projectsRepository.byId("gone")).toBeNull();
@@ -645,6 +703,19 @@ describe("projectsRepository.byId", () => {
       "recorder:profiles!coordinator_incentive_payments_recorded_by_fkey(full_name)",
     );
     expect(columns).toContain("cancelled_by_profile:profiles!projects_cancelled_by_fkey(full_name)");
+    expect(columns).toContain(
+      "documents_by_profile:profiles!projects_documents_handed_over_by_fkey(full_name)",
+    );
+    // The stage clock, the plant's brands and the documents handover.
+    for (const column of [
+      "stage_entered_at",
+      "panel_brand",
+      "inverter_brand",
+      "documents_handed_over_on",
+      "documents_note",
+    ]) {
+      expect(columns.split("work_order:")[0]).toContain(column);
+    }
     // projects.coordinator_id / coordinator_incentive / incentive_paid_on are deprecated.
     expect(columns).not.toContain("projects_coordinator_id_fkey");
     expect(columns).not.toMatch(/\bcoordinator_incentive\b/);
@@ -666,10 +737,16 @@ describe("projectsRepository.brief", () => {
         cancellation: null,
         cancelled_on: null,
         cancellation_remarks: null,
+        panel_brand: "Demo Panels A",
+        inverter_brand: null,
+        documents_handed_over_on: null,
         work_order: {
           client_name: "Anand Kumar",
           plan_type: "custom",
           order_date: "2026-08-01",
+          // numeric(12,2) arrives as text.
+          total_cost: "195000.00",
+          advance_amount: null,
           coordinators: [
             {
               coordinator_id: RAVI,
@@ -705,9 +782,15 @@ describe("projectsRepository.brief", () => {
       cancellation: null,
       cancelled_on: null,
       cancellation_remarks: null,
+      panel_brand: "Demo Panels A",
+      inverter_brand: null,
+      documents_handed_over_on: null,
       client_name: "Anand Kumar",
       plan_type: "custom",
       order_date: "2026-08-01",
+      // The contract, for whether the sale is settled.
+      total_cost: 195000,
+      advance_amount: null,
       coordinators: [
         {
           id: RAVI,
@@ -905,6 +988,61 @@ describe("projectsRepository writes", () => {
         feasibility_date: "2026-10-05",
       },
     ]);
+  });
+
+  it("setEquipment writes the two brands alone", async () => {
+    response = { data: [{ id: "p1" }], error: null };
+    expect(
+      await projectsRepository.setEquipment("p1", {
+        panel_brand: "Demo Panels A",
+        inverter_brand: null,
+      }),
+    ).toEqual({ error: null });
+    expect(written().calls).toEqual([
+      ["update", { panel_brand: "Demo Panels A", inverter_brand: null }],
+      ["eq", "id", "p1"],
+      ["select", "id"],
+    ]);
+  });
+
+  it("setEquipment passes the database's refusal on, and reports a write RLS filtered out", async () => {
+    response = {
+      data: null,
+      error: { code: "23514", message: "Record the panel and inverter brands before commissioning" },
+    };
+    expect(
+      await projectsRepository.setEquipment("p1", { panel_brand: null, inverter_brand: null }),
+    ).toEqual({ error: "Record the panel and inverter brands before commissioning" });
+    response = { data: [], error: null };
+    expect(
+      await projectsRepository.setEquipment("p1", { panel_brand: "A", inverter_brand: "B" }),
+    ).toEqual({ error: "Project not found, or you cannot edit it." });
+  });
+
+  it("setDocumentsHandover writes the day and the note — never who did it", async () => {
+    response = { data: [{ id: "p1" }], error: null };
+    await projectsRepository.setDocumentsHandover("p1", {
+      documents_handed_over_on: "2026-12-10",
+      documents_note: "Invoice and warranty cards",
+    });
+    expect(written().calls[0]).toEqual([
+      "update",
+      { documents_handed_over_on: "2026-12-10", documents_note: "Invoice and warranty cards" },
+    ]);
+    expect(JSON.stringify(written().calls)).not.toContain("documents_handed_over_by");
+  });
+
+  it("setDocumentsHandover(null) undoes it: the day and the note cleared", async () => {
+    response = { data: [{ id: "p1" }], error: null };
+    await projectsRepository.setDocumentsHandover("p1", null);
+    expect(written().calls[0]).toEqual([
+      "update",
+      { documents_handed_over_on: null, documents_note: null },
+    ]);
+    response = { data: [], error: null };
+    expect(await projectsRepository.setDocumentsHandover("p1", null)).toEqual({
+      error: "Project not found, or you cannot edit it.",
+    });
   });
 
   it("setFeasibilityDate writes the date alone", async () => {

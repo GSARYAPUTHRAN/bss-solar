@@ -31,10 +31,10 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 import {
-  loadActiveFeasibilityProjects,
+  loadFeasibilityClocks,
   runFeasibilityAlerts,
   withCachedOfficeIds,
-  type FeasibilityProject,
+  type FeasibilityClock,
 } from "./feasibility";
 import type { DeliveryReport } from "@/server/notifications/deliver";
 import type { NotificationEvent } from "@/lib/domain/notifications";
@@ -42,8 +42,9 @@ import type { NotificationStore } from "@/server/notifications/store";
 
 const TODAY = "2026-10-10";
 
-function project(over: Partial<FeasibilityProject> = {}): FeasibilityProject {
+function project(over: Partial<FeasibilityClock> = {}): FeasibilityClock {
   return {
+    workOrderId: `wo-${over.projectId ?? "p1"}`,
     projectId: "p1",
     coordinatorIds: ["c1"],
     clientName: "Anand Kumar",
@@ -67,36 +68,46 @@ function delivered(event: NotificationEvent, over: Partial<DeliveryReport> = {})
 }
 
 describe("runFeasibilityAlerts", () => {
-  it("delivers what each project's clock warrants and totals the results", async () => {
+  it("delivers what each sale's clock warrants and totals the results", async () => {
     const deliver = vi.fn(async (e: NotificationEvent) => delivered(e));
     const report = await runFeasibilityAlerts({
       today: TODAY,
-      loadProjects: async () => [
-        // Day 25 of 30: expiring (7-day threshold).
+      loadSales: async () => [
+        // Day 25 of 30: expiring, 5 days left.
         project({ projectId: "expiring", feasibilityDate: "2026-09-15" }),
-        // Day 32: renewed yesterday and not yet expiring.
-        project({ projectId: "extended", feasibilityDate: "2026-09-08" }),
-        // Day 40: renewed 9 days ago (e.g. an imported legacy project) — old news.
-        project({ projectId: "renewed-earlier", feasibilityDate: "2026-08-31" }),
+        // Day 29 of 30: expiring, 1 day left.
+        project({ projectId: "last-call", feasibilityDate: "2026-09-11" }),
+        // Day 32: two days past its deadline — the one "expired" alert.
+        project({ projectId: "expired", feasibilityDate: "2026-09-08" }),
+        // Day 60: expired long ago — no flood of old news.
+        project({ projectId: "long-gone", feasibilityDate: "2026-08-11" }),
+        // A pending work order on day 22: 8 days left.
+        project({ workOrderId: "wo-pending", projectId: null, feasibilityDate: "2026-09-18" }),
         // Started today: nothing to say.
         project({ projectId: "fresh" }),
       ],
       deliver,
     });
 
-    const types = deliver.mock.calls.map(([e]) => `${e.type}:${"projectId" in e ? e.projectId : ""}`);
-    expect(types.sort()).toEqual([
-      "feasibility.expiring:expiring",
-      "feasibility.extended:extended",
+    const sent = deliver.mock.calls.map(([e]) =>
+      e.type === "feasibility.expiring" || e.type === "feasibility.expired"
+        ? `${e.type}:${e.workOrderId}:${e.projectId}`
+        : e.type,
+    );
+    expect(sent.sort()).toEqual([
+      "feasibility.expired:wo-expired:expired",
+      "feasibility.expiring:wo-expiring:expiring",
+      "feasibility.expiring:wo-last-call:last-call",
+      "feasibility.expiring:wo-pending:null",
     ]);
     expect(report).toEqual({
       date: TODAY,
-      projectsScanned: 4,
-      events: 2,
-      delivered: 2,
+      salesScanned: 6,
+      events: 4,
+      delivered: 4,
       failed: 0,
-      inserted: 4,
-      pushed: 2,
+      inserted: 8,
+      pushed: 4,
       failedPushes: 0,
       prunedSubscriptions: 0,
     });
@@ -106,7 +117,7 @@ describe("runFeasibilityAlerts", () => {
     const deliver = vi.fn(async (e: NotificationEvent) => delivered(e));
     await runFeasibilityAlerts({
       today: TODAY,
-      loadProjects: async () => [project({ feasibilityDate: "2026-09-15" })],
+      loadSales: async () => [project({ feasibilityDate: "2026-09-15" })],
       deliver,
     });
     expect(deliver.mock.calls[0][0].actorId).toBeNull();
@@ -120,7 +131,7 @@ describe("runFeasibilityAlerts", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const report = await runFeasibilityAlerts({
       today: TODAY,
-      loadProjects: async () => [
+      loadSales: async () => [
         project({ projectId: "bad", feasibilityDate: "2026-09-15" }),
         project({ projectId: "good", feasibilityDate: "2026-09-15" }),
       ],
@@ -135,13 +146,13 @@ describe("runFeasibilityAlerts", () => {
     const deliver = vi.fn(async (e: NotificationEvent) => delivered(e));
     const report = await runFeasibilityAlerts({
       today: TODAY,
-      loadProjects: async () => [
+      loadSales: async () => [
         project({ projectId: "broken", feasibilityDate: "15/09/2026" }),
         project({ projectId: "ok", feasibilityDate: "2026-09-15" }),
       ],
       deliver,
     });
-    expect(report).toMatchObject({ projectsScanned: 2, events: 1, delivered: 1 });
+    expect(report).toMatchObject({ salesScanned: 2, events: 1, delivered: 1 });
     error.mockRestore();
   });
 
@@ -157,7 +168,7 @@ describe("runFeasibilityAlerts", () => {
     });
     const report = await runFeasibilityAlerts({
       today: TODAY,
-      loadProjects: async () =>
+      loadSales: async () =>
         Array.from({ length: 9 }, (_, i) =>
           project({ projectId: `p${i}`, feasibilityDate: "2026-09-15" }),
         ),
@@ -172,10 +183,10 @@ describe("runFeasibilityAlerts", () => {
     const deliver = vi.fn();
     const report = await runFeasibilityAlerts({
       today: TODAY,
-      loadProjects: async () => [],
+      loadSales: async () => [],
       deliver,
     });
-    expect(report).toMatchObject({ projectsScanned: 0, events: 0, delivered: 0 });
+    expect(report).toMatchObject({ salesScanned: 0, events: 0, delivered: 0 });
     expect(deliver).not.toHaveBeenCalled();
   });
 
@@ -183,7 +194,7 @@ describe("runFeasibilityAlerts", () => {
     await expect(
       runFeasibilityAlerts({
         today: TODAY,
-        loadProjects: async () => {
+        loadSales: async () => {
           throw new Error("no service role");
         },
         deliver: vi.fn(),
@@ -197,7 +208,7 @@ describe("runFeasibilityAlerts — shared and cancelled sales", () => {
     const deliver = vi.fn(async (e: NotificationEvent) => delivered(e));
     await runFeasibilityAlerts({
       today: TODAY,
-      loadProjects: async () => [
+      loadSales: async () => [
         project({ coordinatorIds: ["c1", "c2", "c3"], feasibilityDate: "2026-09-15" }),
       ],
       deliver,
@@ -215,19 +226,46 @@ describe("runFeasibilityAlerts — shared and cancelled sales", () => {
       const deliver = vi.fn(async (e: NotificationEvent) => delivered(e));
       const report = await runFeasibilityAlerts({
         today: TODAY,
-        loadProjects: async () => [
+        loadSales: async () => [
           project({ feasibilityDate: "2026-09-15", cancellation }),
         ],
         deliver,
       });
       expect(deliver).not.toHaveBeenCalled();
-      expect(report).toMatchObject({ projectsScanned: 1, events: 0 });
+      expect(report).toMatchObject({ salesScanned: 1, events: 0 });
     },
   );
 });
 
-describe("loadActiveFeasibilityProjects", () => {
+describe("loadFeasibilityClocks", () => {
   const MEMBER = (coordinator_id: string, sort_order: number) => ({ coordinator_id, sort_order });
+  const EMPTY = { data: [], error: null };
+
+  const projectRow = (over: Record<string, unknown> = {}) => ({
+    id: "p1",
+    work_order_id: "wo-1",
+    feasibility_date: "2026-09-15",
+    completed_at: null,
+    is_completed: false,
+    cancellation: null,
+    work_order: { client_name: "Anand Kumar", coordinators: [MEMBER("c1", 1)] },
+    ...over,
+  });
+  const pendingRow = (over: Record<string, unknown> = {}) => ({
+    id: "wo-2",
+    client_name: "Meera Nair",
+    feasibility_date: "2026-10-01",
+    coordinators: [MEMBER("c2", 1)],
+    ...over,
+  });
+
+  /** The calls made against one table, from its `from()` to the next one. */
+  function callsOn(table: string) {
+    const start = db.calls.findIndex(([name, arg]) => name === "from" && arg === table);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const next = db.calls.findIndex(([name], i) => i > start && name === "from");
+    return db.calls.slice(start, next === -1 ? undefined : next);
+  }
 
   beforeEach(() => {
     db.calls = [];
@@ -238,24 +276,21 @@ describe("loadActiveFeasibilityProjects", () => {
     db.pages = [
       {
         data: [
-          {
-            id: "p1",
-            feasibility_date: "2026-09-15",
-            completed_at: null,
-            is_completed: false,
-            cancellation: null,
+          projectRow({
             work_order: {
               client_name: "Anand Kumar",
               // The embed's order is not the sale's order.
               coordinators: [MEMBER("c2", 2), MEMBER("c3", 3), MEMBER("c1", 1)],
             },
-          },
+          }),
         ],
         error: null,
       },
+      EMPTY,
     ];
-    expect(await loadActiveFeasibilityProjects()).toEqual([
+    expect(await loadFeasibilityClocks()).toEqual([
       {
+        workOrderId: "wo-1",
         projectId: "p1",
         coordinatorIds: ["c1", "c2", "c3"],
         clientName: "Anand Kumar",
@@ -267,13 +302,37 @@ describe("loadActiveFeasibilityProjects", () => {
     ]);
   });
 
-  it("reads only live, uncommissioned projects with a clock — cancelled and refunded ones are out", async () => {
-    await loadActiveFeasibilityProjects();
-    expect(db.calls).toContainEqual(["eq", "is_completed", false]);
-    expect(db.calls).toContainEqual(["is", "cancellation", null]);
-    expect(db.calls).toContainEqual(["not", "feasibility_date", "is", null]);
+  it("adds the pending work orders with a date — the clock runs before approval", async () => {
+    db.pages = [
+      { data: [projectRow()], error: null },
+      {
+        data: [pendingRow({ coordinators: [MEMBER("c3", 2), MEMBER("c2", 1)] })],
+        error: null,
+      },
+    ];
+    expect(await loadFeasibilityClocks()).toEqual([
+      expect.objectContaining({ workOrderId: "wo-1", projectId: "p1" }),
+      {
+        workOrderId: "wo-2",
+        projectId: null,
+        coordinatorIds: ["c2", "c3"],
+        clientName: "Meera Nair",
+        feasibilityDate: "2026-10-01",
+        completedAt: null,
+        isCompleted: false,
+      },
+    ]);
+  });
 
-    const columns = String(db.calls.find(([name]) => name === "select")?.[1]);
+  it("reads only live, uncommissioned projects with a clock — cancelled and refunded ones are out", async () => {
+    await loadFeasibilityClocks();
+    const projects = callsOn("projects");
+    expect(projects).toContainEqual(["eq", "is_completed", false]);
+    expect(projects).toContainEqual(["is", "cancellation", null]);
+    expect(projects).toContainEqual(["not", "feasibility_date", "is", null]);
+
+    const columns = String(projects.find(([name]) => name === "select")?.[1]);
+    expect(columns).toContain("work_order_id");
     expect(columns).toContain(
       "coordinators:work_order_coordinators!work_order_coordinators_work_order_id_fkey(coordinator_id, sort_order)",
     );
@@ -281,64 +340,85 @@ describe("loadActiveFeasibilityProjects", () => {
     expect(columns.split("work_order:")[0]).not.toContain("coordinator_id");
   });
 
+  it("reads only pending work orders with a date — approved ones are their projects, rejected ones have no clock", async () => {
+    await loadFeasibilityClocks();
+    const orders = callsOn("work_orders");
+    expect(orders).toContainEqual(["eq", "status", "pending"]);
+    expect(orders).toContainEqual(["not", "feasibility_date", "is", null]);
+    expect(String(orders.find(([name]) => name === "select")?.[1])).toContain(
+      "coordinators:work_order_coordinators!work_order_coordinators_work_order_id_fkey(coordinator_id, sort_order)",
+    );
+  });
+
   it("copes with a project whose work order cannot be read", async () => {
-    db.pages = [
-      {
-        data: [
-          {
-            id: "p1",
-            feasibility_date: "2026-09-15",
-            completed_at: null,
-            is_completed: false,
-            cancellation: null,
-            work_order: null,
-          },
-        ],
-        error: null,
-      },
-    ];
-    expect(await loadActiveFeasibilityProjects()).toMatchObject([
-      { projectId: "p1", coordinatorIds: [], clientName: "A project" },
+    db.pages = [{ data: [projectRow({ work_order: null })], error: null }, EMPTY];
+    expect(await loadFeasibilityClocks()).toMatchObject([
+      { projectId: "p1", workOrderId: "wo-1", coordinatorIds: [], clientName: "A project" },
     ]);
   });
 
-  it("pages through a long list", async () => {
-    const row = (i: number) => ({
-      id: `p${i}`,
-      feasibility_date: "2026-09-15",
-      completed_at: null,
-      is_completed: false,
-      cancellation: null,
-      work_order: { client_name: "X", coordinators: [MEMBER("c1", 1)] },
-    });
+  it("pages through long lists", async () => {
     db.pages = [
-      { data: Array.from({ length: 1000 }, (_, i) => row(i)), error: null },
-      { data: [row(1000)], error: null },
+      { data: Array.from({ length: 1000 }, (_, i) => projectRow({ id: `p${i}` })), error: null },
+      { data: [projectRow({ id: "p1000" })], error: null },
+      { data: Array.from({ length: 1000 }, (_, i) => pendingRow({ id: `w${i}` })), error: null },
+      EMPTY,
     ];
-    expect(await loadActiveFeasibilityProjects()).toHaveLength(1001);
+    expect(await loadFeasibilityClocks()).toHaveLength(2001);
     expect(db.calls.filter(([name]) => name === "range")).toEqual([
+      ["range", 0, 999],
+      ["range", 1000, 1999],
       ["range", 0, 999],
       ["range", 1000, 1999],
     ]);
   });
 
-  it("fails the run when the lookup fails (no alerts is not the same as no projects)", async () => {
+  it("fails the run when a lookup fails (no alerts is not the same as no sales)", async () => {
     db.pages = [{ data: null, error: { message: "permission denied" } }];
-    await expect(loadActiveFeasibilityProjects()).rejects.toThrow(
+    await expect(loadFeasibilityClocks()).rejects.toThrow(
       "feasibility project lookup failed: permission denied",
+    );
+    db.pages = [EMPTY, { data: null, error: { message: "permission denied" } }];
+    await expect(loadFeasibilityClocks()).rejects.toThrow(
+      "feasibility work order lookup failed: permission denied",
     );
   });
 });
 
 describe("withCachedOfficeIds", () => {
-  function store(officeIds: NotificationStore["officeIds"]): NotificationStore {
+  function store(
+    officeIds: NotificationStore["officeIds"],
+    supervisorIds: NotificationStore["supervisorIds"] = vi.fn(async () => []),
+  ): NotificationStore {
     return {
       officeIds,
+      supervisorIds,
       insert: vi.fn(async () => []),
       subscriptionsFor: vi.fn(async () => []),
       removeSubscriptions: vi.fn(async () => {}),
     };
   }
+
+  it("looks the supervisors up once per run too, apart from the office", async () => {
+    const office = vi.fn(async () => ["a1"]);
+    const supervisors = vi.fn(async () => ["sup-1"]);
+    const cached = withCachedOfficeIds(store(office, supervisors));
+    expect(await cached.supervisorIds()).toEqual(["sup-1"]);
+    expect(await cached.supervisorIds()).toEqual(["sup-1"]);
+    expect(await cached.officeIds()).toEqual(["a1"]);
+    expect(supervisors).toHaveBeenCalledTimes(1);
+    expect(office).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not cache a failed supervisor lookup", async () => {
+    const supervisors = vi
+      .fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce(new Error("blip"))
+      .mockResolvedValue(["sup-1"]);
+    const cached = withCachedOfficeIds(store(async () => [], supervisors));
+    await expect(cached.supervisorIds()).rejects.toThrow("blip");
+    expect(await cached.supervisorIds()).toEqual(["sup-1"]);
+  });
 
   it("looks the office up once per run", async () => {
     const lookup = vi.fn(async () => ["a1", "s1"]);

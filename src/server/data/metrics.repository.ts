@@ -17,10 +17,18 @@ export interface DashboardMetrics {
   commissionedUnpaid: number;
   /** Total balance due across those projects. */
   outstandingAmount: number;
-  /** Active projects within 7 days of their feasibility validity lapsing. */
+  /**
+   * Live projects in the last 10 days before their feasibility deadline (the
+   * deadline day included).
+   */
   feasibilityExpiring: number;
-  /** Σ renewal fees BSS has borne (₹1,000 per extra 30-day period). */
-  feasibilityExtensionCost: number;
+  /** Live projects past their feasibility deadline — KSEB never renews it. */
+  feasibilityExpired: number;
+  /**
+   * Commissioned (or handed over), live, fully paid projects whose invoices and
+   * certificates have not been handed over yet.
+   */
+  documentsPending: number;
   /**
    * Σ coordinator incentives still to pay — what was agreed less the instalments
    * paid against it, per person (everyone on every sale).
@@ -42,7 +50,8 @@ const EMPTY: DashboardMetrics = {
   commissionedUnpaid: 0,
   outstandingAmount: 0,
   feasibilityExpiring: 0,
-  feasibilityExtensionCost: 0,
+  feasibilityExpired: 0,
+  documentsPending: 0,
   incentivePending: 0,
   cancelledProjects: 0,
   refundedProjects: 0,
@@ -76,7 +85,8 @@ async function readDashboard(): Promise<{ metrics: DashboardMetrics } | { error:
       commissionedUnpaid: n(row.commissioned_unpaid),
       outstandingAmount: n(row.outstanding_amount),
       feasibilityExpiring: n(row.feasibility_expiring),
-      feasibilityExtensionCost: n(row.feasibility_extension_cost),
+      feasibilityExpired: n(row.feasibility_expired),
+      documentsPending: n(row.documents_pending),
       incentivePending: n(row.incentive_pending),
       cancelledProjects: n(row.cancelled_projects),
       refundedProjects: n(row.refunded_projects),

@@ -1,19 +1,14 @@
 import { test, expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { ACCOUNTS, signedInPage } from "./support/accounts";
 import { expectFlash, flashToast } from "./support/flash";
+import { displayDate, fillFeasibilityDate, istDaysAgo } from "./support/work-orders";
 
 // Seeded (supabase/seed.sql): Rahul Menon's 5 kW plant, on a Federal Bank loan,
-// 40 days into its KSEB feasibility (one ₹1,000 renewal) with no incentive.
+// 40 days into its KSEB feasibility — expired 10 days ago, since KSEB allows 30
+// days and never renews it — with no incentive.
 const CLIENT = "Vijay Menon";
 
 const SAVED = "Project settings saved.";
-
-/** An IST calendar date `days` before today, as the date inputs expect it. */
-function istDaysAgo(days: number): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
-    new Date(Date.now() - days * 86_400_000),
-  );
-}
 
 async function openProject(page: Page) {
   await page.goto(`/projects?view=list&q=${encodeURIComponent(CLIENT)}`);
@@ -74,10 +69,15 @@ test("the office sets feasibility and an incentive; the coordinator sees them re
   const admin = await signedInPage(browser, ACCOUNTS.admin);
   await openProject(admin);
 
-  // 20 days into the first 30-day validity period: 10 days left, no renewals.
+  // 20 days into its 30: 10 days left to commission, which is "expiring".
   await saveFeasibilityDate(admin, istDaysAgo(20));
-  await expect(admin.getByText(/^feasibility valid$/i).first()).toBeVisible();
+  await expect(admin.getByText(/^expiring · 10 days left$/i).first()).toBeVisible();
   await expect(admin.getByText("10 days", { exact: true })).toBeVisible();
+  // The deadline is the date + 30: ten days from today.
+  await expect(summaryRow(admin, /^deadline$/i)).toContainText(displayDate(istDaysAgo(-10)));
+  // Nothing about renewing it any more.
+  await expect(admin.getByText(/renewals?/i)).toHaveCount(0);
+  await expect(admin.getByText(/extension cost/i)).toHaveCount(0);
 
   // The incentive is Rahul's own, set on his form.
   await saveIncentive(admin, ACCOUNTS.rahul.fullName, "2750");
@@ -109,9 +109,10 @@ test("the office sets feasibility and an incentive; the coordinator sees them re
   await coord.context().close();
 
   // Put the seeded state back so the rest of the suite sees what seed.sql set
-  // up: 40 days in (one renewal), and an empty amount removes the incentive.
+  // up: 40 days in (expired, never renewed), and an empty amount removes the
+  // incentive.
   await saveFeasibilityDate(admin, istDaysAgo(40));
-  await expect(admin.getByText(/^extended ×1$/i).first()).toBeVisible();
+  await expect(admin.getByText(/^expired 10 days ago$/i).first()).toBeVisible();
   await saveIncentive(admin, ACCOUNTS.rahul.fullName, "");
   await expect(summaryRow(admin, /^incentives$/i)).not.toContainText("₹");
   await admin.context().close();
@@ -124,6 +125,7 @@ async function approvedProjectOfRahul(browser: Browser, client: string): Promise
   await rahul.getByLabel(/client name/i).fill(client);
   await rahul.getByLabel(/plant capacity/i).fill("3kW");
   await rahul.getByLabel(/total cost/i).fill("180000");
+  await fillFeasibilityDate(rahul);
   await rahul.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(rahul, "Work order created.");
   await rahul.context().close();

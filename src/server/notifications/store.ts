@@ -31,6 +31,8 @@ const USERS_PER_LOOKUP = MAX_ROWS_PER_REQUEST / MAX_DEVICES_PER_USER;
 export interface NotificationStore {
   /** Every admin + the SuperAdmin. */
   officeIds(): Promise<string[]>;
+  /** Every supervisor (the service desk). */
+  supervisorIds(): Promise<string[]>;
   /**
    * Insert rows; a row whose (recipient, dedupe_key) was ever sent before is
    * skipped, even if the user has since deleted it from their inbox.
@@ -51,6 +53,15 @@ export function serviceRoleStore(): NotificationStore {
         .select("id")
         .in("role", OFFICE_ROLES);
       if (error) throw new Error(`office lookup failed: ${error.message}`);
+      return (data ?? []).map((r) => r.id);
+    },
+
+    async supervisorIds() {
+      const { data, error } = await db
+        .from("profiles")
+        .select("id")
+        .eq("role", "supervisor");
+      if (error) throw new Error(`supervisor lookup failed: ${error.message}`);
       return (data ?? []).map((r) => r.id);
     },
 

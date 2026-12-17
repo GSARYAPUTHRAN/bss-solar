@@ -15,6 +15,10 @@ import {
   StageBadge,
 } from "@/components/status-badges";
 import { IncentiveTotal, SaleIncentiveLine } from "@/components/projects/incentive-badge";
+import {
+  StageDaysCell,
+  StageDaysSuffix,
+} from "@/components/projects/stage-days";
 import { PROJECT_STAGES } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import { FINANCING, statusOptions } from "@/lib/domain/status";
@@ -22,12 +26,15 @@ import { amount } from "@/lib/domain/payment";
 import { PLAN_TYPE, PLAN_TYPES, completionLabel } from "@/lib/domain/plan";
 import { teamNote } from "@/lib/domain/work-order-list";
 import {
+  DOCUMENTS_FILTERS,
+  DOCUMENTS_FILTER_LABELS,
   FEASIBILITY_FILTERS,
   FEASIBILITY_FILTER_LABELS,
   INCENTIVE_FILTERS,
   INCENTIVE_FILTER_LABELS,
   PROJECT_STATUS_FILTERS,
   PROJECT_STATUS_FILTER_LABELS,
+  isDocumentsFilter,
   isFeasibilityFilter,
   isIncentiveFilter,
   isPlanFilter,
@@ -35,6 +42,7 @@ import {
   listRowFeasibility,
   listRowProgress,
   matchesCoordinator,
+  matchesDocumentsFilter,
   matchesFeasibilityFilter,
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
@@ -47,7 +55,10 @@ import type { ProjectListRow } from "@/lib/types";
 const FROM_MD = "hidden md:table-cell";
 const FROM_LG = "hidden lg:table-cell";
 
-/** Cancelled / refunded, then commissioned (or handed over), else the stage. */
+/**
+ * Cancelled / refunded, then commissioned (or handed over), else the stage and
+ * how long the project has been in it ("· 12 days").
+ */
 function StageCell({ project: p }: { project: ProjectListRow }) {
   if (p.cancellation) return <CancellationBadge cancellation={p.cancellation} />;
   return p.is_completed ? (
@@ -55,19 +66,23 @@ function StageCell({ project: p }: { project: ProjectListRow }) {
       {completionLabel(p.plan_type)}
     </Badge>
   ) : (
-    <StageBadge stage={p.current_stage} plan={p.plan_type} />
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <StageBadge stage={p.current_stage} plan={p.plan_type} />
+      <StageDaysSuffix days={p.days_in_stage} />
+    </span>
   );
 }
 
 /**
- * Feasibility, but only while the clock is running or worth a look. A custom
- * plan has no KSEB process, and a cancelled project with no date has no clock.
+ * Feasibility, but only while the deadline matters. A custom plan has no KSEB
+ * process, a cancelled project with no date has none, and once a project is
+ * commissioned, cancelled or refunded its deadline no longer counts.
  */
 function FeasibilityCell({ project }: { project: ProjectListRow }) {
   if (project.plan_type === "custom") return <>—</>;
   const status = listRowFeasibility(project);
   if (status.state === "not_set" && project.cancellation) return <>—</>;
-  if (status.state === "closed" && status.renewals === 0) return <>—</>;
+  if (status.state === "closed") return <>—</>;
   return <FeasibilityBadge status={status} />;
 }
 
@@ -92,7 +107,7 @@ function MobileSummary({
         <PlanBadge plan={p.plan_type} />
         {/* A cancelled project's stage cell already says nothing more is due. */}
         {!p.cancellation && <PaymentBadge source={p} isCompleted={p.is_completed} />}
-        {(feasibility.state === "expiring" || feasibility.state === "extended") && (
+        {(feasibility.state === "expiring" || feasibility.state === "expired") && (
           <FeasibilityBadge status={feasibility} />
         )}
       </div>
@@ -165,6 +180,17 @@ export function ProjectsTable({
       className: FROM_MD,
       headerClassName: FROM_MD,
       cell: (p) => <StageCell project={p} />,
+    },
+    {
+      // Days in the current stage; commissioned and cancelled projects last.
+      id: "in_stage",
+      header: "In stage",
+      sortable: true,
+      sortKey: "days_in_stage",
+      sortAccessor: (p) => p.days_in_stage ?? Number.MIN_SAFE_INTEGER,
+      className: FROM_LG,
+      headerClassName: FROM_LG,
+      cell: (p) => <StageDaysCell days={p.days_in_stage} />,
     },
     {
       id: "progress",
@@ -287,6 +313,17 @@ export function ProjectsTable({
         ...FEASIBILITY_FILTERS.map((f) => ({ value: f, label: FEASIBILITY_FILTER_LABELS[f] })),
       ],
       predicate: (p, v) => !isFeasibilityFilter(v) || matchesFeasibilityFilter(p, v),
+    },
+    {
+      // Commissioned and fully paid, the invoices and certificates still to hand over.
+      id: "documents",
+      placeholder: "Documents",
+      widthClass: "sm:w-52",
+      options: [
+        { value: "all", label: "Any documents" },
+        ...DOCUMENTS_FILTERS.map((f) => ({ value: f, label: DOCUMENTS_FILTER_LABELS[f] })),
+      ],
+      predicate: (p, v) => !isDocumentsFilter(v) || matchesDocumentsFilter(p, v),
     },
     {
       id: "financing",

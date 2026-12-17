@@ -31,10 +31,18 @@ vi.mock("@/server/data/projects.repository", () => ({
     setCancellation: vi.fn(),
     reinstate: vi.fn(),
     remove: vi.fn(),
+    setEquipment: vi.fn(),
+    setDocumentsHandover: vi.fn(),
   },
 }));
 vi.mock("@/server/data/work-orders.repository", () => ({
   workOrdersRepository: { setStatus: vi.fn() },
+}));
+vi.mock("@/server/data/equipment.repository", () => ({
+  equipmentRepository: { brands: vi.fn() },
+}));
+vi.mock("@/server/data/payments.repository", () => ({
+  paymentsRepository: { listForWorkOrder: vi.fn() },
 }));
 vi.mock("@/lib/format", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/format")>()),
@@ -45,9 +53,19 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin, requireDeleter } from "@/lib/auth";
 import { formatCurrency } from "@/lib/format";
 import { notify } from "@/server/notifications";
-import { projectsRepository, workOrdersRepository } from "@/server/data";
+import {
+  equipmentRepository,
+  paymentsRepository,
+  projectsRepository,
+  workOrdersRepository,
+} from "@/server/data";
+import type { Payment } from "@/lib/types";
 import {
   advanceProject,
+  commissionProject,
+  markDocumentsHandedOver,
+  undoDocumentsHandover,
+  updateEquipment,
   deleteCoordinatorIncentive,
   deleteIncentivePayment,
   deleteProject,
@@ -62,6 +80,8 @@ import {
 
 const projects = vi.mocked(projectsRepository);
 const workOrders = vi.mocked(workOrdersRepository);
+const equipment = vi.mocked(equipmentRepository);
+const ledger = vi.mocked(paymentsRepository);
 
 const ADMIN = { id: "admin-1", role: "admin", full_name: "BSS Admin" } as Profile;
 
@@ -76,9 +96,14 @@ function brief(over: Partial<ProjectBrief> = {}): ProjectBrief {
     cancellation: null,
     cancelled_on: null,
     cancellation_remarks: null,
+    panel_brand: null,
+    inverter_brand: null,
+    documents_handed_over_on: null,
     client_name: "Anand Kumar",
     plan_type: "solar",
     order_date: "2026-08-01",
+    total_cost: 195000,
+    advance_amount: 20000,
     coordinators: [
       {
         id: "c1",
@@ -96,6 +121,9 @@ function brief(over: Partial<ProjectBrief> = {}): ProjectBrief {
     ...over,
   };
 }
+
+/** Both brands on record: a solar plant may be commissioned. */
+const BRANDS = { panel_brand: "Demo Panels A", inverter_brand: "Demo Inverters X" } as const;
 
 /** An instalment as the brief carries it. */
 const instalment = (id: string, amount: number, paid_on: string) => ({
@@ -150,6 +178,9 @@ beforeEach(() => {
   vi.mocked(requireAdmin).mockResolvedValue(ADMIN);
   vi.mocked(requireDeleter).mockResolvedValue(ADMIN);
   projects.brief.mockResolvedValue(brief());
+  // mockReset, not only clear: a test that stops early leaves its queued
+  // mockResolvedValueOnce reads behind for the next one.
+  projects.milestones.mockReset();
   projects.milestones.mockResolvedValue([...MILESTONES]);
   projects.updateMilestone.mockResolvedValue({ error: null });
   projects.setProgress.mockResolvedValue({ error: null });
@@ -164,6 +195,13 @@ beforeEach(() => {
   projects.reinstate.mockResolvedValue({ error: null });
   projects.remove.mockResolvedValue({ error: null });
   workOrders.setStatus.mockResolvedValue({ error: null });
+  projects.setEquipment.mockResolvedValue({ error: null });
+  projects.setDocumentsHandover.mockResolvedValue({ error: null });
+  equipment.brands.mockResolvedValue([
+    { kind: "panel", brand: "Demo Panels A" },
+    { kind: "inverter", brand: "Demo Inverters X" },
+  ]);
+  ledger.listForWorkOrder.mockResolvedValue([]);
 });
 
 const LOCKED = encodeURIComponent("Reinstate the project before changing its milestones.");
@@ -250,7 +288,7 @@ describe("updateMilestone", () => {
         MILESTONES[0],
         { ...MILESTONES[1], status: "completed" },
       ]);
-      projects.brief.mockResolvedValue(brief({ feasibility_date: null }));
+      projects.brief.mockResolvedValue(brief({ feasibility_date: null, ...BRANDS }));
 
       await expect(updateMilestone(form(body))).rejects.toThrow("REDIRECT:/projects/p1");
 
@@ -344,7 +382,9 @@ describe("updateMilestone", () => {
 
     it("completing again after a reopen is a real completion, stamped now", async () => {
       // The project was reopened (is_completed false, no date); this save completes it.
-      projects.brief.mockResolvedValue(brief({ is_completed: false, feasibility_date: null }));
+      projects.brief.mockResolvedValue(
+        brief({ is_completed: false, feasibility_date: null, ...BRANDS }),
+      );
       projects.milestones.mockResolvedValueOnce([
         { ...UNDATED_DONE[0], completed_at: STAMPED },
         { ...UNDATED_DONE[1], status: "in_progress", completed_at: null },
@@ -384,6 +424,669 @@ describe("advanceProject", () => {
       "REDIRECT:/projects/p1",
     );
     expect(projects.updateMilestone).toHaveBeenCalledWith("m2", expect.objectContaining({ status: "completed" }));
+  });
+});
+
+/** The rest of the ₹1,95,000 sale (₹20,000 advance): the balance is nil. */
+const PAID_UP = [
+  { id: "pay-a", amount: 175000, purpose: "contract", paid_on: "2026-10-01", paid_by_office: false },
+] as unknown as Payment[];
+
+const NO_BRANDS = encodeURIComponent("Record the panel and inverter brands before commissioning");
+
+/** m1 done and m2 the last open step: completing m2 commissions the plant. */
+const LAST_STEP_OPEN = [MILESTONES[0], MILESTONES[1]];
+const LAST_STEP_DONE = [MILESTONES[0], { ...MILESTONES[1], status: "completed" as const }];
+
+describe("commissioning needs the panel and inverter brands", () => {
+  it("updateMilestone refuses the change that would commission a solar plant without them, before writing", async () => {
+    projects.milestones.mockResolvedValue([...LAST_STEP_OPEN]);
+    projects.brief.mockResolvedValue(brief({ panel_brand: "Demo Panels A" }));
+
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" })),
+    ).rejects.toThrow(`REDIRECT:/projects/p1?error=${NO_BRANDS}`);
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+    expect(projects.setProgress).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("advanceProject refuses it the same way", async () => {
+    projects.milestones.mockResolvedValue([...LAST_STEP_OPEN]);
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      `REDIRECT:/projects/p1?error=${NO_BRANDS}`,
+    );
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+  });
+
+  it("an earlier step, a note on a commissioned plant or a custom plan needs none", async () => {
+    // An earlier step: m3 is still open after m2.
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+    );
+    expect(projects.updateMilestone).toHaveBeenCalledTimes(1);
+
+    // Already commissioned (an import without brands): a re-save commissions nothing.
+    projects.brief.mockResolvedValue(brief({ is_completed: true }));
+    projects.milestones.mockResolvedValue([...LAST_STEP_DONE]);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed", notes: "x" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1$/);
+    expect(projects.updateMilestone).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("finishing a commissioning that stopped after its last step was saved", () => {
+  beforeEach(() => {
+    projects.milestones.mockReset();
+    projects.milestones.mockResolvedValue([...LAST_STEP_DONE]);
+  });
+
+  it("advanceProject commissions the plant instead of silently doing nothing", async () => {
+    projects.brief.mockResolvedValue(brief(BRANDS));
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
+    );
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+    expect(projects.setProgress).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({ is_completed: true }),
+    );
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "project.commissioned", projectId: "p1" }),
+    );
+  });
+
+  it("advanceProject says the brands are needed when they are missing", async () => {
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      `REDIRECT:/projects/p1?error=${NO_BRANDS}`,
+    );
+    expect(projects.setProgress).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("advanceProject hands over a custom plan in the same state", async () => {
+    projects.brief.mockResolvedValue(brief({ plan_type: "custom", feasibility_date: null }));
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
+    );
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "project.commissioned", planType: "custom" }),
+    );
+  });
+
+  it("advanceProject leaves a commissioned project as it is", async () => {
+    projects.brief.mockResolvedValue(brief({ ...BRANDS, is_completed: true }));
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1$/,
+    );
+    expect(projects.setProgress).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("re-saving the last step from the timeline finishes it too", async () => {
+    projects.brief.mockResolvedValue(brief(BRANDS));
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1\?wa=commissioned$/);
+    expect(projects.setProgress).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({ is_completed: true }),
+    );
+  });
+});
+
+describe("the brands are stored in the spelling on record as the plant is commissioned", () => {
+  beforeEach(() => {
+    equipment.brands.mockResolvedValue([
+      { kind: "panel", brand: "Waaree" },
+      { kind: "panel", brand: "WAAREE" },
+      { kind: "inverter", brand: "Growatt" },
+    ]);
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_OPEN]);
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_DONE]);
+  });
+
+  it("updateMilestone re-spells them before the last step is written", async () => {
+    projects.brief.mockResolvedValue(brief({ panel_brand: "WAAREE", inverter_brand: "growatt" }));
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1\?wa=commissioned$/);
+    expect(projects.setEquipment).toHaveBeenCalledWith("p1", {
+      panel_brand: "Waaree",
+      inverter_brand: "Growatt",
+    });
+    expect(projects.setEquipment.mock.invocationCallOrder[0]).toBeLessThan(
+      projects.updateMilestone.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("leaves brands already in that spelling alone, and never stops the commissioning over it", async () => {
+    projects.brief.mockResolvedValue(brief({ panel_brand: "Waaree", inverter_brand: "Growatt" }));
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1\?wa=commissioned$/);
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    projects.brief.mockResolvedValue(brief({ panel_brand: "waaree", inverter_brand: "Growatt" }));
+    projects.setEquipment.mockResolvedValue({ error: "permission denied" });
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_OPEN]);
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_DONE]);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1\?wa=commissioned$/);
+    error.mockRestore();
+    expect(projects.setProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not read the brands for a change that commissions nothing", async () => {
+    projects.milestones.mockReset();
+    projects.milestones.mockResolvedValue([...MILESTONES]);
+    projects.brief.mockResolvedValue(brief({ panel_brand: "WAAREE" }));
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow("REDIRECT");
+    expect(equipment.brands).not.toHaveBeenCalled();
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+  });
+});
+
+describe("documents ready when a milestone commissions a fully-paid plant", () => {
+  beforeEach(() => {
+    projects.brief.mockResolvedValue(brief(BRANDS));
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_OPEN]);
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_DONE]);
+  });
+
+  it("tells the office and the whole sale once it is commissioned and settled", async () => {
+    ledger.listForWorkOrder.mockResolvedValue(PAID_UP);
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
+    );
+    expect(ledger.listForWorkOrder).toHaveBeenCalledWith("wo1");
+    expect(notify).toHaveBeenCalledWith({
+      type: "project.documents_ready",
+      actorId: "admin-1",
+      coordinatorIds: ["c1", "c2"],
+      projectId: "p1",
+      clientName: "Anand Kumar",
+      planType: "solar",
+    });
+  });
+
+  it("says nothing while money is still due", async () => {
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
+    );
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "project.commissioned" }),
+    );
+    expect(notify).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "project.documents_ready" }),
+    );
+  });
+
+  it("says nothing when the documents were already handed over, or the ledger cannot be read", async () => {
+    ledger.listForWorkOrder.mockResolvedValue(PAID_UP);
+    projects.brief.mockResolvedValue(brief({ ...BRANDS, documents_handed_over_on: "2026-10-01" }));
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow("REDIRECT");
+
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    projects.brief.mockResolvedValue(brief(BRANDS));
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_OPEN]);
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_DONE]);
+    ledger.listForWorkOrder.mockRejectedValue(new Error("down"));
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
+    );
+    error.mockRestore();
+
+    expect(notify).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "project.documents_ready" }),
+    );
+  });
+});
+
+describe("the WhatsApp update the redirect offers (?wa=)", () => {
+  it("a step newly completed: that step's news", async () => {
+    await expect(updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+    );
+    vi.mocked(notify).mockClear();
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+    );
+  });
+
+  it("the plant commissioned (a custom plan handed over): the commissioning", async () => {
+    projects.brief.mockResolvedValue(brief(BRANDS));
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_OPEN]);
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_DONE]);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1\?wa=commissioned$/);
+
+    projects.brief.mockResolvedValue(brief({ plan_type: "custom", feasibility_date: null }));
+    projects.milestones.mockResolvedValueOnce([
+      { id: "h1", stage: "plant_commissioning", sort_order: 9, status: "in_progress", completed_at: null },
+    ]);
+    projects.milestones.mockResolvedValueOnce([
+      { id: "h1", stage: "plant_commissioning", sort_order: 9, status: "completed", completed_at: "2026-10-10T05:00:00Z" },
+    ]);
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
+    );
+  });
+
+  it("no news: a step started or reopened, a note re-saved on a step already done", async () => {
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m3", status: "in_progress" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1$/);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m1", status: "pending" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1$/);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m1", status: "completed", notes: "x" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1$/);
+  });
+
+  it("the last step completed out of order is not the commissioning: no news", async () => {
+    // m2 and m3 still open; the last step (plant commissioning) completed first.
+    projects.milestones.mockResolvedValue([
+      ...MILESTONES,
+      { id: "m9", stage: "plant_commissioning", sort_order: 9, status: "pending", completed_at: null },
+    ]);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m9", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1$/);
+  });
+
+  it("a change that fails after the step was saved reports the error, without the news", async () => {
+    projects.setProgress.mockResolvedValue({ error: "permission denied" });
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1\?error=permission%20denied$/);
+  });
+});
+
+describe("commissionProject", () => {
+  const commission = (fields: Record<string, string>) =>
+    commissionProject(null, form({ project_id: "p1", ...fields }));
+
+  beforeEach(() => {
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_OPEN]);
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_DONE]);
+  });
+
+  it("is office-only", async () => {
+    vi.mocked(requireAdmin).mockRejectedValue(new Error("REDIRECT:/work-orders"));
+    await expect(commission({})).rejects.toThrow("REDIRECT:/work-orders");
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+  });
+
+  it("records both brands — in the spelling on record — and completes the last step in one go", async () => {
+    const result = await commission({
+      panel_brand: "  demo   panels a ",
+      inverter_brand: "Growatt Max",
+    });
+
+    // The dialog then has the page offer the news to the customer on WhatsApp.
+    expect(result).toEqual({
+      ok: true,
+      data: { message: "Plant commissioned.", clientUpdate: "commissioned" },
+    });
+    expect(projects.setEquipment).toHaveBeenCalledWith("p1", {
+      panel_brand: "Demo Panels A",
+      inverter_brand: "Growatt Max",
+    });
+    expect(projects.updateMilestone).toHaveBeenCalledWith(
+      "m2",
+      expect.objectContaining({ status: "completed", completed_at: expect.any(String) }),
+    );
+    // The brands are written before the step that commissions the plant.
+    expect(projects.setEquipment.mock.invocationCallOrder[0]).toBeLessThan(
+      projects.updateMilestone.mock.invocationCallOrder[0],
+    );
+    expect(projects.setProgress).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({ is_completed: true }),
+    );
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "project.commissioned", coordinatorIds: ["c1", "c2"] }),
+    );
+    expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
+  });
+
+  it("needs both brands for a solar plant, and writes nothing without them", async () => {
+    projects.milestones.mockReset();
+    projects.milestones.mockResolvedValue([...LAST_STEP_OPEN]);
+    expect(await commission({ panel_brand: "Demo Panels A", inverter_brand: " " })).toEqual({
+      ok: false,
+      error: "Enter the inverter brand.",
+    });
+    expect(await commission({})).toEqual({
+      ok: false,
+      error: "Enter the panel and inverter brands.",
+    });
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+  });
+
+  it("does not rewrite brands already on record", async () => {
+    projects.brief.mockResolvedValue(brief(BRANDS));
+    const result = await commission({ panel_brand: "Demo Panels A", inverter_brand: "Demo Inverters X" });
+    expect(result?.ok).toBe(true);
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+    expect(projects.updateMilestone).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands a custom plan over with or without brands", async () => {
+    projects.brief.mockResolvedValue(brief({ plan_type: "custom", feasibility_date: null }));
+    expect(await commission({})).toEqual({
+      ok: true,
+      data: { message: "Handed over.", clientUpdate: "commissioned" },
+    });
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+    expect(projects.updateMilestone).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses when more than the last step is open", async () => {
+    projects.milestones.mockReset();
+    projects.milestones.mockResolvedValue([...MILESTONES]);
+    expect(await commission({ ...BRANDS })).toEqual({
+      ok: false,
+      error: "More than the last step is still open — refresh the page to see where the project is.",
+    });
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+  });
+
+  it("refuses a commissioned, a cancelled or a missing project", async () => {
+    projects.brief.mockResolvedValue(brief({ is_completed: true }));
+    expect(await commission({ ...BRANDS })).toEqual({
+      ok: false,
+      error: "This project is already commissioned.",
+    });
+    projects.brief.mockResolvedValue(brief({ cancellation: "cancelled", cancelled_on: "2026-10-01" }));
+    expect(await commission({ ...BRANDS })).toEqual({
+      ok: false,
+      error: "Reinstate the project before changing its milestones.",
+    });
+    projects.brief.mockResolvedValue(null);
+    expect(await commission({ ...BRANDS })).toEqual({
+      ok: false,
+      error: "Project not found — it may have been deleted.",
+    });
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+  });
+
+  it("stops before the step when the brands are not saved", async () => {
+    projects.setEquipment.mockResolvedValue({ error: "Panel brand is too long." });
+    expect(await commission({ ...BRANDS })).toEqual({ ok: false, error: "Panel brand is too long." });
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+  });
+
+  it("says the brands were kept when the step itself fails", async () => {
+    projects.updateMilestone.mockResolvedValue({ error: "permission denied" });
+    expect(await commission({ ...BRANDS })).toEqual({
+      ok: false,
+      error: "The brands were saved, but the last step was not completed: permission denied",
+    });
+    expect(projects.setProgress).not.toHaveBeenCalled();
+  });
+
+  it("matches a brand recorded on a plant still being installed, not only on commissioned ones", async () => {
+    // "Waaree" is on record only on another plant that is not commissioned yet.
+    equipment.brands.mockResolvedValue([
+      { kind: "panel", brand: "Waaree" },
+      { kind: "inverter", brand: "Demo Inverters X" },
+    ]);
+    const result = await commission({ panel_brand: "WAAREE", inverter_brand: "demo inverters x" });
+    expect(result?.ok).toBe(true);
+    expect(projects.setEquipment).toHaveBeenCalledWith("p1", {
+      panel_brand: "Waaree",
+      inverter_brand: "Demo Inverters X",
+    });
+  });
+
+  describe("every step already completed, the project not commissioned", () => {
+    beforeEach(() => {
+      projects.milestones.mockReset();
+      projects.milestones.mockResolvedValue([...LAST_STEP_DONE]);
+    });
+
+    it("records the brands and finishes the commissioning, without writing the step again", async () => {
+      ledger.listForWorkOrder.mockResolvedValue(PAID_UP);
+      const result = await commission({ ...BRANDS });
+      expect(result).toEqual({
+        ok: true,
+        data: { message: "Plant commissioned.", clientUpdate: "commissioned" },
+      });
+      expect(projects.setEquipment).toHaveBeenCalledWith("p1", { ...BRANDS });
+      expect(projects.updateMilestone).not.toHaveBeenCalled();
+      expect(projects.setProgress).toHaveBeenCalledWith(
+        "p1",
+        expect.objectContaining({ is_completed: true, completed_at: expect.any(String) }),
+      );
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "project.commissioned", coordinatorIds: ["c1", "c2"] }),
+      );
+      // The step was done before: no "step completed" news on top.
+      expect(notify).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "project.milestone_completed" }),
+      );
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "project.documents_ready", projectId: "p1" }),
+      );
+    });
+
+    it("still needs both brands for a solar plant", async () => {
+      expect(await commission({ panel_brand: "Demo Panels A" })).toEqual({
+        ok: false,
+        error: "Enter the inverter brand.",
+      });
+      expect(projects.setProgress).not.toHaveBeenCalled();
+    });
+  });
+
+  it("works from the owner's lists alone when the recorded brands cannot be read", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    equipment.brands.mockRejectedValue(new Error("down"));
+    const result = await commission({ panel_brand: "demo panels a", inverter_brand: "Demo Inverters X" });
+    error.mockRestore();
+    expect(result?.ok).toBe(true);
+    // Nothing to match against: stored as typed (tidied).
+    expect(projects.setEquipment).toHaveBeenCalledWith("p1", {
+      panel_brand: "demo panels a",
+      inverter_brand: "Demo Inverters X",
+    });
+  });
+});
+
+describe("updateEquipment", () => {
+  const save = (fields: Record<string, string>) =>
+    updateEquipment(null, form({ project_id: "p1", ...fields }));
+
+  it("is office-only", async () => {
+    vi.mocked(requireAdmin).mockRejectedValue(new Error("REDIRECT:/work-orders"));
+    await expect(save({})).rejects.toThrow("REDIRECT:/work-orders");
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+  });
+
+  it("saves the brands in the spelling on record, and refreshes the lists that show them", async () => {
+    expect(await save({ panel_brand: "DEMO PANELS A", inverter_brand: "" })).toEqual({
+      ok: true,
+      data: { message: "Plant equipment saved." },
+    });
+    expect(projects.setEquipment).toHaveBeenCalledWith("p1", {
+      panel_brand: "Demo Panels A",
+      inverter_brand: null,
+    });
+    expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
+    expect(revalidatePath).toHaveBeenCalledWith("/tickets");
+    expect(revalidatePath).toHaveBeenCalledWith("/reports/services");
+  });
+
+  it("lets a live project's brands be cleared", async () => {
+    projects.brief.mockResolvedValue(brief(BRANDS));
+    expect((await save({}))?.ok).toBe(true);
+    expect(projects.setEquipment).toHaveBeenCalledWith("p1", {
+      panel_brand: null,
+      inverter_brand: null,
+    });
+  });
+
+  it("keeps a commissioned solar plant's brands on record — corrected, never cleared", async () => {
+    projects.brief.mockResolvedValue(brief({ ...BRANDS, is_completed: true }));
+    expect(await save({ panel_brand: "", inverter_brand: "Demo Inverters X" })).toEqual({
+      ok: false,
+      error: "A commissioned plant keeps its panel brand on record — correct it instead of clearing it.",
+    });
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+
+    expect((await save({ panel_brand: "Other Panels", inverter_brand: "Demo Inverters X" }))?.ok).toBe(true);
+  });
+
+  it("refuses a brand longer than 80 characters", async () => {
+    expect(await save({ panel_brand: "x".repeat(81) })).toEqual({
+      ok: false,
+      error: "Panel brand is too long — 80 characters at most.",
+    });
+    expect(projects.setEquipment).not.toHaveBeenCalled();
+  });
+
+  it("passes on a failed write", async () => {
+    projects.setEquipment.mockResolvedValue({ error: "Project not found, or you cannot edit it." });
+    expect(await save({ panel_brand: "A" })).toEqual({
+      ok: false,
+      error: "Project not found, or you cannot edit it.",
+    });
+  });
+});
+
+describe("markDocumentsHandedOver", () => {
+  const mark = (fields: Record<string, string> = {}) =>
+    markDocumentsHandedOver(
+      null,
+      form({ project_id: "p1", documents_handed_over_on: "2026-10-08", ...fields }),
+    );
+
+  beforeEach(() => {
+    projects.brief.mockResolvedValue(brief({ ...BRANDS, is_completed: true }));
+    ledger.listForWorkOrder.mockResolvedValue(PAID_UP);
+  });
+
+  it("is office-only", async () => {
+    vi.mocked(requireAdmin).mockRejectedValue(new Error("REDIRECT:/work-orders"));
+    await expect(mark()).rejects.toThrow("REDIRECT:/work-orders");
+    expect(projects.setDocumentsHandover).not.toHaveBeenCalled();
+  });
+
+  it("records the day and the note, and tells the sale and the office", async () => {
+    expect(await mark({ documents_note: "  Invoice, warranty cards  " })).toEqual({
+      ok: true,
+      data: { message: "Documents marked handed over.", clientUpdate: "documents" },
+    });
+    expect(projects.setDocumentsHandover).toHaveBeenCalledWith("p1", {
+      documents_handed_over_on: "2026-10-08",
+      documents_note: "Invoice, warranty cards",
+    });
+    expect(notify).toHaveBeenCalledWith({
+      type: "project.documents_handed_over",
+      actorId: "admin-1",
+      actorName: "BSS Admin",
+      coordinatorIds: ["c1", "c2"],
+      projectId: "p1",
+      clientName: "Anand Kumar",
+      handedOverOn: "2026-10-08",
+    });
+    expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
+  });
+
+  it("is only for a commissioned, live, fully-paid project", async () => {
+    projects.brief.mockResolvedValue(brief());
+    expect(await mark()).toEqual({
+      ok: false,
+      error: "The documents are handed over after commissioning and full payment.",
+    });
+
+    projects.brief.mockResolvedValue(brief({ is_completed: true }));
+    ledger.listForWorkOrder.mockResolvedValue([]);
+    expect(await mark()).toEqual({
+      ok: false,
+      error: `${formatCurrency(175000)} is still due — the documents are handed over after full payment.`,
+    });
+
+    projects.brief.mockResolvedValue(
+      brief({ is_completed: true, cancellation: "refunded", cancelled_on: "2026-10-01" }),
+    );
+    expect(await mark()).toEqual({
+      ok: false,
+      error: "This project was refunded — there are no documents to hand over.",
+    });
+    expect(projects.setDocumentsHandover).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("refuses a second handover, a day in the future and a missing day", async () => {
+    projects.brief.mockResolvedValue(
+      brief({ is_completed: true, documents_handed_over_on: "2026-10-01" }),
+    );
+    expect((await mark())?.ok).toBe(false);
+
+    projects.brief.mockResolvedValue(brief({ is_completed: true }));
+    expect(await mark({ documents_handed_over_on: "2026-10-11" })).toEqual({
+      ok: false,
+      error: "Handover date cannot be in the future.",
+    });
+    expect(await mark({ documents_handed_over_on: "" })).toEqual({
+      ok: false,
+      error: "Enter the day the documents were handed over.",
+    });
+    expect(await mark({ documents_note: "x".repeat(501) })).toEqual({
+      ok: false,
+      error: "Keep the note to 500 characters.",
+    });
+    expect(projects.setDocumentsHandover).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the ledger cannot be read, rather than guess", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    ledger.listForWorkOrder.mockRejectedValue(new Error("down"));
+    expect(await mark()).toEqual({
+      ok: false,
+      error: "Could not read the payment ledger — please try again.",
+    });
+    error.mockRestore();
+    expect(projects.setDocumentsHandover).not.toHaveBeenCalled();
+  });
+});
+
+describe("undoDocumentsHandover", () => {
+  const undo = () => undoDocumentsHandover(null, form({ project_id: "p1" }));
+
+  it("clears the day and the note", async () => {
+    projects.brief.mockResolvedValue(
+      brief({ is_completed: true, documents_handed_over_on: "2026-10-01" }),
+    );
+    expect(await undo()).toEqual({
+      ok: true,
+      data: { message: "Handover undone — the documents are due again." },
+    });
+    expect(projects.setDocumentsHandover).toHaveBeenCalledWith("p1", null);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("has nothing to undo when none was recorded", async () => {
+    expect(await undo()).toEqual({
+      ok: false,
+      error: "The documents are not marked handed over.",
+    });
+    expect(projects.setDocumentsHandover).not.toHaveBeenCalled();
+  });
+
+  it("is office-only", async () => {
+    vi.mocked(requireAdmin).mockRejectedValue(new Error("REDIRECT:/work-orders"));
+    await expect(undo()).rejects.toThrow("REDIRECT:/work-orders");
   });
 });
 
@@ -440,7 +1143,7 @@ describe("updateProjectSettings", () => {
     const undated = (over: Partial<ProjectBrief> = {}) =>
       brief({ is_completed: true, completed_at: null, feasibility_date: null, ...over });
 
-    it("refuses a date, which would start a renewal clock that never stops", async () => {
+    it("refuses a date, which would start a feasibility clock that never stops", async () => {
       projects.brief.mockResolvedValue(undated());
       await expect(
         updateProjectSettings(form({ project_id: "p1", feasibility_date: "2025-01-05" })),
@@ -1080,6 +1783,36 @@ describe("reinstateProject", () => {
       previous: "refunded",
     });
     expect(revalidatePath).toHaveBeenCalledWith("/work-orders/wo1");
+  });
+
+  it("a commissioned plant settled while it was cancelled: its documents are due again, and everyone hears", async () => {
+    projects.brief.mockResolvedValue(cancelled({ is_completed: true, completed_at: "2026-04-20T05:00:00Z" }));
+    ledger.listForWorkOrder.mockResolvedValue(PAID_UP);
+    const res = await reinstateProject(null, form(body));
+    expect(res?.ok).toBe(true);
+    expect(notify).toHaveBeenCalledWith({
+      type: "project.documents_ready",
+      actorId: "admin-1",
+      coordinatorIds: ["c1", "c2"],
+      projectId: "p1",
+      clientName: "Anand Kumar",
+      planType: "solar",
+    });
+  });
+
+  it("says nothing of the documents while money is due, before commissioning, or once handed over", async () => {
+    for (const [over, payments] of [
+      [{ is_completed: true }, []],
+      [{ is_completed: false }, PAID_UP],
+      [{ is_completed: true, documents_handed_over_on: "2026-04-25" }, PAID_UP],
+    ] as const) {
+      projects.brief.mockResolvedValue(cancelled(over));
+      ledger.listForWorkOrder.mockResolvedValue([...payments]);
+      expect((await reinstateProject(null, form(body)))?.ok).toBe(true);
+    }
+    expect(notify).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "project.documents_ready" }),
+    );
   });
 
   it("takes a new feasibility date in the SAME update, so the clock never runs on the old one", async () => {

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Plus, Wrench } from "lucide-react";
 import { EmptyState, Section } from "@/components/layout";
 import { TicketStatusBadge } from "@/components/status-badges";
+import { TicketAge } from "@/components/tickets/ticket-age";
 import { Button } from "@/components/ui/button";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -9,52 +10,69 @@ import type { ServiceTicket } from "@/lib/types";
 
 export type ProjectTicket = Pick<
   ServiceTicket,
-  "id" | "ticket_no" | "ticket_type" | "status" | "scheduled_date" | "total"
+  | "id"
+  | "ticket_no"
+  | "ticket_type"
+  | "status"
+  | "scheduled_date"
+  | "service_date"
+  | "total"
+  | "created_at"
+  | "closed_at"
 >;
 
 /**
- * Service tickets raised against a project. The office gets the working view
- * (links into each ticket, the amount, "New Ticket"). `readOnly` is the
- * service history the sale's coordinators see: number, type, date and status,
- * with nothing to open or raise — `/tickets` stays office and engineers only.
+ * Service tickets raised against a project, each linking into the ticket with
+ * its live age. The office gets the amount and "New Ticket"; the sale's
+ * coordinators "Raise a ticket" — a request the service desk assigns — and
+ * never see the charges.
+ *
+ * `now` is the server's time (epoch ms) for the ages.
  */
 export function ProjectTicketsSection({
   projectId,
   tickets,
-  readOnly = false,
+  viewer = "office",
+  now,
 }: {
   projectId: string;
   tickets: ProjectTicket[];
-  readOnly?: boolean;
+  viewer?: "office" | "coordinator";
+  now: number;
 }) {
+  const office = viewer === "office";
+  const newHref = `/tickets/new?project_id=${projectId}`;
+
   return (
     <Section
-      title={readOnly ? "Service History" : "Service Tickets"}
+      title="Service Tickets"
       actions={
-        readOnly ? undefined : (
-          <Button size="sm" asChild>
-            <Link href={`/tickets/new?project_id=${projectId}`}>
-              <Plus className="mr-2 h-4 w-4" /> New Ticket
-            </Link>
-          </Button>
-        )
+        // A 40px tap target on a phone, where coordinators raise them.
+        <Button size="sm" className="h-10 md:h-7" asChild>
+          <Link href={newHref}>
+            <Plus className="mr-2 h-4 w-4" /> {office ? "New Ticket" : "Raise a ticket"}
+          </Link>
+        </Button>
       }
     >
       {tickets.length === 0 ? (
         <EmptyState
           icon={Wrench}
-          title={readOnly ? "No service visits yet" : "No service tickets yet"}
+          title="No service tickets yet"
           description={
-            readOnly
-              ? "Service visits to this project will appear here."
-              : "Service tickets raised for this project will appear here."
+            office
+              ? "Service tickets raised for this project will appear here."
+              : "If the client reports a problem, raise a ticket and the service desk will send an engineer."
           }
         />
       ) : (
         <ul className="space-y-2">
-          {tickets.map((t) => {
-            const row = (
-              <>
+          {tickets.map((t) => (
+            <li key={t.id}>
+              <Link
+                href={`/tickets/${t.id}`}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 transition-colors hover:border-primary/60 hover:bg-accent/50"
+              >
                 <div className="flex min-w-0 items-center gap-3">
                   <Wrench className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                   <div className="min-w-0">
@@ -64,31 +82,24 @@ export function ProjectTicketsSection({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  {!readOnly && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <TicketAge
+                    ticket={{
+                      status: t.status,
+                      createdAt: t.created_at,
+                      closedAt: t.closed_at,
+                      serviceDate: t.service_date,
+                    }}
+                    now={now}
+                  />
+                  {office && (
                     <span className="text-sm tabular-nums">{formatCurrency(t.total)}</span>
                   )}
                   <TicketStatusBadge status={t.status} />
                 </div>
-              </>
-            );
-            return (
-              <li key={t.id}>
-                {readOnly ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
-                    {row}
-                  </div>
-                ) : (
-                  <Link
-                    href={`/tickets/${t.id}`}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 transition-colors hover:border-primary/60 hover:bg-accent/50"
-                  >
-                    {row}
-                  </Link>
-                )}
-              </li>
-            );
-          })}
+              </Link>
+            </li>
+          ))}
         </ul>
       )}
     </Section>

@@ -39,6 +39,8 @@ type Metrics = {
   incentive_pending: number;
   cancelled_projects: number;
   refunded_projects: number;
+  feasibility_expired: number;
+  documents_pending: number;
 };
 
 async function metricsFor(user: SeedUser): Promise<Metrics> {
@@ -77,7 +79,7 @@ async function expectedMetrics(coordinatorId?: string): Promise<Metrics> {
     await svc
       .from("projects_list")
       .select(
-        "id, work_order_id, is_completed, cancellation, payment_pending, balance_due, feasibility_days_left, feasibility_extension_cost",
+        "id, work_order_id, is_completed, cancellation, payment_pending, balance_due, feasibility_days_left, feasibility_extension_cost, feasibility_expired, documents_pending",
       ),
     "projects",
   ).filter((p) => inScope(p.work_order_id));
@@ -126,13 +128,14 @@ async function expectedMetrics(coordinatorId?: string): Promise<Metrics> {
     outstanding_amount: sum(
       projects.filter((p) => p.payment_pending).map((p) => Number(p.balance_due)),
     ),
+    // The last feasibility_warning_days() (10) before the deadline.
     feasibility_expiring: projects.filter(
       (p) =>
         p.feasibility_days_left !== null &&
         p.feasibility_days_left >= 0 &&
-        p.feasibility_days_left <= 7,
+        p.feasibility_days_left <= 10,
     ).length,
-    // Renewal fees already borne stay a cost, cancelled projects included.
+    // A feasibility is never renewed any more: nothing is borne (always 0).
     feasibility_extension_cost: sum(
       projects.map((p) => Number(p.feasibility_extension_cost)),
     ),
@@ -148,6 +151,8 @@ async function expectedMetrics(coordinatorId?: string): Promise<Metrics> {
     ),
     cancelled_projects: projects.filter((p) => p.cancellation === "cancelled").length,
     refunded_projects: projects.filter((p) => p.cancellation === "refunded").length,
+    feasibility_expired: projects.filter((p) => p.feasibility_expired).length,
+    documents_pending: projects.filter((p) => p.documents_pending).length,
   };
 }
 
@@ -227,7 +232,10 @@ describe("dashboard_metrics RPC", () => {
  * The build deployed before this release reads the first eleven KPIs by name.
  * Its definition (migration 20261010120600) is replayed here, over data the old
  * build could have produced — one coordinator per sale, solar, nothing
- * cancelled — and must give exactly the same figures.
+ * cancelled — and must give exactly the same figures. Except, since
+ * 2026-12-17 (a feasibility is never renewed): feasibility_expiring counts the
+ * last feasibility_warning_days() (10) days, not 7, and the extension cost is
+ * always 0 — the old definition reads it from projects_list, so it agrees.
  */
 describe("the previous build's KPIs", () => {
   const OLD_DASHBOARD_METRICS = `
@@ -288,14 +296,15 @@ describe("the previous build's KPIs", () => {
       const now = await read("public.dashboard_metrics()");
 
       expect(Object.keys(old)).toHaveLength(11);
-      const firstEleven = Object.fromEntries(
-        Object.keys(old).map((k) => [k, now[k]]),
-      );
-      expect(firstEleven).toEqual(old);
-      // …and it was a real comparison, not eleven zeros.
+      const window = ["feasibility_expiring"];
+      const compared = Object.keys(old).filter((k) => !window.includes(k));
+      const pick = (row: Record<string, string>) =>
+        Object.fromEntries(compared.map((k) => [k, row[k]]));
+      expect(pick(now)).toEqual(pick(old));
+      // …and it was a real comparison, not ten zeros.
       expect(Number(old.approved_pipeline)).toBeGreaterThan(0);
       expect(Number(old.incentive_pending)).toBeGreaterThan(0);
-      expect(Number(old.feasibility_extension_cost)).toBeGreaterThan(0);
+      expect(now.feasibility_extension_cost).toBe("0.00");
     });
   });
 });
@@ -381,7 +390,7 @@ describe("cancelled and refunded projects", () => {
     expect(await metricsFor(USERS.admin)).toEqual(before);
   });
 
-  it("keep their renewal costs and incentives in the totals", async () => {
+  it("keep their incentives in the totals, and cost nothing to renew", async () => {
     const { workOrderId, projectId } = await fx.approvedProject({
       workOrder: { client_name: `Metrics Costs ${RUN}` },
       project: {
@@ -400,12 +409,13 @@ describe("cancelled and refunded projects", () => {
         .single(),
       "projects_list",
     );
-    // 45 days in when it stopped: a second period, one ₹1,000 renewal.
-    expect(Number(row.feasibility_extension_cost)).toBe(1000);
+    // 45 days in when it stopped — but a feasibility is never renewed any more.
+    expect(Number(row.feasibility_extension_cost)).toBe(0);
 
     const m = await metricsFor(USERS.admin);
     const expected = await expectedMetrics();
-    expect(m.feasibility_extension_cost).toBe(expected.feasibility_extension_cost);
+    expect(m.feasibility_extension_cost).toBe(0);
+    expect(expected.feasibility_extension_cost).toBe(0);
     expect(m.incentive_pending).toBe(expected.incentive_pending);
   });
 

@@ -102,7 +102,7 @@ export function TeamTable({
       headerClassName: "w-10",
       hidden: !canDeleteRole(viewer.role),
       // Only where the viewer may: never themself nor the Super Admin, and an
-      // admin only coordinators and engineers.
+      // admin only the field roles (coordinators, engineers, supervisors).
       cell: (p) =>
         !teamDeleteAuthority(viewer, p).allowed ? null : (
           <ConfirmSubmit

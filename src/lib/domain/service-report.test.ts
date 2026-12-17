@@ -12,6 +12,7 @@ import {
   completedOn,
   completedServices,
   completedTrend,
+  complaintsByBrand,
   earliestServiceMonth,
   inPeriod,
   isMonthKey,
@@ -50,6 +51,9 @@ function ticket(over: Partial<ServiceTicketFact> = {}): ServiceTicketFact {
     engineerId: ANIL.id,
     engineerName: ANIL.name,
     clientName: "Rajesh Babu",
+    projectId: "p1",
+    panelBrand: null,
+    inverterBrand: null,
     scheduledDate: null,
     serviceDate: "2026-11-10",
     total: 1500,
@@ -596,6 +600,36 @@ describe("buildServiceReport", () => {
     expect(report.completed).toHaveLength(3);
   });
 
+  it("adds the complaints by brand, from the plant counts it is given", () => {
+    const complaint = ticket({
+      ticketType: "adhoc",
+      status: "open",
+      serviceDate: null,
+      createdAt: "2026-11-03T04:30:00Z",
+      panelBrand: "Demo Panels A",
+    });
+    const report = buildServiceReport({
+      tickets: [...tickets, complaint],
+      engineers: ENGINEERS,
+      brandStats: [{ kind: "panel", brand: "Demo Panels A", plants: 4 }],
+      period: NOV,
+      today: TODAY,
+    });
+    expect(report.brands.panel).toEqual([
+      { brand: "Demo Panels A", recorded: true, plants: 4, complaints: 1, perPlant: 0.25 },
+    ]);
+    expect(report.brands.inverter).toEqual([
+      { brand: "Not recorded", recorded: false, plants: null, complaints: 1, perPlant: null },
+    ]);
+    // Without the plant counts, the brands still show what was raised.
+    expect(
+      buildServiceReport({ tickets: [complaint], engineers: [], period: NOV, today: TODAY }).brands
+        .panel,
+    ).toEqual([
+      { brand: "Demo Panels A", recorded: true, plants: 0, complaints: 1, perPlant: null },
+    ]);
+  });
+
   it("keeps the whole completed list — the page caps what it shows, not the report", () => {
     const many = Array.from({ length: COMPLETED_LIST_LIMIT + 5 }, () =>
       ticket({ serviceDate: "2026-11-05" }),
@@ -603,5 +637,155 @@ describe("buildServiceReport", () => {
     const report = buildServiceReport({ tickets: many, engineers: ENGINEERS, period: NOV, today: TODAY });
     expect(report.completed).toHaveLength(COMPLETED_LIST_LIMIT + 5);
     expect(report.total.completed).toBe(COMPLETED_LIST_LIMIT + 5);
+  });
+});
+
+describe("complaintsByBrand", () => {
+  /** An ad-hoc ticket raised on 3 Nov (IST) on plant p1. */
+  function complaint(over: Partial<ServiceTicketFact> = {}): ServiceTicketFact {
+    return ticket({
+      ticketType: "adhoc",
+      status: "open",
+      serviceDate: null,
+      createdAt: "2026-11-03T04:30:00Z",
+      ...over,
+    });
+  }
+
+  const STATS = [
+    { kind: "panel", brand: "Demo Panels A", plants: 10 },
+    { kind: "panel", brand: "Demo Panels B", plants: 2 },
+    { kind: "panel", brand: "Demo Panels C", plants: 5 },
+    { kind: "inverter", brand: "Demo Inverters X", plants: 12 },
+  ] as const;
+
+  it("rates each brand by complaints per plant, highest first", () => {
+    const tickets = [
+      complaint({ panelBrand: "Demo Panels A", inverterBrand: "Demo Inverters X" }),
+      complaint({ panelBrand: "Demo Panels A", inverterBrand: "Demo Inverters X" }),
+      complaint({ panelBrand: "Demo Panels A", inverterBrand: "Demo Inverters X" }),
+      complaint({ panelBrand: "Demo Panels B", inverterBrand: "Demo Inverters X" }),
+    ];
+    expect(complaintsByBrand(tickets, STATS, NOV)).toEqual({
+      panel: [
+        // 1 of 2 plants beats 3 of 10; a brand with no complaints still shows, last.
+        { brand: "Demo Panels B", recorded: true, plants: 2, complaints: 1, perPlant: 0.5 },
+        { brand: "Demo Panels A", recorded: true, plants: 10, complaints: 3, perPlant: 0.3 },
+        { brand: "Demo Panels C", recorded: true, plants: 5, complaints: 0, perPlant: 0 },
+      ],
+      inverter: [
+        { brand: "Demo Inverters X", recorded: true, plants: 12, complaints: 4, perPlant: 0.33 },
+      ],
+    });
+  });
+
+  it("counts one brand once whatever case it was recorded in, under the figures' spelling", () => {
+    const tickets = [
+      complaint({ panelBrand: "Demo Panels A" }),
+      complaint({ panelBrand: "DEMO PANELS A" }),
+      complaint({ panelBrand: " demo  panels a " }),
+      // Not on a commissioned plant yet: one row, in its preferred spelling.
+      complaint({ panelBrand: "WAAREE" }),
+      complaint({ panelBrand: "Waaree" }),
+    ];
+    const rows = complaintsByBrand(tickets, STATS, NOV).panel;
+    expect(rows.filter((r) => /demo panels a/i.test(r.brand))).toEqual([
+      { brand: "Demo Panels A", recorded: true, plants: 10, complaints: 3, perPlant: 0.3 },
+    ]);
+    expect(rows.filter((r) => /waaree/i.test(r.brand))).toEqual([
+      { brand: "Waaree", recorded: true, plants: 0, complaints: 2, perPlant: null },
+    ]);
+  });
+
+  it("counts only ad-hoc tickets on a plant, raised in the period and not cancelled", () => {
+    const counted = complaintsByBrand(
+      [
+        complaint({ panelBrand: "Demo Panels A" }),
+        // Every status but cancelled is a complaint, closed or not.
+        complaint({ panelBrand: "Demo Panels A", status: "completed", serviceDate: "2026-11-04" }),
+        complaint({ panelBrand: "Demo Panels A", status: "cancelled" }),
+        complaint({ panelBrand: "Demo Panels A", ticketType: "routine_6m" }),
+        complaint({ panelBrand: "Demo Panels A", createdAt: "2026-10-20T04:30:00Z" }),
+        complaint({ panelBrand: "Demo Panels A", projectId: null }),
+      ],
+      STATS,
+      NOV,
+    );
+    expect(counted.panel.find((r) => r.brand === "Demo Panels A")?.complaints).toBe(2);
+  });
+
+  it("counts the day a ticket was raised in India", () => {
+    // 1 Dec 00:30 IST is still 30 Nov in UTC: a December complaint.
+    const tickets = [
+      complaint({ panelBrand: "Demo Panels A", createdAt: justAfterIstMidnight("2026-12-01") }),
+    ];
+    expect(complaintsByBrand(tickets, STATS, NOV).panel[0].complaints).toBe(0);
+    expect(
+      complaintsByBrand(tickets, STATS, { kind: "month", month: "2026-12" }).panel[0],
+    ).toMatchObject({ brand: "Demo Panels A", complaints: 1 });
+  });
+
+  it("counts every complaint for all time", () => {
+    const tickets = [
+      complaint({ panelBrand: "Demo Panels B", createdAt: "2025-03-01T04:30:00Z" }),
+      complaint({ panelBrand: "Demo Panels B" }),
+    ];
+    expect(complaintsByBrand(tickets, STATS, ALL).panel[0]).toEqual({
+      brand: "Demo Panels B",
+      recorded: true,
+      plants: 2,
+      complaints: 2,
+      perPlant: 1,
+    });
+  });
+
+  it("groups complaints on plants with no brand on record as Not recorded, last", () => {
+    const tickets = [
+      complaint({ panelBrand: null }),
+      complaint({ panelBrand: "  " }),
+      complaint({ panelBrand: "Demo Panels B" }),
+    ];
+    const { panel } = complaintsByBrand(tickets, STATS, NOV);
+    expect(panel.at(-1)).toEqual({
+      brand: "Not recorded",
+      recorded: false,
+      plants: null,
+      complaints: 2,
+      perPlant: null,
+    });
+    expect(panel.filter((r) => !r.recorded)).toHaveLength(1);
+  });
+
+  it("leaves Not recorded out when every complaint has its brand", () => {
+    const { panel } = complaintsByBrand([complaint({ panelBrand: "Demo Panels A" })], STATS, NOV);
+    expect(panel.map((r) => r.brand)).not.toContain("Not recorded");
+  });
+
+  it("lists a brand seen only on a plant not commissioned yet, with no rate, after the rated ones", () => {
+    const { panel } = complaintsByBrand(
+      [
+        complaint({ panelBrand: "Demo Panels Z" }),
+        complaint({ panelBrand: "Demo Panels Z" }),
+        complaint({ panelBrand: "Demo Panels C" }),
+      ],
+      STATS,
+      NOV,
+    );
+    expect(panel.map((r) => [r.brand, r.perPlant])).toEqual([
+      ["Demo Panels C", 0.2],
+      ["Demo Panels A", 0],
+      ["Demo Panels B", 0],
+      ["Demo Panels Z", null],
+    ]);
+    expect(panel.at(-1)).toMatchObject({ plants: 0, complaints: 2 });
+  });
+
+  it("matches a brand recorded with stray spaces", () => {
+    const { panel } = complaintsByBrand([complaint({ panelBrand: " Demo Panels B " })], STATS, NOV);
+    expect(panel[0]).toMatchObject({ brand: "Demo Panels B", complaints: 1 });
+  });
+
+  it("is empty with no brands and no complaints", () => {
+    expect(complaintsByBrand([], [], NOV)).toEqual({ panel: [], inverter: [] });
   });
 });

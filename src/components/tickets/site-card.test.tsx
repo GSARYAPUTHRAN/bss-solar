@@ -19,4 +19,20 @@ describe("SiteCard", () => {
     expect(screen.getByText("Inverter + panel")).toBeInTheDocument();
     expect(screen.queryByText("Plant capacity")).not.toBeInTheDocument();
   });
+
+  it("names the plant's panel and inverter brands, for the spares to carry", () => {
+    render(
+      <SiteCard site={{ ...SITE, panel_brand: "Demo Panels A", inverter_brand: "Demo Inverters X" }} />,
+    );
+    expect(screen.getByText("Panel brand").nextElementSibling).toHaveTextContent("Demo Panels A");
+    expect(screen.getByText("Inverter brand").nextElementSibling).toHaveTextContent(
+      "Demo Inverters X",
+    );
+  });
+
+  it("shows a dash for a brand the office has not recorded", () => {
+    render(<SiteCard site={{ ...SITE, panel_brand: null }} />);
+    expect(screen.getByText("Panel brand").nextElementSibling).toHaveTextContent("—");
+    expect(screen.getByText("Inverter brand").nextElementSibling).toHaveTextContent("—");
+  });
 });

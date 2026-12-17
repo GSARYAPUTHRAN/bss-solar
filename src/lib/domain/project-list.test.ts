@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { addDays, diffDays, istDateOf } from "./dates";
-import { feasibilityPeriods, feasibilityStatus, KSEB_FEES } from "./kseb";
+import { addDays, diffDays } from "./dates";
+import { feasibilityStatus, KSEB_FEES } from "./kseb";
 import { PLAN_TYPES } from "./plan";
 import {
+  DOCUMENTS_FILTERS,
+  DOCUMENTS_FILTER_LABELS,
   FEASIBILITY_FILTERS,
   INCENTIVE_FILTER_LABELS,
   INCENTIVE_FILTERS,
@@ -13,6 +15,7 @@ import {
   PROJECT_STATUS_FILTERS,
   PROJECT_STATUS_FILTER_LABELS,
   incentiveStateLabel,
+  isDocumentsFilter,
   isFeasibilityFilter,
   isIncentiveFilter,
   isPlanFilter,
@@ -21,6 +24,7 @@ import {
   listRowFeasibility,
   listRowProgress,
   matchesCoordinator,
+  matchesDocumentsFilter,
   matchesFeasibilityFilter,
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
@@ -33,20 +37,19 @@ const TODAY = "2026-10-10";
 
 /**
  * A `projects_list` row's feasibility columns as the view computes them
- * (migrations 20261010120600 and 20261022120200): the clock runs to
- * commissioning (its IST date) or cancellation, whichever came first, or today;
- * days-left is null once commissioned or cancelled / refunded.
+ * (migration 20261217120200): KSEB never renews a feasibility, so the deadline
+ * is the date + 30 days and there are no renewals; days-left counts from today
+ * to the deadline (negative once it has passed) and is null once the project is
+ * commissioned or cancelled / refunded.
  */
 function viewRow(
   feasibilityDate: string | null,
   completedAt: string | null = null,
   {
     cancellation = null,
-    cancelledOn = null,
     plan = "solar",
   }: {
     cancellation?: ProjectCancellation | null;
-    cancelledOn?: string | null;
     plan?: PlanType;
   } = {},
 ): FeasibilityColumns {
@@ -56,27 +59,17 @@ function viewRow(
     return {
       ...common,
       feasibility_date: null,
-      feasibility_periods: null,
-      feasibility_renewals: null,
       feasibility_valid_until: null,
       feasibility_days_left: null,
-      feasibility_extension_cost: 0,
     };
   }
-  const stopped = [completedAt ? istDateOf(completedAt) : null, cancelledOn]
-    .filter((d): d is string => d !== null)
-    .sort()[0];
-  const periods = feasibilityPeriods(feasibilityDate, stopped ?? TODAY);
-  const validUntil = addDays(feasibilityDate, periods * KSEB_FEES.feasibilityValidityDays);
+  const validUntil = addDays(feasibilityDate, KSEB_FEES.feasibilityValidityDays);
   return {
     ...common,
     feasibility_date: feasibilityDate,
-    feasibility_periods: periods,
-    feasibility_renewals: periods - 1,
     feasibility_valid_until: validUntil,
     feasibility_days_left:
       isCompleted || cancellation !== null ? null : diffDays(TODAY, validUntil),
-    feasibility_extension_cost: (periods - 1) * KSEB_FEES.feasibilityRenewalFee,
   };
 }
 
@@ -96,8 +89,6 @@ describe("listRowFeasibility", () => {
     "matches feasibilityStatus for a project commissioned after starting %i days from today",
     (offset) => {
       const start = addDays(TODAY, offset);
-      // Commissioned at 23:00 IST two days ago — the next UTC day is still the
-      // same IST date, which is what the view uses.
       const completedAt = `${addDays(TODAY, -2)}T17:30:00.000Z`;
       expect(listRowFeasibility(viewRow(start, completedAt))).toEqual(
         feasibilityStatus({
@@ -110,15 +101,12 @@ describe("listRowFeasibility", () => {
     },
   );
 
-  // A cancelled / refunded project's clock stops on cancelled_on. Every pairing
-  // of a feasibility start and a cancellation day, against kseb.ts.
+  // Every pairing of a feasibility date and a cancellation day, against kseb.ts.
   it("matches feasibilityStatus for a cancelled or refunded project", () => {
     for (const cancellation of ["cancelled", "refunded"] as const) {
       for (const start of [-100, -75, -40, -31, -30, -10, -1, 0].map((o) => addDays(TODAY, o))) {
         for (const stop of [-80, -45, -29, -5, 0, 3].map((o) => addDays(TODAY, o))) {
-          expect(
-            listRowFeasibility(viewRow(start, null, { cancellation, cancelledOn: stop })),
-          ).toEqual(
+          expect(listRowFeasibility(viewRow(start, null, { cancellation }))).toEqual(
             feasibilityStatus({
               feasibilityDate: start,
               cancelledOn: stop,
@@ -131,33 +119,69 @@ describe("listRowFeasibility", () => {
     }
   });
 
-  it("matches feasibilityStatus when commissioned and cancelled — the earlier date stops the clock", () => {
+  it("matches feasibilityStatus when commissioned and cancelled", () => {
     const start = addDays(TODAY, -90);
     const completedAt = `${addDays(TODAY, -50)}T06:00:00Z`;
-    const cancelledOn = addDays(TODAY, -20);
     expect(
-      listRowFeasibility(viewRow(start, completedAt, { cancellation: "cancelled", cancelledOn })),
+      listRowFeasibility(viewRow(start, completedAt, { cancellation: "cancelled" })),
     ).toEqual(
       feasibilityStatus({
         feasibilityDate: start,
         completedAt,
         isCompleted: true,
-        cancelledOn,
+        cancelledOn: addDays(TODAY, -20),
         isCancelled: true,
         today: TODAY,
       }),
     );
   });
 
+  it("counts the last ten days as expiring and the day after the deadline as expired", () => {
+    expect(listRowFeasibility(viewRow(addDays(TODAY, -19)))).toEqual({
+      state: "on_track",
+      validUntil: addDays(TODAY, 11),
+      daysLeft: 11,
+    });
+    expect(listRowFeasibility(viewRow(addDays(TODAY, -20)))).toMatchObject({
+      state: "expiring",
+      daysLeft: 10,
+    });
+    expect(listRowFeasibility(viewRow(addDays(TODAY, -30)))).toEqual({
+      state: "expiring",
+      validUntil: TODAY,
+      daysLeft: 0,
+    });
+    expect(listRowFeasibility(viewRow(addDays(TODAY, -31)))).toEqual({
+      state: "expired",
+      validUntil: addDays(TODAY, -1),
+      daysLeft: -1,
+    });
+    expect(listRowFeasibility(viewRow(addDays(TODAY, -100)))).toMatchObject({
+      state: "expired",
+      daysLeft: -70,
+    });
+  });
+
   it("is closed — never expiring — for a cancelled project inside the warning window", () => {
     // 5 days left had it stayed live.
     const live = viewRow(addDays(TODAY, -25));
     expect(listRowFeasibility(live).state).toBe("expiring");
-    const cancelled = viewRow(addDays(TODAY, -25), null, {
-      cancellation: "refunded",
-      cancelledOn: addDays(TODAY, -3),
-    });
+    const cancelled = viewRow(addDays(TODAY, -25), null, { cancellation: "refunded" });
     expect(listRowFeasibility(cancelled)).toMatchObject({ state: "closed", daysLeft: null });
+  });
+
+  it("is closed — never expired — once commissioned or cancelled past the deadline", () => {
+    const start = addDays(TODAY, -60);
+    expect(listRowFeasibility(viewRow(start)).state).toBe("expired");
+    expect(listRowFeasibility(viewRow(start, `${TODAY}T06:00:00Z`))).toEqual({
+      state: "closed",
+      validUntil: addDays(start, 30),
+      daysLeft: null,
+    });
+    expect(listRowFeasibility(viewRow(start, null, { cancellation: "cancelled" }))).toMatchObject({
+      state: "closed",
+      daysLeft: null,
+    });
   });
 
   it("is closed for a cancelled row even when a stale days-left is still present", () => {
@@ -170,35 +194,59 @@ describe("listRowFeasibility", () => {
   });
 
   it("is not_set without a feasibility date", () => {
-    expect(listRowFeasibility(viewRow(null)).state).toBe("not_set");
+    expect(listRowFeasibility(viewRow(null))).toEqual({
+      state: "not_set",
+      validUntil: null,
+      daysLeft: null,
+    });
     expect(listRowFeasibility(viewRow(null, `${TODAY}T05:00:00Z`)).state).toBe("not_set");
     expect(
       listRowFeasibility(viewRow(null, null, { cancellation: "cancelled" })).state,
     ).toBe("not_set");
     expect(listRowFeasibility(viewRow(null, null, { plan: "custom" })).state).toBe("not_set");
   });
-
-  it("coerces a numeric-string extension cost", () => {
-    const row = { ...viewRow(addDays(TODAY, -45)), feasibility_extension_cost: "1000.00" };
-    expect(listRowFeasibility(row as unknown as FeasibilityColumns).extensionCost).toBe(1000);
-  });
 });
 
 describe("matchesFeasibilityFilter", () => {
   const expiring = viewRow(addDays(TODAY, -25)); // 5 days left
-  const extended = viewRow(addDays(TODAY, -40)); // 2nd period, 20 days left
-  const onTrack = viewRow(addDays(TODAY, -10));
+  const expired = viewRow(addDays(TODAY, -40)); // 10 days past the deadline
+  const onTrack = viewRow(addDays(TODAY, -10)); // 20 days left
   const notSet = viewRow(null);
 
-  it("selects the expiring clock", () => {
+  it("selects the last ten days before the deadline, the deadline day included", () => {
     expect(matchesFeasibilityFilter(expiring, "expiring")).toBe(true);
     expect(matchesFeasibilityFilter(onTrack, "expiring")).toBe(false);
-    expect(matchesFeasibilityFilter(extended, "expiring")).toBe(false);
+    expect(matchesFeasibilityFilter(expired, "expiring")).toBe(false);
+    expect(matchesFeasibilityFilter(viewRow(addDays(TODAY, -19)), "expiring")).toBe(false);
+    expect(matchesFeasibilityFilter(viewRow(addDays(TODAY, -20)), "expiring")).toBe(true);
+    expect(matchesFeasibilityFilter(viewRow(addDays(TODAY, -30)), "expiring")).toBe(true);
+    expect(matchesFeasibilityFilter(viewRow(addDays(TODAY, -31)), "expiring")).toBe(false);
   });
 
-  it("selects projects in a renewed period", () => {
-    expect(matchesFeasibilityFilter(extended, "extended")).toBe(true);
-    expect(matchesFeasibilityFilter(onTrack, "extended")).toBe(false);
+  it("selects live projects past the deadline as expired, from the day after it", () => {
+    expect(matchesFeasibilityFilter(expired, "expired")).toBe(true);
+    expect(matchesFeasibilityFilter(viewRow(addDays(TODAY, -31)), "expired")).toBe(true);
+    expect(matchesFeasibilityFilter(viewRow(addDays(TODAY, -30)), "expired")).toBe(false);
+    for (const row of [expiring, onTrack, notSet]) {
+      expect(matchesFeasibilityFilter(row, "expired")).toBe(false);
+    }
+  });
+
+  it("never selects a commissioned or cancelled project as expired, however late", () => {
+    for (const row of [
+      viewRow(addDays(TODAY, -90), `${TODAY}T06:00:00Z`),
+      viewRow(addDays(TODAY, -90), null, { cancellation: "refunded" }),
+      viewRow(addDays(TODAY, -90), null, { cancellation: "cancelled" }),
+      // A row that still carries the days-left it had before it was cancelled.
+      { ...viewRow(addDays(TODAY, -90)), cancellation: "cancelled" as const },
+    ]) {
+      expect(matchesFeasibilityFilter(row, "expired")).toBe(false);
+    }
+  });
+
+  it("no longer knows the old 'extended' filter (an old link is ignored)", () => {
+    expect(isFeasibilityFilter("extended")).toBe(false);
+    expect(FEASIBILITY_FILTERS).toEqual(["expiring", "expired", "not_set"]);
   });
 
   it("selects active projects with no date", () => {
@@ -208,10 +256,7 @@ describe("matchesFeasibilityFilter", () => {
 
   it("never selects a cancelled or refunded project as expiring or missing its date", () => {
     for (const cancellation of ["cancelled", "refunded"] as const) {
-      const expiringButCancelled = viewRow(addDays(TODAY, -25), null, {
-        cancellation,
-        cancelledOn: addDays(TODAY, -3),
-      });
+      const expiringButCancelled = viewRow(addDays(TODAY, -25), null, { cancellation });
       expect(matchesFeasibilityFilter(expiringButCancelled, "expiring")).toBe(false);
       // …even a row that still carries the days-left it had before.
       expect(
@@ -226,15 +271,6 @@ describe("matchesFeasibilityFilter", () => {
     }
   });
 
-  it("still lists a cancelled project whose renewals BSS already paid as extended", () => {
-    const cancelled = viewRow(addDays(TODAY, -90), null, {
-      cancellation: "refunded",
-      cancelledOn: addDays(TODAY, -20),
-    });
-    expect(cancelled.feasibility_renewals).toBeGreaterThan(0);
-    expect(matchesFeasibilityFilter(cancelled, "extended")).toBe(true);
-  });
-
   it("does not miss a feasibility date on a custom plan, which has none", () => {
     expect(matchesFeasibilityFilter(viewRow(null, null, { plan: "custom" }), "not_set")).toBe(
       false,
@@ -242,51 +278,23 @@ describe("matchesFeasibilityFilter", () => {
     expect(matchesFeasibilityFilter(viewRow(null, null, { plan: "solar" }), "not_set")).toBe(true);
   });
 
-  it("never selects a commissioned project without renewals — its clock has stopped", () => {
+  it("never selects a commissioned project — its deadline no longer counts", () => {
     const done = viewRow(addDays(TODAY, -20), `${addDays(TODAY, -1)}T06:00:00Z`);
+    const doneLate = viewRow(addDays(TODAY, -60), `${addDays(TODAY, -1)}T06:00:00Z`);
     const doneNoDate = viewRow(null, `${TODAY}T06:00:00Z`);
     for (const filter of FEASIBILITY_FILTERS) {
       expect(matchesFeasibilityFilter(done, filter)).toBe(false);
+      expect(matchesFeasibilityFilter(doneLate, filter)).toBe(false);
       expect(matchesFeasibilityFilter(doneNoDate, filter)).toBe(false);
     }
   });
 
-  it("selects a commissioned project whose renewals BSS paid as extended", () => {
-    // Commissioned in its second validity period: one renewal fee was borne.
-    const renewed = viewRow(addDays(TODAY, -60), `${addDays(TODAY, -1)}T06:00:00Z`);
-    expect(renewed.feasibility_renewals).toBeGreaterThan(0);
-    expect(matchesFeasibilityFilter(renewed, "extended")).toBe(true);
-    expect(matchesFeasibilityFilter(renewed, "expiring")).toBe(false);
-  });
-
-  it("lists every project behind the dashboard's extension cost, which counts them all", () => {
-    const rows: FeasibilityColumns[] = [viewRow(null), viewRow(null, `${TODAY}T06:00:00Z`)];
-    for (let offset = -100; offset <= 0; offset += 5) {
-      rows.push(viewRow(addDays(TODAY, offset)));
-      rows.push(viewRow(addDays(TODAY, offset), `${TODAY}T06:00:00Z`));
-      // Renewal fees already borne stay a cost after a cancellation.
-      rows.push(
-        viewRow(addDays(TODAY, offset), null, {
-          cancellation: "refunded",
-          cancelledOn: addDays(TODAY, Math.min(offset + 40, 0)),
-        }),
-      );
-    }
-    const cost = (list: FeasibilityColumns[]) =>
-      list.reduce((sum, r) => sum + Number(r.feasibility_extension_cost), 0);
-
-    const extended = rows.filter((r) => matchesFeasibilityFilter(r, "extended"));
-    expect(extended.some((r) => r.is_completed)).toBe(true);
-    expect(cost(rows)).toBeGreaterThan(0);
-    expect(cost(extended)).toBe(cost(rows));
-  });
-
-  it("agrees with the badge for every expiring row", () => {
+  it("agrees with the badge for every expiring and expired row", () => {
     for (let offset = -100; offset <= 10; offset++) {
       const row = viewRow(addDays(TODAY, offset));
-      expect(matchesFeasibilityFilter(row, "expiring")).toBe(
-        listRowFeasibility(row).state === "expiring",
-      );
+      for (const state of ["expiring", "expired"] as const) {
+        expect(matchesFeasibilityFilter(row, state)).toBe(listRowFeasibility(row).state === state);
+      }
     }
   });
 });
@@ -318,7 +326,7 @@ describe("filter guards", () => {
     expect([...PLAN_FILTERS]).toEqual([...PLAN_TYPES]);
   });
 
-  it("read `plan` from the URL with the other list filters", () => {
+  it("read `plan` and `documents` from the URL with the other list filters", () => {
     expect(PROJECT_LIST_FILTER_KEYS).toEqual([
       "status",
       "stage",
@@ -327,7 +335,25 @@ describe("filter guards", () => {
       "feasibility",
       "incentive",
       "plan",
+      "documents",
     ]);
+  });
+
+  it("know the documents filter (the dashboard's ?documents=pending)", () => {
+    expect([...DOCUMENTS_FILTERS]).toEqual(["pending"]);
+    expect(DOCUMENTS_FILTER_LABELS).toEqual({ pending: "Documents to hand over" });
+    expect(isDocumentsFilter("pending")).toBe(true);
+    for (const value of ["all", "handed_over", "", null, undefined]) {
+      expect(isDocumentsFilter(value)).toBe(false);
+    }
+  });
+});
+
+describe("matchesDocumentsFilter", () => {
+  it("is the view's documents_pending flag, a null read as no", () => {
+    expect(matchesDocumentsFilter({ documents_pending: true }, "pending")).toBe(true);
+    expect(matchesDocumentsFilter({ documents_pending: false }, "pending")).toBe(false);
+    expect(matchesDocumentsFilter({ documents_pending: null }, "pending")).toBe(false);
   });
 });
 
@@ -367,6 +393,7 @@ describe("PROJECT_SORT_COLUMNS", () => {
       "balance_due",
       "feasibility_days_left",
       "incentive_total",
+      "days_in_stage",
     ]);
   });
 

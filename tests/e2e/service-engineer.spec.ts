@@ -160,7 +160,9 @@ test("the office sees which engineer holds each ticket and can filter by them", 
   await signIn(page, ADMIN.email, ADMIN.password);
   await expect(page).toHaveURL(/\/$|\/\?/);
 
-  await page.goto("/tickets");
+  // Narrowed to the seeded tickets: other specs raise tickets of their own, so
+  // on a re-run the seeded ones may no longer be on the first page.
+  await page.goto("/tickets?q=BSS-2606-100");
   await expect(page.getByRole("columnheader", { name: /engineer/i })).toBeVisible();
   await expect(
     page.getByRole("row").filter({ hasText: "BSS-2606-1002" }),

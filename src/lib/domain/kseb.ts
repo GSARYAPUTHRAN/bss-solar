@@ -1,31 +1,35 @@
-import { addDays, diffDays, istDateOf } from "./dates";
+import { addDays, diffDays } from "./dates";
 import { round2 } from "./rounding";
 
 /**
- * KSEB charges and the feasibility clock.
+ * KSEB charges and the feasibility deadline.
  *
  * Who pays what (as agreed with BSS):
- *   - Feasibility fee — ₹1,000, paid by the customer. A feasibility is valid
- *     for 30 days.
- *   - Feasibility renewals — if the plant is not commissioned within the
- *     validity, every further 30-day period costs ₹1,000, borne by BSS.
+ *   - Feasibility fee — ₹1,000, paid by the customer.
  *   - Registration — ₹1,000 per kW + GST, paid by the customer.
  *
- * The feasibility maths is mirrored in SQL (`feasibility_periods()` and the
- * `projects_list` view, migrations 20261010120300 and 20261022120200) and
- * pinned to this module by tests/integration/feasibility.test.ts. Change both
+ * KSEB's rule (since 2026-12): a feasibility is valid for 30 days from its date
+ * and is never renewed — the plant must be commissioned before that deadline.
+ * There are no renewal periods and no renewal cost.
+ *
+ * The rule is mirrored in SQL (`feasibility_validity_days()`,
+ * `feasibility_warning_days()` and the `projects_list` / `dashboard_metrics`
+ * feasibility columns, migrations 20261217120100 / 20261217120200) and pinned
+ * to this module by tests/integration/feasibility.test.ts. Change both
  * together.
  */
 export const KSEB_FEES = {
   feasibilityFee: 1000,
   feasibilityValidityDays: 30,
-  feasibilityRenewalFee: 1000,
   registrationFeePerKw: 1000,
   gstRate: 0.18,
 } as const;
 
-/** "Expiring soon" threshold, in days left in the current validity period. */
-export const FEASIBILITY_WARNING_DAYS = 7;
+/**
+ * "Expiring" window, in days left before the deadline (the deadline day itself,
+ * 0 days left, included). SQL twin: `feasibility_warning_days()`.
+ */
+export const FEASIBILITY_WARNING_DAYS = 10;
 
 const money = round2;
 
@@ -69,50 +73,46 @@ export function customerKsebFees(
 }
 
 /**
- * Validity periods consumed between `started` and `asOf` (inclusive of the
- * first). Day 0–30 is period 1, day 31–60 period 2, and so on. A future start
- * counts as period 1.
+ * The last day a feasibility is valid: its date + 30 days. Throws a RangeError
+ * on a malformed date.
  */
-export function feasibilityPeriods(started: string, asOf: string): number {
-  const elapsed = Math.max(diffDays(started, asOf), 0);
-  return Math.max(1, Math.ceil(elapsed / KSEB_FEES.feasibilityValidityDays));
+export function feasibilityDeadline(feasibilityDate: string): string {
+  return addDays(feasibilityDate, KSEB_FEES.feasibilityValidityDays);
 }
 
 export type FeasibilityState =
   | "not_set"
   | "on_track"
   | "expiring"
-  | "extended"
+  | "expired"
   | "closed";
 
 export interface FeasibilityStatus {
   state: FeasibilityState;
-  /** Null until a feasibility date is captured. */
-  periods: number | null;
-  /** Periods beyond the first — each one cost BSS a renewal fee. */
-  renewals: number;
-  /** End of the current (or, once commissioned, the final) validity period. */
+  /** The deadline (feasibility date + 30 days); null until a date is captured. */
   validUntil: string | null;
-  /** Days left in the current period; null when not running. */
+  /**
+   * Days to the deadline while the project is live — 0 on the deadline day,
+   * negative once it has passed. Null when no date is set or the project is
+   * commissioned, cancelled or refunded.
+   */
   daysLeft: number | null;
-  /** renewals × renewal fee, borne by BSS. */
-  extensionCost: number;
 }
 
 /**
- * Where a project stands against its feasibility validity.
+ * Where a project stands against its feasibility deadline.
  *
- * The clock runs from `feasibilityDate` until commissioning (`completedAt`, an
- * instant, read as its IST date), cancellation (`cancelledOn`) — whichever came
- * first — or `today`. Precedence of states: not_set → closed (commissioned,
- * cancelled or refunded) → expiring (≤ 7 days left) → extended (BSS already
- * paying renewals) → on_track.
+ * A live project counts the days from `today` to the deadline. Commissioning
+ * (`isCompleted` / `completedAt`) or a cancellation or refund (`isCancelled` /
+ * `cancelledOn`) closes it: the deadline no longer matters, so there are no
+ * days left. Precedence of states: not_set → closed → expired (past the
+ * deadline) → expiring (≤ 10 days left) → on_track.
  */
 export function feasibilityStatus(input: {
   feasibilityDate: string | null | undefined;
   completedAt?: string | null;
   isCompleted?: boolean | null;
-  /** IST date the project was cancelled / refunded (stops the clock). */
+  /** IST date the project was cancelled / refunded. */
   cancelledOn?: string | null;
   /** Cancelled or refunded; true even when the date was not recorded. */
   isCancelled?: boolean | null;
@@ -121,51 +121,32 @@ export function feasibilityStatus(input: {
   const { feasibilityDate, completedAt, isCompleted, cancelledOn, isCancelled, today } =
     input;
   if (!feasibilityDate) {
-    return {
-      state: "not_set",
-      periods: null,
-      renewals: 0,
-      validUntil: null,
-      daysLeft: null,
-      extensionCost: 0,
-    };
+    return { state: "not_set", validUntil: null, daysLeft: null };
   }
 
+  const validUntil = feasibilityDeadline(feasibilityDate);
   const closed =
     Boolean(isCompleted) || Boolean(completedAt) || Boolean(isCancelled) || Boolean(cancelledOn);
-  // Mirrors the views' `coalesce(least(completion date, cancelled_on), ist_today())`.
-  const stoppedOn = [completedAt ? istDateOf(completedAt) : null, cancelledOn ?? null]
-    .filter((date): date is string => Boolean(date))
-    .sort()[0];
-  const asOf = stoppedOn ?? today;
-  const periods = feasibilityPeriods(feasibilityDate, asOf);
-  const renewals = periods - 1;
-  const validUntil = addDays(
-    feasibilityDate,
-    periods * KSEB_FEES.feasibilityValidityDays,
-  );
-  const extensionCost = renewals * KSEB_FEES.feasibilityRenewalFee;
-
   const daysLeft = closed ? null : diffDays(today, validUntil);
-  const state = classifyFeasibility({ hasDate: true, closed, daysLeft, renewals });
-  return { state, periods, renewals, validUntil, daysLeft, extensionCost };
+  const state = classifyFeasibility({ hasDate: true, closed, daysLeft });
+  return { state, validUntil, daysLeft };
 }
 
 /**
  * The state rule on its own, for callers that already hold the numbers (the
- * list views precompute days-left and renewals in SQL). Precedence:
- * not_set → closed → expiring (≤ 7 days left) → extended → on_track.
+ * list views precompute days-left in SQL). Precedence:
+ * not_set → closed → expired (days left < 0) → expiring (≤ 10 days left) →
+ * on_track.
  */
 export function classifyFeasibility(input: {
   hasDate: boolean;
   closed: boolean;
   daysLeft: number | null;
-  renewals: number;
 }): FeasibilityState {
   if (!input.hasDate) return "not_set";
   if (input.closed) return "closed";
-  if (input.daysLeft !== null && input.daysLeft <= FEASIBILITY_WARNING_DAYS) {
-    return "expiring";
-  }
-  return input.renewals > 0 ? "extended" : "on_track";
+  if (input.daysLeft === null) return "on_track";
+  if (input.daysLeft < 0) return "expired";
+  if (input.daysLeft <= FEASIBILITY_WARNING_DAYS) return "expiring";
+  return "on_track";
 }

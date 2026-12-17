@@ -25,8 +25,8 @@ import {
   CANCELLATIONS,
   CANCELLATION_REMARKS_MAX,
 } from "@/lib/domain/cancellation";
-import { cancellationImpact } from "@/lib/domain/project-settings";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { cancellationImpact, type ReinstateClockImpact } from "@/lib/domain/project-settings";
+import { formatDate } from "@/lib/format";
 import type { ProjectCancellation } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { VariantProps } from "class-variance-authority";
@@ -67,7 +67,7 @@ const REMARKS_PLACEHOLDER = "Why — and for a refund: how much was returned, wh
  * existing record (`mode="edit"`). Office only — the page decides whether to
  * render it, the action and RLS decide again.
  *
- * The date is the day the feasibility clock stops. Left blank on a NEW
+ * The date is the day the feasibility deadline stops counting. Left blank on a NEW
  * cancellation it is today; left blank when editing it keeps what was recorded,
  * even "not recorded" (an import that never knew), so correcting the remarks
  * never invents a date.
@@ -170,16 +170,9 @@ function CancellationForm({
 }) {
   const { error, pending, onSubmit } = useProjectAction(setProjectCancellation, onSaved);
   const [kind, setKind] = useState(initialKind);
-  // Controlled so the impact list can follow the day the clock would stop on.
   const [date, setDate] = useState(mode === "cancel" ? today : (cancelledOn ?? ""));
 
-  const impact = cancellationImpact({
-    ...money,
-    ...clock,
-    cancelledOn: date,
-    today,
-    unpaid,
-  });
+  const impact = cancellationImpact({ ...money, ...clock, unpaid });
   const hasClock = clock.feasibilityDate !== null && !clock.isCompleted;
 
   return (
@@ -220,7 +213,7 @@ function CancellationForm({
           mode === "edit" && cancelledOn === null
             ? "Not recorded — leave blank to keep it that way."
             : hasClock
-              ? "The day the feasibility clock stops."
+              ? "From this day the feasibility deadline no longer counts."
               : mode === "edit"
                 ? "Leave blank to keep the recorded date."
                 : "Defaults to today."
@@ -276,11 +269,11 @@ function CancellationForm({
  * Bring a cancelled or refunded project back into the pipeline at its current
  * stage. The remarks stay, editable, as the history note.
  *
- * A project's feasibility clock stopped on the day it was cancelled; reopening
- * it on the OLD date would count the whole cancelled stretch as renewals BSS
- * pays. `clockImpact` (worked out on the page) says what that costs, and the
- * optional new feasibility date lets the office restart the count instead — in
- * the same step, so the clock never runs on the old date in between.
+ * A feasibility is valid 30 days from its date and KSEB never renews it, so a
+ * project reopened on its OLD date may come back already expired.
+ * `clockImpact` (worked out on the page) says so, and the optional new
+ * feasibility date lets the office enter the fresh one KSEB issued — in the
+ * same step, so the project never runs on the old date in between.
  */
 export function ReinstateDialog({
   projectId,
@@ -296,7 +289,7 @@ export function ReinstateDialog({
   remarks: string | null;
   /** Solar plants only: a custom plan has no feasibility date. */
   canSetFeasibility: boolean;
-  clockImpact: { feasibilityDate: string; costNow: number; costReopened: number } | null;
+  clockImpact: ReinstateClockImpact | null;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -342,7 +335,7 @@ function ReinstateForm({
   orderDate: string;
   remarks: string | null;
   canSetFeasibility: boolean;
-  clockImpact: { feasibilityDate: string; costNow: number; costReopened: number } | null;
+  clockImpact: ReinstateClockImpact | null;
   onSaved: () => void;
 }) {
   const { error, pending, onSubmit } = useProjectAction(reinstateProject, onSaved);
@@ -374,16 +367,15 @@ function ReinstateForm({
               role="note"
               className="rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-900 dark:bg-amber-500/15 dark:text-amber-200"
             >
-              Reopening the clock on the old feasibility date (
-              {formatDate(clockImpact.feasibilityDate)}) counts the cancelled months as
-              renewals: renewal cost {formatCurrency(clockImpact.costNow)} →{" "}
-              {formatCurrency(clockImpact.costReopened)}.
+              The feasibility dated {formatDate(clockImpact.feasibilityDate)} expired on{" "}
+              {formatDate(clockImpact.validUntil)} and KSEB does not renew it. Enter the
+              fresh date if KSEB issued a new feasibility.
             </p>
           )}
           <FormField
             label="New feasibility date"
             htmlFor="reinstate_feasibility_date"
-            hint="Set this if KSEB issued a fresh feasibility — the clock and its renewal cost then count from the new date, exactly as when the date is changed under KSEB & feasibility."
+            hint="Set this if KSEB issued a fresh feasibility — its 30 days then count from the new date, exactly as when the date is changed under KSEB & feasibility."
           >
             <Input
               id="reinstate_feasibility_date"

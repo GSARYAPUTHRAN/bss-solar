@@ -8,6 +8,7 @@ import {
   isOfficeRole,
   isServiceEngineerRole,
   isSuperAdminRole,
+  isSupervisorRole,
 } from "./role";
 
 /**
@@ -80,9 +81,13 @@ export function roleChangeBlocker(change: {
     return "At least one administrator is required.";
   }
 
+  // Service engineers and supervisors never own sales (guard_profile_role).
   const sales = salesWork(owned);
   if (isServiceEngineerRole(to) && sales) {
     return `${name} owns or shares ${sales}. Service engineers cannot own sales work — take them off those sales first.`;
+  }
+  if (isSupervisorRole(to) && sales) {
+    return `${name} owns or shares ${sales}. Supervisors cannot own sales work — take them off those sales first.`;
   }
 
   if (isServiceEngineerRole(from) && owned.activeTickets > 0) {
@@ -112,7 +117,7 @@ export const ADMIN_ROLE_RESERVED = "Only the Super Admin can change an admin's r
  *
  *   nobody       their own role, or the Super Admin's (the seat is immutable);
  *   Super Admin  anyone else's — admins included;
- *   Admin        coordinators' and engineers' only. Not another admin's: an
+ *   Admin        the field roles' only. Not another admin's: an
  *                admin demoted to coordinator could then be deleted, or have
  *                their login changed, by the admin who demoted them;
  *   anyone else  nobody's.
@@ -168,9 +173,9 @@ function authority(allowed: boolean): TeamEditAuthority {
  * What `viewer` may change about `target`.
  *
  *   Super Admin  everything, for anyone — themself and the admins included.
- *   Admin        the name and phone of coordinators, engineers and other admins;
- *                the e-mail and password (the login — changing someone's is an
- *                account takeover) only of coordinators, engineers and themself.
+ *   Admin        the name and phone of the field roles and other admins; the
+ *                e-mail and password (the login — changing someone's is an
+ *                account takeover) only of the field roles and themself.
  *                Nothing at all of the Super Admin's.
  *   anyone else  nothing.
  */
@@ -368,7 +373,7 @@ export function planTeamEdit(input: {
 export type TeamDeleteAuthority = { allowed: true } | { allowed: false; reason: string };
 
 /** Field members: the only accounts an admin may delete. */
-const FIELD_ROLES: readonly UserRole[] = ["coordinator", "service_engineer"];
+export const FIELD_ROLES: readonly UserRole[] = ["coordinator", "service_engineer", "supervisor"];
 
 /**
  * Whether `viewer` may delete `target`. The Team table offers Delete only where
@@ -376,8 +381,8 @@ const FIELD_ROLES: readonly UserRole[] = ["coordinator", "service_engineer"];
  * once. It matches the database's `profiles_delete` policy:
  *
  *   nobody       themself, or the Super Admin (the seat is immutable from the app);
- *   Super Admin  coordinators, engineers and admins;
- *   Admin        coordinators and engineers only — never another admin
+ *   Super Admin  coordinators, engineers, supervisors and admins;
+ *   Admin        the field roles (FIELD_ROLES) only — never another admin
  *                (while admins are deleters at all; see DELETE_ROLES);
  *   anyone else  nobody.
  *

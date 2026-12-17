@@ -183,11 +183,16 @@ describe("coordinator work-order editing", () => {
     await seedApprovedProject();
     await recordPayment(100000);
 
-    // Commissioning is an office action.
+    // Commissioning is an office action, with the plant's brands on record.
     const admin = await signedInAs(USERS.admin);
     const done = await admin
       .from("projects")
-      .update({ is_completed: true, current_stage: "plant_commissioning" })
+      .update({
+        is_completed: true,
+        current_stage: "plant_commissioning",
+        panel_brand: "Test Panels",
+        inverter_brand: "Test Inverters",
+      })
       .eq("id", projectId);
     expect(done.error).toBeNull();
 

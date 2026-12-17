@@ -71,8 +71,11 @@ describe("list views", () => {
     }
   });
 
+  // service_tickets_list is a definer view for signed-in users only (its WHERE
+  // clause is the access rule), so it is read as the office.
   it("service_tickets_list flattens the client name", async () => {
-    const { data } = await svc
+    const admin = await signedInAs(USERS.admin);
+    const { data } = await admin
       .from("service_tickets_list")
       .select("id, ticket_no, client_name")
       .not("client_name", "is", null)
@@ -81,7 +84,8 @@ describe("list views", () => {
   });
 
   it("service_tickets_list names the assigned engineer", async () => {
-    const { data, error } = await svc
+    const admin = await signedInAs(USERS.admin);
+    const { data, error } = await admin
       .from("service_tickets_list")
       .select("ticket_no, assigned_to, assignee_name")
       .eq("ticket_no", "BSS-2606-1002")
@@ -542,7 +546,19 @@ describe("the views, as the previous build reads them", () => {
       // build) write the new table instead, so they are compared on the rows
       // written the old way.
       const legacy = ["coordinator_incentive", "incentive_paid_on"];
-      const pr = await diff("projects_list", "old_projects_list", legacy);
+      // Since 2026-12-17 a KSEB feasibility is never renewed: the old columns
+      // keep their names and types but mean one period, no renewal, no cost,
+      // valid until date + 30, and days left that go negative once it has
+      // expired (feasibility-work-orders.test.ts and feasibility.test.ts pin
+      // those meanings).
+      const noRenewal = [
+        "feasibility_periods",
+        "feasibility_renewals",
+        "feasibility_valid_until",
+        "feasibility_days_left",
+        "feasibility_extension_cost",
+      ];
+      const pr = await diff("projects_list", "old_projects_list", [...legacy, ...noRenewal]);
       expect(pr.differences).toEqual([]);
 
       const fixtures = [withIncentive.projectId, paidIncentive.projectId];

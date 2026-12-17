@@ -19,7 +19,7 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
 
 ## Features
 
-- **Auth & RBAC** — Supabase email/password auth with four roles:
+- **Auth & RBAC** — Supabase email/password auth with five roles:
   - `superadmin` — **exactly one account**, the highest privilege. Everything an admin
     can do, plus the only role that can **delete an admin**. The role itself is not
     editable from the app by anyone — it is set directly on the database.
@@ -29,7 +29,14 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
     layer (enforced by RLS, not just the UI); see [Deleting records](#deleting-records),
     including how to make deletes Super Admin-only again.
   - `coordinator` (field sales) — sees only the sales they are on: their own, and ones
-    they **share** with other coordinators (enforced by RLS).
+    they **share** with other coordinators (enforced by RLS). In **Service Tickets** they see
+    their clients' tickets (no charges) and **raise a ticket** for one of their clients —
+    open and unassigned until the service desk assigns an engineer; they are notified as it
+    moves and when the engineer's findings are recorded, but cannot edit, reassign or close it.
+  - `supervisor` (the service desk) — runs **Service Tickets** like the office: sees every
+    ticket, raises them with an engineer and a date, assigns, reschedules, edits the service
+    sheet and changes status, and reads the **Service report**. Not delete; no sales, money,
+    projects, team or the monthly report. Supervisors never own sales.
   - `service_engineer` (field service) — sees **only the service tickets assigned to them**,
     and can move them to *in progress* or *completed*. Nothing else in the CRM.
 - **Work Orders (CRM)** — client, capacity, KSEB consumer number & section, **financing
@@ -49,7 +56,8 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   sees only their own. Taking someone off a sale is refused while an incentive is set for
   them, and tells them they were removed.
   *Accepted exposure:* partners on a sale can read each other's profile row — **name, role
-  and phone** (they need to call each other) — and nobody else's. A partner is not asked, so
+  and phone** (they need to call each other) — and no other coordinator's or office
+  account's (every coordinator also reads the service engineers'). A partner is not asked, so
   a coordinator can add any other coordinator to a sale they log, which shows that person's
   profile to everyone else on it and puts the sale on their list; the office can take them
   off again (once any incentive set for them is cleared). They cannot add admins or the
@@ -65,10 +73,50 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   *refunded* with remarks (for a refund: how much, when, how) and can **reinstate** it. It
   leaves the active pipeline, the dashboard KPIs and "payment pending"; the payments ledger
   is never rewritten, the money already collected stays on record, the KSEB feasibility
-  clock stops on the day it was cancelled (renewal fees already paid still count), and its
-  milestones are frozen until it is reinstated (with an optional new feasibility date).
+  deadline stops counting on the day it was cancelled (no more expiry alerts), and its
+  milestones are frozen until it is reinstated (with an optional new feasibility date — a
+  project reopened on an old date whose deadline has passed comes back expired, and the
+  dialog says so).
   The dashboard has a *Cancelled / Refunded* tile, and the lists filter on both.
-- **Project Tracker** — Kanban board (default view) plus a filterable list. Approving a work order creates an active project that auto-seeds the 9 KSEB/ANERT milestones with per-milestone status and notes.
+- **Project Tracker** — Kanban board (default view) plus a filterable list. Approving a work order creates an active project that auto-seeds the 9 KSEB/ANERT milestones with per-milestone status and notes. A solar sale approved with its KSEB feasibility date starts at *Material Dispatch*: the survey, KSEB registration and feasibility clearance steps are marked done, dated the feasibility day.
+- **Days in stage** — every live project shows how long it has been in its current stage
+  (IST calendar days since the database last restamped `projects.stage_entered_at`): a chip
+  on the board card, "· 12 days" after the stage in the list plus a sortable *In stage*
+  column, and "In this stage for 12 days" on the current milestone ("Waiting for handover ·
+  12 days" for a custom plan). Amber from **7 days**, red from **14**. Nothing is counted
+  once the project is commissioned, cancelled or refunded.
+- **Plant equipment** — the office records the plant's **panel and inverter brands** on the
+  project page (suggestions are the owner's brand lists in `lib/domain/equipment.ts`, empty
+  until the owner sends them, plus every brand already on record; a brand typed in another
+  case is stored in the recorded spelling). Everyone on the sale reads them. **A solar plant
+  cannot be commissioned without both** — when only the last step is left, *Complete Next
+  Milestone* opens a dialog that asks for the two brands and commissions the plant in one go,
+  and the database refuses it too ("Record the panel and inverter brands before
+  commissioning"). A custom plan may carry either or neither; plants commissioned before
+  this rule keep working without them. Once recorded on a commissioned plant a brand can be
+  corrected, not cleared.
+- **Invoices & certificates handover** — once a plant is commissioned (a custom plan handed
+  over) **and fully paid**, the project page says *Ready to hand over*, the office and every
+  coordinator on the sale get a one-time "Documents ready to hand over" notification, and the
+  dashboard counts it under *Documents to hand over* (the list filter
+  `?documents=pending`). The office marks the day it was done (never a future day) with an
+  optional note; everyone on the sale is told, and a mistaken record can be undone. Nothing
+  is due on a cancelled or refunded project.
+- **WhatsApp updates** — the project page has a *WhatsApp client* menu (the office and
+  everyone on the sale) with ready-written messages for the customer: the work has started,
+  a step is done and what is next, the plant is commissioned (a custom plan handed over), the
+  invoices and certificates were handed over — only the ones that are true of the project
+  now, the newest first, written from what the project records (no dates or promises made
+  up) and signed "— BSS Solar" (the wording is in `lib/domain/client-updates.ts`). After the
+  office approves a work order, completes a step, commissions a plant or marks the documents
+  handed over, the page shows a *Let {client} know on WhatsApp* callout with that message one
+  tap away; the approved work order offers "work started" too. This is WhatsApp's **free click-to-chat** (`wa.me` links): it opens the
+  staff member's own WhatsApp in a chat with the client, the message typed, and they press
+  **Send** — nothing goes out on its own. Sending automatically would need Meta's paid
+  **WhatsApp Business API** (a verified business number, approved message templates and a
+  charge per message). The client's phone must be a mobile number: landlines are skipped,
+  and a field holding several numbers uses the first mobile one (`0471-2439322, 98470 11111`
+  → 98470 11111); without one the button is disabled and says why.
 - **Payments ledger** — the booking advance (with its own method, date and reference), then
   **any number of dated entries** against a project, each with its method (cash, UPI, bank
   transfer, cheque, loan disbursement…) and reference. An entry is one of: a **contract
@@ -80,12 +128,19 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   derived in Postgres, so a **commissioned plant with money still outstanding** is a
   first-class, queryable state: a dashboard KPI, a `Commissioned · payment pending`
   filter, and a badge wherever the project is shown.
-- **KSEB feasibility & fees** — the feasibility date is captured (automatically when the
-  *KSEB Feasibility Clearance* milestone completes). It is valid for **30 days**; every
-  further 30-day period until commissioning costs BSS another **₹1,000**, shown per project
-  and on the dashboard, with alerts when a week is left, again on the last day, and when a
-  new period starts. The customer-paid
-  fees are itemised too: feasibility **₹1,000** + registration **₹1,000 per kW + 18% GST**.
+- **KSEB feasibility & fees** — the feasibility date is entered when a solar work order is
+  logged (required; a coordinator can no longer change it once the office has reviewed the
+  order, the office can always correct it). Older projects without one capture it when the
+  *KSEB Feasibility Clearance* milestone completes. KSEB's rule: a feasibility is valid for
+  **30 days** from its date and is **never renewed** — the plant must be commissioned by
+  the deadline. Work orders, projects, the board and the list show the days left ("Expiring"
+  in the last 10 days, "Expired N days ago" after), the lists filter on *expiring*,
+  *expired* and *not set*, and the dashboard counts both. A daily alert (08:00 IST) goes to
+  the office and every coordinator on the sale — pending work orders included — at
+  **10, 7, 5, 3, 2 and 1 days left and on the deadline day**, and once more the day after it
+  expires; from 3 days left the push stays on screen until it is opened or dismissed. The
+  customer-paid fees are itemised too: feasibility **₹1,000** + registration **₹1,000 per
+  kW + 18% GST**.
 - **Coordinator incentives** — the office agrees an incentive **per coordinator** on a
   project (each can get a different amount) and records it **in instalments**, each with its
   date and an optional note; what is left is *pending*. Coordinators see only their own
@@ -93,19 +148,24 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   the office, their own for a coordinator), and a coordinator is notified of each instalment.
 - **Service Tickets** — routine 6-month or ad-hoc tickets capturing the full BSS service sheet
   (system, battery, SPV details, post-service SPV string / MPPT readings, resolution, financials).
-  Every ticket is **assigned to a service engineer**, who works it from a phone-first worklist
-  with one-tap call / Google Maps links.
+  The service desk **assigns every ticket to a service engineer**, who works it from a phone-first worklist
+  with one-tap call / Google Maps links and the plant's panel and inverter brands. Each ticket
+  shows its **age** — how long it has been open (amber after a day, red after three), or how
+  long it took to close — and the service desk can filter the list by panel and inverter brand.
 - **Notifications** — a bell with an unread badge and a small panel on every page, a full
   `/notifications` inbox, live updates over Supabase Realtime, and **browser push** to phones
-  and PCs (new work order, approval, payment recorded, ticket assigned / started / completed,
-  feasibility expiring or extended, incentive set or paid, being added to a sale, a project
-  cancelled, refunded or reinstated). Being taken off a sale appears in the bell and the
+  and PCs (new work order, approval, payment recorded, ticket raised / assigned / rescheduled /
+  started / completed, feasibility expiring or expired, incentive set or paid, being added to
+  a sale, a project cancelled, refunded or reinstated, its documents ready to hand over or
+  handed over). Supervisors and the client's coordinators hear how each service ticket
+  moves — assigned, scheduled or moved, started, completed, cancelled or reopened — and when
+  the engineer's findings are recorded. Being taken off a sale appears in the bell and the
   inbox only — it sends no push. Each person gets only what concerns them — every
   coordinator on a shared sale, never someone who is not on it. On iPhone, push works once
   the app is added to the Home Screen (Safari → Share → *Add to Home Screen*, iOS 16.4+).
 - **PDF Export** — one click generates a PDF matching the official BSS Solar service form layout.
 - **Team Management** — admins can add staff accounts (coordinators, service engineers,
-  admins), assign roles, search/filter the team list, and **edit** a member's name, phone,
+  supervisors, admins), assign roles, search/filter the team list, and **edit** a member's name, phone,
   e-mail and password (to fix a misspelt name, or to replace a placeholder e-mail with a real
   one). An admin cannot change another admin's or the Super Admin's e-mail or password — the
   login is an account takeover — only the Super Admin can; names must stay unique because
@@ -149,10 +209,11 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   to date (April–March) against last year, a 12-month trend, a by-coordinator table (a shared
   sale is split exactly between its coordinators) and an *as of today* snapshot. Downloads:
   a **PDF** report and **CSV** files of the month's sales, collections and the trend.
-- **Services report** (office only, *Reports → Services*) — service visits completed per
-  engineer and in total for a month or all time (routine / ad-hoc, charges billed), what each
-  engineer has open, in progress and overdue now, a 12-month trend and the list of visits,
-  with a CSV download.
+- **Services report** (office and supervisors, *Reports → Services*) — service visits
+  completed per engineer and in total for a month or all time (routine / ad-hoc, charges
+  billed), what each engineer has open, in progress and overdue now, a 12-month trend,
+  **complaints by brand** (ad-hoc tickets per commissioned plant, for each panel and inverter
+  brand) and the list of visits, with a CSV download.
 - **Scalable lists** — every list paginates, filters, sorts and searches **server-side** (URL-driven) via RLS-respecting Postgres views, so they hold up at large data volumes.
 - **Installable app** — a web manifest and icons, so field staff can add it to their home screen.
 - **Light / dark theme** — system-aware with a toggle; preference persists.
@@ -189,6 +250,7 @@ Open http://localhost:3000 and sign in with the demo accounts:
 | Coordinator | `sneha@bsssolar.test`  | `Coord@12345` (Sneha Das) |
 | Service Engineer | `engineer@bsssolar.test` | `Engineer@12345` (Anil Kumar) |
 | Service Engineer | `vineeth@bsssolar.test`  | `Engineer@12345` (Vineeth Nair) |
+| Supervisor  | `supervisor@bsssolar.test` | `Supervisor@12345` (Shyam Prakash) |
 
 The demo data includes a few sales that show the newer features: *Harikrishnan Nair*
 (shared by Rahul and Priya, with a different incentive for each), *Sreedevi Amma* (a custom
@@ -293,19 +355,20 @@ public/brand/                  # Official logo assets from bsssolar.com
 
 ## Roles & Permissions (RLS summary)
 
-| Resource | Super Admin | Admin | Coordinator | Service Engineer |
-| -------- | ----------- | ----- | ----------- | ---------------- |
-| Work Orders | Everything + delete (one, or in bulk from *Find duplicates*) | Create/read/update, approve, change who shares a sale, **+ delete** (one, or in bulk)¹ | Create + read/**edit** the sales they are on (details, not amounts or status after approval); add partners to their own *pending* order | — |
-| Projects | Everything + delete | Read/update all, approve, cancel / refund / reinstate, **+ delete**¹ | Read the sales they are on (a cancelled or refunded one stays visible, read-only) | — |
-| Project Milestones | Update | Update | Read their sales' | — |
-| Payments ledger | Record/edit + delete, write off a balance | Record/edit, write off a balance, **+ delete**¹ | Read their sales' | — |
-| Feasibility | Set | Set | Read their sales' | — |
-| Incentives | Set, record / edit / remove instalments, delete an incentive | Same, **delete an incentive**¹ | Read **their own** only, never a partner's | — |
-| Reports (monthly + services) | View + download | View + download | — | — |
-| Service Tickets | Full CRUD | Full CRUD | Read tickets on their sales' projects | Read + set *in progress* / *completed* on **their own** only |
-| Notifications | Own inbox | Own inbox | Own inbox | Own inbox |
-| Team / Profiles | Add + roles + edit anyone; delete coordinators, engineers **and admins** (never the Super Admin seat or themself) | Add + roles (not another admin's role — that is the Super Admin's) + edit (not another admin's or the Super Admin's login); **delete coordinators and engineers**¹ (never an admin, the Super Admin or themself) | Read own profile, and the name, role and phone of whoever shares a sale with them | Read own profile only |
-| Deletion log (`deleted_records`) | Read (*Recently deleted*) | Read¹ | — | — |
+| Resource | Super Admin | Admin | Coordinator | Supervisor | Service Engineer |
+| -------- | ----------- | ----- | ----------- | ---------- | ---------------- |
+| Work Orders | Everything + delete (one, or in bulk from *Find duplicates*) | Create/read/update, approve, change who shares a sale, **+ delete** (one, or in bulk)¹ | Create + read/**edit** the sales they are on (details, not amounts or status after approval); add partners to their own *pending* order | — | — |
+| Projects | Everything + delete | Read/update all, approve, cancel / refund / reinstate, **+ delete**¹ | Read the sales they are on (a cancelled or refunded one stays visible, read-only) | — (the client's name, phone, address and plant on a ticket only) | — |
+| Project Milestones | Update | Update | Read their sales' | — | — |
+| Plant equipment & documents handover | Record / correct brands, mark / undo the handover | Same | Read their sales' | — (a plant's brands show on its tickets) | — |
+| Payments ledger | Record/edit + delete, write off a balance | Record/edit, write off a balance, **+ delete**¹ | Read their sales' | — | — |
+| Feasibility | Set | Set | Enter it (today or earlier) on the work orders they log or are on; read-only once the office has reviewed the order (they may still add a missing one) | — | — |
+| Incentives | Set, record / edit / remove instalments, delete an incentive | Same, **delete an incentive**¹ | Read **their own** only, never a partner's | — | — |
+| Reports (monthly + services) | View + download | View + download | — | *Services* report only (view + CSV) | — |
+| Service Tickets | Full CRUD | Full CRUD | Read tickets on their sales' projects (the app shows them no charges); raise an open, unassigned ticket for one of them | Read all, raise, edit, assign, change status — no delete | Read + set *in progress* / *completed* on **their own** only |
+| Notifications | Own inbox | Own inbox | Own inbox | Own inbox | Own inbox |
+| Team / Profiles | Add + roles + edit anyone; delete coordinators, engineers, supervisors **and admins** (never the Super Admin seat or themself) | Add + roles (not another admin's role — that is the Super Admin's) + edit (not another admin's or the Super Admin's login); **delete coordinators, engineers and supervisors**¹ (never an admin, the Super Admin or themself) | Read own profile, the name, role and phone of whoever shares a sale with them, and every service engineer's | Read own profile, and every service engineer's name, role and phone | Read own profile only |
+| Deletion log (`deleted_records`) | Read (*Recently deleted*) | Read¹ | — | — | — |
 
 ¹ For now: admins hold the delete permission until the owner takes it back — see
 [Making deletes Super Admin-only again](#making-deletes-super-admin-only-again).
@@ -513,9 +576,19 @@ Then make sure the team's accounts exist, **Check file**, and bulk-import. See
   notification bell and inbox, the bulk import (including *Check file*), the office's
   deletes (a sale from its work order or project page, a project, a ledger entry, an
   incentive, team members — and who is offered Delete on which row), *Find duplicates*
-  (on a desktop and a 360px phone), and the commissioned-but-unpaid dashboard KPI. Every
-  spec owns the data it changes — it deletes only what it created — so the suite can be
-  re-run without resetting the database.
+  (on a desktop and a 360px phone), the commissioned-but-unpaid dashboard KPI, and the
+  team-feedback flows: the supervisor's service desk (every ticket with its age, assign
+  and move, no delete), coordinators following and raising their clients' tickets (and
+  the bell it rings), a solar sale from its required KSEB feasibility date through
+  approval at Material Dispatch, the board's days-in-stage chip, commissioning with the
+  panel and inverter brands (and the ticket filters by brand), to the invoices and
+  certificates handover and its WhatsApp message. Every spec owns the data it changes —
+  it deletes only what it created — so the suite can be re-run without resetting the
+  database.
+- The **integration** suite counts some seed rows exactly (the one sale Rahul and Priya
+  share, the people who can own a sale), so it expects a freshly seeded stack: after an
+  E2E run against the same local Supabase, `npx supabase db reset` before
+  `npm run test:integration`. (CI runs the two suites on separate stacks.)
 
 > `E2E_PORT=3711 npm run test:e2e` runs the suite on another port if 3100 is taken.
 - CI (`.github/workflows/ci.yml`) runs all of the above on every PR. See

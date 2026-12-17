@@ -5,26 +5,38 @@ import {
   DELETE_ROLES,
   OFFICE_ROLES,
   ROLE_LABELS,
+  TICKET_MANAGER_ROLES,
+  TICKET_RAISER_ROLES,
   TICKET_ROLES,
   WORK_ORDER_OWNER_ROLES,
   WORK_ORDER_ROLES,
   canDeleteRole,
+  canManageTickets,
   canUseWorkOrders,
   deleteRolesLabel,
   isAssignableRole,
+  isCoordinatorRole,
   isOfficeRole,
   isServiceEngineerRole,
   isSuperAdminRole,
+  isSupervisorRole,
   isUserRole,
   roleOptions,
 } from "./role";
 
-const ALL_ROLES: UserRole[] = ["coordinator", "service_engineer", "admin", "superadmin"];
+const ALL_ROLES: UserRole[] = [
+  "coordinator",
+  "service_engineer",
+  "admin",
+  "superadmin",
+  "supervisor",
+];
 
 describe("ROLE_LABELS", () => {
   it("labels every role", () => {
     expect(Object.keys(ROLE_LABELS).sort()).toEqual([...ALL_ROLES].sort());
     expect(ROLE_LABELS.service_engineer).toBe("Service Engineer");
+    expect(ROLE_LABELS.supervisor).toBe("Supervisor");
     for (const role of ALL_ROLES) expect(ROLE_LABELS[role].trim()).not.toBe("");
   });
 });
@@ -35,9 +47,10 @@ describe("isOfficeRole", () => {
     expect(isOfficeRole("admin")).toBe(true);
   });
 
-  it("excludes both field roles", () => {
+  it("excludes the field roles — a supervisor is not the office", () => {
     expect(isOfficeRole("coordinator")).toBe(false);
     expect(isOfficeRole("service_engineer")).toBe(false);
+    expect(isOfficeRole("supervisor")).toBe(false);
   });
 
   it("agrees with OFFICE_ROLES", () => {
@@ -46,30 +59,52 @@ describe("isOfficeRole", () => {
   });
 });
 
-describe("isSuperAdminRole / isServiceEngineerRole", () => {
+describe("isSuperAdminRole / isServiceEngineerRole / isSupervisorRole / isCoordinatorRole", () => {
   it.each(ALL_ROLES)("classifies %s", (role) => {
     expect(isSuperAdminRole(role)).toBe(role === "superadmin");
     expect(isServiceEngineerRole(role)).toBe(role === "service_engineer");
+    expect(isSupervisorRole(role)).toBe(role === "supervisor");
+    expect(isCoordinatorRole(role)).toBe(role === "coordinator");
   });
 });
 
 describe("module role sets", () => {
-  it("keeps service engineers out of the sales pipeline", () => {
+  it("keeps service engineers and supervisors out of the sales pipeline", () => {
     expect([...WORK_ORDER_ROLES].sort()).toEqual(["admin", "coordinator", "superadmin"]);
     expect(canUseWorkOrders("service_engineer")).toBe(false);
+    expect(canUseWorkOrders("supervisor")).toBe(false);
     for (const role of ["coordinator", "admin", "superadmin"] as const) {
       expect(canUseWorkOrders(role)).toBe(true);
     }
   });
 
-  it("never lets a service engineer own a work order (mirrors guard_work_order_owner)", () => {
+  it("never lets a service engineer or supervisor own a work order (mirrors guard_work_order_owner)", () => {
     expect(WORK_ORDER_OWNER_ROLES).not.toContain("service_engineer");
+    expect(WORK_ORDER_OWNER_ROLES).not.toContain("supervisor");
     expect([...WORK_ORDER_OWNER_ROLES].sort()).toEqual(["admin", "coordinator", "superadmin"]);
   });
 
-  it("opens service tickets to engineers and the office, not coordinators", () => {
-    expect([...TICKET_ROLES].sort()).toEqual(["admin", "service_engineer", "superadmin"]);
-    expect(TICKET_ROLES).not.toContain("coordinator");
+  it("opens service tickets to every role", () => {
+    expect([...TICKET_ROLES].sort()).toEqual([...ALL_ROLES].sort());
+  });
+
+  it("lets the office and supervisors run tickets (twin of can_manage_tickets())", () => {
+    expect([...TICKET_MANAGER_ROLES].sort()).toEqual(["admin", "superadmin", "supervisor"]);
+    for (const role of ALL_ROLES) {
+      expect(canManageTickets(role)).toBe(TICKET_MANAGER_ROLES.includes(role));
+    }
+    expect(canManageTickets("coordinator")).toBe(false);
+    expect(canManageTickets("service_engineer")).toBe(false);
+  });
+
+  it("lets the managers and coordinators raise tickets, never an engineer", () => {
+    expect([...TICKET_RAISER_ROLES].sort()).toEqual([
+      "admin",
+      "coordinator",
+      "superadmin",
+      "supervisor",
+    ]);
+    expect(TICKET_RAISER_ROLES).not.toContain("service_engineer");
   });
 
   it("gives the office every module", () => {
@@ -88,6 +123,7 @@ describe("DELETE_ROLES — who may delete", () => {
   it("never includes a field role", () => {
     expect(DELETE_ROLES).not.toContain("coordinator");
     expect(DELETE_ROLES).not.toContain("service_engineer");
+    expect(DELETE_ROLES).not.toContain("supervisor");
   });
 
   it("is office staff only", () => {
@@ -128,8 +164,13 @@ describe("deleteRolesLabel", () => {
 });
 
 describe("roleOptions", () => {
-  it("offers coordinator, service engineer and admin — in that order", () => {
-    expect(roleOptions().map((o) => o.value)).toEqual(["coordinator", "service_engineer", "admin"]);
+  it("offers coordinator, service engineer, supervisor and admin — in that order", () => {
+    expect(roleOptions().map((o) => o.value)).toEqual([
+      "coordinator",
+      "service_engineer",
+      "supervisor",
+      "admin",
+    ]);
   });
 
   it("never offers the SuperAdmin seat — it is not assignable from the app", () => {
@@ -155,10 +196,11 @@ describe("isAssignableRole", () => {
     expect(isAssignableRole("admin")).toBe(true);
     expect(isAssignableRole("coordinator")).toBe(true);
     expect(isAssignableRole("service_engineer")).toBe(true);
+    expect(isAssignableRole("supervisor")).toBe(true);
   });
 
   it("agrees with ASSIGNABLE_ROLES", () => {
-    expect(ASSIGNABLE_ROLES).toEqual(["coordinator", "service_engineer", "admin"]);
+    expect(ASSIGNABLE_ROLES).toEqual(["coordinator", "service_engineer", "supervisor", "admin"]);
     for (const role of ALL_ROLES) {
       expect(isAssignableRole(role)).toBe(ASSIGNABLE_ROLES.includes(role));
     }

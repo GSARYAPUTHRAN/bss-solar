@@ -247,7 +247,11 @@ describe("workOrdersRepository.byId", () => {
       "coordinators:work_order_coordinators!work_order_coordinators_work_order_id_fkey(",
     );
     expect(columns).toContain("profile:profiles!work_order_coordinators_coordinator_id_fkey(id, full_name)");
-    expect(columns).toContain("projects(id, current_stage, is_completed, cancellation, cancelled_on, cancellation_remarks)");
+    expect(columns).toContain(
+      "projects(id, current_stage, is_completed, completed_at, cancellation, cancelled_on, cancellation_remarks,\n    documents_handed_over_on)",
+    );
+    // The KSEB feasibility date travels with the order (the clock starts at the sale).
+    expect(columns).toContain("feasibility_date");
     // The single-coordinator join is gone.
     expect(columns).not.toContain("coordinator:profiles");
   });
@@ -355,6 +359,7 @@ describe("workOrdersRepository — writing the advance's details", () => {
     kseb_section: null,
     financing_type: "self" as const,
     loan_bank_name: null,
+    feasibility_date: "2025-01-28",
   };
 
   it("inserts how, when and the reference of the advance with the order", async () => {

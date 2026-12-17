@@ -2,8 +2,8 @@
 // The project page decides who sees what: the office everything, the sale's
 // coordinators a read-only view with only their own incentive. These render the
 // page for each viewer and kind of project.
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup as cleanupRender, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("next/navigation", () => ({
@@ -12,12 +12,14 @@ vi.mock("next/navigation", () => ({
   }),
   redirect: vi.fn(),
   unstable_rethrow: vi.fn(),
+  useRouter: () => ({ replace: vi.fn() }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/auth", () => ({ requireWorkOrderRole: vi.fn() }));
 vi.mock("@/server/data", () => ({
   projectsRepository: { byId: vi.fn() },
   ticketsRepository: { listByProject: vi.fn() },
+  equipmentRepository: { brands: vi.fn() },
 }));
 vi.mock("@/server/data/payments.repository", () => ({
   paymentsRepository: { listForWorkOrder: vi.fn() },
@@ -34,6 +36,10 @@ vi.mock("../actions", () => ({
   deleteCoordinatorIncentive: vi.fn(),
   setProjectCancellation: vi.fn(),
   reinstateProject: vi.fn(),
+  commissionProject: vi.fn(),
+  updateEquipment: vi.fn(),
+  markDocumentsHandedOver: vi.fn(),
+  undoDocumentsHandover: vi.fn(),
 }));
 vi.mock("@/app/(app)/work-orders/actions", () => ({ deleteWorkOrder: vi.fn() }));
 // An async server component of its own; it has its own tests.
@@ -51,7 +57,7 @@ vi.mock("@/components/payments/project-payments-section", () => ({
 }));
 
 import { requireWorkOrderRole } from "@/lib/auth";
-import { projectsRepository, ticketsRepository } from "@/server/data";
+import { equipmentRepository, projectsRepository, ticketsRepository } from "@/server/data";
 import { paymentsRepository } from "@/server/data/payments.repository";
 import { formatCurrency } from "@/lib/format";
 import type { Payment, Profile, ServiceTicket } from "@/lib/types";
@@ -61,6 +67,7 @@ import ProjectDetailPage from "./page";
 const projects = vi.mocked(projectsRepository);
 const tickets = vi.mocked(ticketsRepository);
 const payments = vi.mocked(paymentsRepository);
+const equipment = vi.mocked(equipmentRepository);
 
 const ADMIN = { id: "admin-1", role: "admin", full_name: "BSS Admin" } as Profile;
 const SUPERADMIN = { id: "super-1", role: "superadmin", full_name: "BSS SuperAdmin" } as Profile;
@@ -157,6 +164,13 @@ function project(over: Partial<ProjectDetail> = {}): ProjectDetail {
     cancelled_by: null,
     cancellation_remarks: null,
     cancelled_by_name: null,
+    stage_entered_at: "2026-08-01T05:00:00Z",
+    panel_brand: null,
+    inverter_brand: null,
+    documents_handed_over_on: null,
+    documents_handed_over_by: null,
+    documents_handed_over_by_name: null,
+    documents_note: null,
     // As the office loads it: everyone's incentive.
     coordinators: [
       RAVI({ amount: 2000, paid_on: null, payments: [], paid: 0 }),
@@ -184,6 +198,7 @@ function project(over: Partial<ProjectDetail> = {}): ProjectDetail {
       kseb_section: null,
       financing_type: "self",
       loan_bank_name: null,
+      feasibility_date: null,
       created_at: "2026-08-01T05:00:00Z",
       updated_at: "2026-08-01T05:00:00Z",
     },
@@ -231,12 +246,16 @@ function customPlan(over: Partial<ProjectDetail> = {}): ProjectDetail {
   return base;
 }
 
-async function renderPage(profile: Profile, p: ProjectDetail | null) {
+async function renderPage(
+  profile: Profile,
+  p: ProjectDetail | null,
+  search: { error?: string; wa?: string | string[] } = {},
+) {
   vi.mocked(requireWorkOrderRole).mockResolvedValue(profile);
   projects.byId.mockResolvedValue(p);
   const ui = await ProjectDetailPage({
     params: Promise.resolve({ id: "p1" }),
-    searchParams: Promise.resolve({}),
+    searchParams: Promise.resolve(search),
   });
   return render(ui);
 }
@@ -244,6 +263,10 @@ async function renderPage(profile: Profile, p: ProjectDetail | null) {
 beforeEach(() => {
   vi.clearAllMocks();
   payments.listForWorkOrder.mockResolvedValue([]);
+  equipment.brands.mockResolvedValue([
+    { kind: "panel", brand: "Demo Panels A" },
+    { kind: "inverter", brand: "Demo Inverters X" },
+  ]);
   tickets.listByProject.mockResolvedValue([
     {
       id: "t1",
@@ -251,7 +274,10 @@ beforeEach(() => {
       ticket_type: "routine_6m",
       status: "completed",
       scheduled_date: "2026-10-02",
+      service_date: "2026-10-02",
       total: 1500,
+      created_at: "2026-10-01T04:30:00Z",
+      closed_at: "2026-10-02T10:30:00Z",
     } as ServiceTicket,
   ]);
 });
@@ -439,11 +465,18 @@ describe("a coordinator's view of a shared project", () => {
     expect(screen.queryByLabelText(/^Status for/)).not.toBeInTheDocument();
   });
 
-  it("reads the service history, with no way into /tickets", () => {
-    expect(screen.getByText("Service History")).toBeInTheDocument();
-    expect(screen.getByText("BSS-2610-1001")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /bss-2610-1001/i })).not.toBeInTheDocument();
+  it("opens the client's tickets and raises a new one, without the charges", () => {
+    expect(screen.getByText("Service Tickets")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /bss-2610-1001/i })).toHaveAttribute(
+      "href",
+      "/tickets/t1",
+    );
+    expect(screen.getByRole("link", { name: /raise a ticket/i })).toHaveAttribute(
+      "href",
+      "/tickets/new?project_id=p1",
+    );
     expect(screen.queryByRole("link", { name: /new ticket/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Closed in 1d 6h")).toBeInTheDocument();
     expect(tickets.listByProject).toHaveBeenCalledWith("p1");
   });
 });
@@ -634,7 +667,353 @@ describe("access", () => {
     );
     expect(tickets.listByProject).not.toHaveBeenCalled();
     expect(screen.queryByRole("link", { name: /edit details/i })).not.toBeInTheDocument();
-    expect(screen.queryByText("Service History")).not.toBeInTheDocument();
+    expect(screen.queryByText("Service Tickets")).not.toBeInTheDocument();
     expect(screen.queryByText("Your incentive")).not.toBeInTheDocument();
+  });
+});
+
+describe("days in the current stage", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-17T06:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("the current milestone says how long the project has been in it", async () => {
+    // 2 Dec, 11:30 IST → 17 Dec: 15 days.
+    await renderPage(ADMIN, project({ stage_entered_at: "2026-12-02T06:00:00Z" }));
+    expect(screen.getByText("In this stage for 15 days")).toBeInTheDocument();
+  });
+
+  it("coordinators see it too", async () => {
+    await renderPage(
+      RAVI_PROFILE,
+      asSeenByRavi(project({ stage_entered_at: "2026-12-16T06:00:00Z" })),
+    );
+    expect(screen.getByText("In this stage for 1 day")).toBeInTheDocument();
+  });
+
+  it("a custom plan is waiting for its handover", async () => {
+    await renderPage(ADMIN, customPlan({ stage_entered_at: "2026-12-14T06:00:00Z" }));
+    expect(screen.getByText("Waiting for handover · 3 days")).toBeInTheDocument();
+  });
+
+  it("says nothing once commissioned or cancelled", async () => {
+    await renderPage(
+      ADMIN,
+      project({ stage_entered_at: "2026-12-02T06:00:00Z", is_completed: true }),
+    );
+    expect(screen.queryByText(/in this stage/i)).not.toBeInTheDocument();
+    cleanupRender();
+    await renderPage(ADMIN, project({ stage_entered_at: "2026-12-02T06:00:00Z", ...REFUNDED }));
+    expect(screen.queryByText(/in this stage/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("commissioning a solar plant", () => {
+  const THREE_STEPS: ProjectDetail["milestones"] = [
+    ...MILESTONES,
+    {
+      id: "m3",
+      project_id: "p1",
+      stage: "kseb_feasibility_clearance",
+      sort_order: 3,
+      status: "pending",
+      notes: null,
+      completed_at: null,
+    },
+  ];
+
+  it("asks for both brands when the next step is the last, prefilled and with suggestions", async () => {
+    const user = userEvent.setup();
+    await renderPage(ADMIN, project({ panel_brand: "Demo Panels A" }));
+
+    const button = screen.getByRole("button", { name: /complete next milestone/i });
+    expect(button).toHaveAttribute("type", "button");
+    await user.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "Commission the plant" });
+    expect(dialog).toHaveTextContent("This completes KSEB Portal Registration / PM Surya Ghar");
+    expect(within(dialog).getByLabelText(/^panel brand/i)).toHaveValue("Demo Panels A");
+    expect(within(dialog).getByLabelText(/^inverter brand/i)).toHaveValue("");
+    expect(within(dialog).getByLabelText(/^inverter brand/i)).toBeRequired();
+    expect(dialog.querySelector('datalist option[value="Demo Inverters X"]')).not.toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Commission plant" })).toBeInTheDocument();
+  });
+
+  it("completes an earlier step outright", async () => {
+    await renderPage(ADMIN, project({ milestones: THREE_STEPS }));
+    expect(screen.getByRole("button", { name: /complete next milestone/i })).toHaveAttribute(
+      "type",
+      "submit",
+    );
+  });
+
+  it("says on the last open step that the brands are needed, until they are recorded", async () => {
+    await renderPage(ADMIN, project({ milestones: THREE_STEPS }));
+    expect(screen.getAllByText(/record the panel and inverter brands under plant equipment/i)).toHaveLength(1);
+
+    cleanupRender();
+    await renderPage(
+      ADMIN,
+      project({
+        milestones: THREE_STEPS,
+        panel_brand: "Demo Panels A",
+        inverter_brand: "Demo Inverters X",
+      }),
+    );
+    expect(screen.queryByText(/record the panel and inverter brands/i)).not.toBeInTheDocument();
+  });
+
+  describe("every step done but the plant not commissioned (a commissioning that stopped half-way)", () => {
+    const ALL_DONE: ProjectDetail["milestones"] = MILESTONES.map((m) => ({
+      ...m,
+      status: "completed" as const,
+      completed_at: "2026-12-01T05:00:00Z",
+    }));
+
+    it("offers the commissioning dialog to finish it, named after the last step", async () => {
+      const user = userEvent.setup();
+      await renderPage(ADMIN, project({ milestones: ALL_DONE }));
+      const button = screen.getByRole("button", { name: /finish commissioning/i });
+      expect(button).toHaveAttribute("type", "button");
+      await user.click(button);
+      const dialog = await screen.findByRole("dialog", { name: "Commission the plant" });
+      expect(dialog).toHaveTextContent(
+        "KSEB Portal Registration / PM Surya Ghar, the last step, is marked done, but the plant is not commissioned yet.",
+      );
+      expect(within(dialog).getByLabelText(/^inverter brand/i)).toBeRequired();
+    });
+
+    it("says on the last step that the brands are needed", async () => {
+      await renderPage(ADMIN, project({ milestones: ALL_DONE }));
+      expect(
+        screen.getAllByText(/record the panel and inverter brands under plant equipment/i),
+      ).toHaveLength(1);
+    });
+
+    it("offers nothing once the plant is commissioned", async () => {
+      await renderPage(ADMIN, project({ milestones: ALL_DONE, is_completed: true }));
+      expect(
+        screen.queryByRole("button", { name: /complete next milestone|finish commissioning/i }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/record the panel and inverter brands/i)).not.toBeInTheDocument();
+    });
+  });
+
+  it("hands a custom plan over outright, with no brand hint", async () => {
+    await renderPage(ADMIN, customPlan());
+    expect(screen.getByRole("button", { name: /mark handed over/i })).toHaveAttribute(
+      "type",
+      "submit",
+    );
+    expect(screen.queryByText(/record the panel and inverter brands/i)).not.toBeInTheDocument();
+  });
+
+  it("works without the recorded brands", async () => {
+    equipment.brands.mockRejectedValue(new Error("down"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await renderPage(ADMIN, project());
+    expect(screen.getByRole("button", { name: /complete next milestone/i })).toBeInTheDocument();
+    error.mockRestore();
+  });
+
+  it("never reads the recorded brands for a coordinator", async () => {
+    await renderPage(RAVI_PROFILE, asSeenByRavi(project()));
+    expect(equipment.brands).not.toHaveBeenCalled();
+  });
+});
+
+describe("plant equipment", () => {
+  const section = () =>
+    within(screen.getByText("Plant equipment").closest('[data-slot="card"]') as HTMLElement);
+
+  it("the office records the brands; none yet reads 'Not recorded'", async () => {
+    await renderPage(ADMIN, project());
+    expect(section().getAllByText("Not recorded")).toHaveLength(2);
+    expect(section().getByText("Both are needed before the plant is commissioned.")).toBeInTheDocument();
+    expect(section().getByRole("button", { name: "Record brands" })).toBeInTheDocument();
+  });
+
+  it("a coordinator reads them and changes nothing", async () => {
+    await renderPage(
+      RAVI_PROFILE,
+      asSeenByRavi(project({ panel_brand: "Demo Panels A", inverter_brand: "Demo Inverters X" })),
+    );
+    expect(section().getByText("Demo Panels A")).toBeInTheDocument();
+    expect(section().getByText("Demo Inverters X")).toBeInTheDocument();
+    expect(section().queryByRole("button")).not.toBeInTheDocument();
+  });
+});
+
+describe("invoices & certificates", () => {
+  const section = () =>
+    within(screen.getByText("Invoices & certificates").closest('[data-slot="card"]') as HTMLElement);
+  const PAID_UP = [
+    { id: "a", amount: 175000, purpose: "contract", paid_on: "2026-11-01", paid_by_office: false },
+  ] as unknown as Payment[];
+
+  it("are due after commissioning and full payment", async () => {
+    await renderPage(ADMIN, project());
+    expect(section().getByText("After commissioning and full payment.")).toBeInTheDocument();
+    expect(section().queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("wait for the money on a commissioned plant", async () => {
+    await renderPage(ADMIN, project({ is_completed: true }));
+    expect(
+      section().getByText(`Waiting for full payment — ${formatCurrency(175000)} due.`),
+    ).toBeInTheDocument();
+  });
+
+  it("are ready once it is fully paid — the office marks them handed over", async () => {
+    payments.listForWorkOrder.mockResolvedValue(PAID_UP);
+    await renderPage(ADMIN, project({ is_completed: true }));
+    expect(section().getByText("Ready to hand over")).toBeInTheDocument();
+    expect(section().getByRole("button", { name: /mark as handed over/i })).toBeInTheDocument();
+  });
+
+  it("a coordinator sees that they are ready, without the button", async () => {
+    payments.listForWorkOrder.mockResolvedValue(PAID_UP);
+    await renderPage(RAVI_PROFILE, asSeenByRavi(project({ is_completed: true })));
+    expect(section().getByText("Ready to hand over")).toBeInTheDocument();
+    expect(section().queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("say when and by whom they were handed over, and the office can undo it", async () => {
+    payments.listForWorkOrder.mockResolvedValue(PAID_UP);
+    await renderPage(
+      ADMIN,
+      project({
+        is_completed: true,
+        documents_handed_over_on: "2026-12-10",
+        documents_handed_over_by: "admin-1",
+        documents_handed_over_by_name: "BSS Admin",
+        documents_note: "Invoice and warranty cards",
+      }),
+    );
+    expect(section().getByText("Handed over on 10 Dec 2026 by BSS Admin")).toBeInTheDocument();
+    expect(section().getByText("Invoice and warranty cards")).toBeInTheDocument();
+    expect(section().getByRole("button", { name: /undo/i })).toBeInTheDocument();
+  });
+
+  it("are not due on a cancelled project", async () => {
+    await renderPage(ADMIN, project({ is_completed: true, ...REFUNDED }));
+    expect(section().getByText("Not due — this project was refunded.")).toBeInTheDocument();
+  });
+});
+
+describe("WhatsApp updates for the client", () => {
+  /** The project with the client's phone set to `phone`. */
+  const withPhone = (phone: string | null, over: Partial<ProjectDetail> = {}) => {
+    const p = project(over);
+    p.work_order = { ...p.work_order!, client_phone: phone };
+    return p;
+  };
+  const menuButton = () => screen.getByRole("button", { name: /whatsapp client/i });
+  const callout = () => screen.queryByRole("status", { name: "WhatsApp update" });
+
+  async function openMenu() {
+    const user = userEvent.setup();
+    const trigger = menuButton();
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    return screen.findByRole("menu");
+  }
+
+  it("the office picks the update that fits the project, each a link to the client's chat", async () => {
+    await renderPage(ADMIN, project());
+    const menu = await openMenu();
+    const items = within(menu).getAllByRole("menuitem");
+    // The survey was done after the project started: that news first.
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Site Feasibility Survey complete",
+      "Work started",
+    ]);
+    for (const item of items) {
+      expect(item).toHaveAttribute("target", "_blank");
+      expect(item).toHaveAttribute("rel", "noopener noreferrer");
+      expect(item.getAttribute("href")).toMatch(/^https:\/\/wa\.me\/919876543210\?text=Dear%20Anand%20Kumar/);
+    }
+    expect(decodeURIComponent(items[0].getAttribute("href")!.split("text=")[1])).toContain(
+      "Site Feasibility Survey is complete.\nNext: KSEB Portal Registration / PM Surya Ghar.",
+    );
+  });
+
+  it("the sale's coordinator has it too", async () => {
+    await renderPage(RAVI_PROFILE, asSeenByRavi(project()));
+    expect(menuButton()).toBeEnabled();
+  });
+
+  it("is disabled with the reason when the client has no mobile number", async () => {
+    await renderPage(ADMIN, withPhone("0471-2439322"));
+    expect(menuButton()).toBeDisabled();
+    expect(menuButton()).toHaveAccessibleDescription(
+      "Could not read a mobile number from the client's phone, so WhatsApp cannot be opened.",
+    );
+    cleanupRender();
+
+    await renderPage(ADMIN, withPhone(null));
+    expect(menuButton()).toHaveAccessibleDescription("No client phone number on file.");
+  });
+
+  it("offers nothing on a cancelled or refunded project", async () => {
+    await renderPage(ADMIN, project(REFUNDED));
+    expect(screen.queryByRole("button", { name: /whatsapp client/i })).not.toBeInTheDocument();
+  });
+
+  it("after the office records news (?wa=), a callout offers that message in one tap", async () => {
+    await renderPage(ADMIN, project(), { wa: "done.site_feasibility_survey" });
+    const box = callout();
+    expect(box).toHaveTextContent("Let Anand Kumar know on WhatsApp");
+    expect(box).toHaveTextContent("Site Feasibility Survey complete");
+    const send = within(box!).getByRole("link", { name: /send on whatsapp/i });
+    expect(send).toHaveAttribute("target", "_blank");
+    expect(send).toHaveAttribute("rel", "noopener noreferrer");
+    expect(decodeURIComponent(send.getAttribute("href")!)).toContain(
+      "https://wa.me/919876543210?text=Dear Anand Kumar,",
+    );
+    // Dismissing is the same page without ?wa=.
+    expect(within(box!).getByRole("link", { name: /dismiss/i })).toHaveAttribute("href", "/projects/p1");
+  });
+
+  it("the commissioning and the documents handed over, once they are true", async () => {
+    const commissioned = project({
+      is_completed: true,
+      completed_at: "2026-12-12T09:00:00Z",
+      documents_handed_over_on: "2026-12-14",
+    });
+    await renderPage(ADMIN, commissioned, { wa: "commissioned" });
+    expect(callout()).toHaveTextContent("Plant commissioned");
+    cleanupRender();
+
+    await renderPage(ADMIN, commissioned, { wa: "documents" });
+    expect(callout()).toHaveTextContent("Documents handed over");
+    const menu = await openMenu();
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Documents handed over",
+      "Plant commissioned",
+    ]);
+  });
+
+  it("no callout for news that is not true of the project, an unknown key, or no mobile number", async () => {
+    await renderPage(ADMIN, project(), { wa: "commissioned" });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, project(), { wa: "done.panel_installation" });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, project(), { wa: "anything" });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, project(), { wa: ["started", "started"] });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, withPhone("0471-2439322"), { wa: "started" });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, project(REFUNDED), { wa: "started" });
+    expect(callout()).toBeNull();
   });
 });

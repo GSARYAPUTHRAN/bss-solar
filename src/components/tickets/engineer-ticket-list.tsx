@@ -26,7 +26,7 @@ const EMPTY_COPY: Record<EngineerTicketScope, { title: string; description: stri
   },
   all: {
     title: "No service tickets yet",
-    description: "When the office assigns you a ticket it will appear here.",
+    description: "When the service desk assigns you a ticket it will appear here.",
   },
 };
 
@@ -50,11 +50,14 @@ export function EngineerTicketList({
   scope,
   q,
   today,
+  now,
 }: {
   result: PageResult<EngineerTicketRow>;
   scope: EngineerTicketScope;
   q: string;
   today: string;
+  /** The server's time (epoch ms), for each card's live age. */
+  now: number;
 }) {
   const { rows, total, page, pageSize } = result;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -146,7 +149,7 @@ export function EngineerTicketList({
         <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {rows.map((ticket) => (
             <li key={ticket.id}>
-              <EngineerTicketCard ticket={ticket} today={today} />
+              <EngineerTicketCard ticket={ticket} today={today} now={now} />
             </li>
           ))}
         </ul>

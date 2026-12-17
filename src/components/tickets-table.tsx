@@ -9,23 +9,89 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TicketStatusBadge } from "@/components/status-badges";
 import { AssigneeLabel } from "@/components/tickets/assignee-label";
+import { TicketAge } from "@/components/tickets/ticket-age";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
+import {
+  EQUIPMENT_BRAND_LABELS,
+  UNRECORDED_BRAND_FILTER,
+  UNRECORDED_BRAND_LABEL,
+} from "@/lib/domain/equipment";
 import { TICKET_STATUS, statusOptions } from "@/lib/domain/status";
 import { UNASSIGNED_ENGINEER_FILTER } from "@/lib/domain/ticket-workflow";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { ServiceEngineer } from "@/server/data/profiles.repository";
 import type { TicketListRow, TicketType } from "@/lib/types";
 
-/** The office's ticket list (engineers get their own worklist instead). */
+/** The list's "Age" sort (`?sort=age`): youngest first ascending. */
+const AGE_SORT = "age";
+
+// Secondary columns step aside on phones; the ticket cell carries a compact
+// summary there instead, so the status and age show without sideways scrolling.
+const FROM_MD = "hidden md:table-cell";
+
+/** How long the ticket has waited, or how long it took to close. */
+function AgeChip({ ticket: t, now }: { ticket: TicketListRow; now: number }) {
+  return (
+    <TicketAge
+      ticket={{
+        status: t.status,
+        createdAt: t.created_at,
+        closedAt: t.closed_at,
+        serviceDate: t.service_date,
+      }}
+      now={now}
+      className="whitespace-nowrap"
+    />
+  );
+}
+
+/**
+ * The ticket on a phone: the client, the kind of visit and who holds it, then
+ * its status and age — what the hidden columns say on a wider screen.
+ */
+function MobileSummary({ ticket: t, now }: { ticket: TicketListRow; now: number }) {
+  return (
+    <div className="mt-1 space-y-1.5 whitespace-normal md:hidden">
+      <p className="break-words text-sm">{t.client_name ?? "No project linked"}</p>
+      <p className="break-words text-xs text-muted-foreground">
+        {TICKET_TYPE_LABELS[t.ticket_type]} ·{" "}
+        <AssigneeLabel name={t.assignee_name} status={t.status} />
+      </p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <TicketStatusBadge status={t.status} />
+        <AgeChip ticket={t} now={now} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The ticket list for everyone but engineers (they get their own worklist).
+ *
+ *   manager      the office and supervisors: every ticket, the charges, the
+ *                engineer and brand filters, "New Ticket".
+ *   coordinator  their clients' tickets: no charges and no engineer filter;
+ *                "Raise a ticket".
+ *
+ * `now` is the server's time (epoch ms) for the live age column.
+ */
 export function TicketsTable({
   tickets,
-  engineers,
+  engineers = [],
+  brands = { panel: [], inverter: [] },
+  viewer = "manager",
+  now,
   server,
 }: {
   tickets: TicketListRow[];
-  engineers: ServiceEngineer[];
+  engineers?: ServiceEngineer[];
+  /** The panel and inverter brands on record, for the managers' filters. */
+  brands?: { panel: readonly string[]; inverter: readonly string[] };
+  viewer?: "manager" | "coordinator";
+  now: number;
   server?: { total: number; page: number; pageSize: number };
 }) {
+  const manager = viewer === "manager";
   const columns: ColumnDef<TicketListRow>[] = [
     {
       id: "ticket_no",
@@ -34,24 +100,33 @@ export function TicketsTable({
       sortKey: "ticket_no",
       sortAccessor: (t) => t.ticket_no ?? "",
       cell: (t) => (
-        <span className="font-medium hover:underline">
-          {t.ticket_no ?? t.id.slice(0, 8)}
-        </span>
+        <div className="min-w-0">
+          <span className="font-medium hover:underline">
+            {t.ticket_no ?? t.id.slice(0, 8)}
+          </span>
+          <MobileSummary ticket={t} now={now} />
+        </div>
       ),
     },
     {
       id: "client",
       header: "Client",
+      className: FROM_MD,
+      headerClassName: FROM_MD,
       cell: (t) => t.client_name ?? "—",
     },
     {
       id: "engineer",
       header: "Engineer",
+      className: FROM_MD,
+      headerClassName: FROM_MD,
       cell: (t) => <AssigneeLabel name={t.assignee_name} status={t.status} />,
     },
     {
       id: "type",
       header: "Type",
+      className: FROM_MD,
+      headerClassName: FROM_MD,
       cell: (t) => (
         <Badge variant="outline" className="font-normal">
           {TICKET_TYPE_LABELS[t.ticket_type]}
@@ -64,7 +139,20 @@ export function TicketsTable({
       sortable: true,
       sortKey: "scheduled_date",
       sortAccessor: (t) => t.scheduled_date ?? "",
+      className: FROM_MD,
+      headerClassName: FROM_MD,
       cell: (t) => formatDate(t.scheduled_date),
+    },
+    {
+      id: "age",
+      header: "Age",
+      sortable: true,
+      sortKey: AGE_SORT,
+      // Older first is the larger age: sort by the raise time, reversed.
+      sortAccessor: (t) => -new Date(t.created_at).getTime(),
+      className: FROM_MD,
+      headerClassName: FROM_MD,
+      cell: (t) => <AgeChip ticket={t} now={now} />,
     },
     {
       id: "total",
@@ -72,16 +160,37 @@ export function TicketsTable({
       sortable: true,
       sortKey: "total",
       sortAccessor: (t) => Number(t.total ?? 0),
-      className: "text-right tabular-nums",
-      headerClassName: "text-right",
+      className: `${FROM_MD} text-right tabular-nums`,
+      headerClassName: `${FROM_MD} text-right`,
+      // A client's service charges are the office's business.
+      hidden: !manager,
       cell: (t) => formatCurrency(t.total),
     },
     {
       id: "status",
       header: "Status",
+      className: FROM_MD,
+      headerClassName: FROM_MD,
       cell: (t) => <TicketStatusBadge status={t.status} />,
     },
   ];
+
+  const brandFilter = (column: "panel_brand" | "inverter_brand"): FilterDef<TicketListRow> => {
+    const kind = column === "panel_brand" ? "panel" : "inverter";
+    return {
+      id: column,
+      placeholder: EQUIPMENT_BRAND_LABELS[kind],
+      column,
+      widthClass: "sm:w-48",
+      hidden: !manager,
+      options: [
+        { value: "all", label: `All ${kind} brands` },
+        ...brands[kind].map((brand) => ({ value: brand, label: brand })),
+        { value: UNRECORDED_BRAND_FILTER, label: UNRECORDED_BRAND_LABEL },
+      ],
+      predicate: (t, v) => (v === UNRECORDED_BRAND_FILTER ? t[column] === null : t[column] === v),
+    };
+  };
 
   const filters: FilterDef<TicketListRow>[] = [
     {
@@ -113,6 +222,7 @@ export function TicketsTable({
       placeholder: "Engineer",
       column: "assigned_to",
       widthClass: "sm:w-52",
+      hidden: !manager,
       options: [
         { value: "all", label: "All engineers" },
         { value: UNASSIGNED_ENGINEER_FILTER, label: "Unassigned" },
@@ -121,6 +231,8 @@ export function TicketsTable({
       predicate: (t, v) =>
         v === UNASSIGNED_ENGINEER_FILTER ? t.assigned_to === null : t.assigned_to === v,
     },
+    brandFilter("panel_brand"),
+    brandFilter("inverter_brand"),
   ];
 
   const search: SearchDef<TicketListRow> = {
@@ -131,15 +243,28 @@ export function TicketsTable({
       (t.client_name ?? "").toLowerCase().includes(q),
   };
 
-  const emptyState = (
+  const emptyState = manager ? (
     <EmptyState
       icon={Wrench}
       title="No service tickets yet"
       description="Raise a routine 6-month check or an ad-hoc service request and assign it to a service engineer."
       action={
-        <Button asChild>
+        <Button asChild className="h-10 md:h-8">
           <Link href="/tickets/new">
             <Plus className="mr-2 h-4 w-4" /> New Ticket
+          </Link>
+        </Button>
+      }
+    />
+  ) : (
+    <EmptyState
+      icon={Wrench}
+      title="No service tickets for your clients yet"
+      description="When one of your clients reports a problem, raise a ticket and the service desk will send an engineer."
+      action={
+        <Button asChild className="h-10 md:h-8">
+          <Link href="/tickets/new">
+            <Plus className="mr-2 h-4 w-4" /> Raise a ticket
           </Link>
         </Button>
       }

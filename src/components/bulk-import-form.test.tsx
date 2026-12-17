@@ -202,9 +202,13 @@ describe("BulkImportForm — which button was pressed", () => {
     const user = renderForm();
     setCsv(CSV);
     await user.click(screen.getByRole("button", { name: /check file/i }));
-    await user.click(screen.getByRole("button", { name: /^import projects$/i }));
-    // React runs form actions one after another: the second is only called once
-    // the first has settled, which on a loaded machine is after the click returns.
+    // Both buttons are disabled while a submit is pending; a click then does
+    // nothing. Wait for the first to settle, as a person would.
+    const importButton = screen.getByRole("button", { name: /^import projects$/i });
+    await vi.waitFor(() => expect(importButton).toBeEnabled());
+    await user.click(importButton);
+    // React runs form actions one after another, so the second call can land
+    // after the click returns.
     await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
     expect(posted(0).get("intent")).toBe("check");
     expect(posted(1).get("intent")).toBe("import");

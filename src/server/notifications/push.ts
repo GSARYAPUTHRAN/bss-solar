@@ -15,8 +15,13 @@ export interface PushMessage {
   body: string | null;
   /** In-app path opened when the notification is tapped. */
   url: string;
-  /** Collapses repeats of the same alert on the device. */
+  /**
+   * A newer push with the same tag replaces the one still on the device — one
+   * sale's feasibility countdown shows as a single notice.
+   */
   tag?: string;
+  /** Keep it on screen until the person acts on it (`requireInteraction`). */
+  urgent?: true;
 }
 
 export type PushSender = (
@@ -88,6 +93,8 @@ export async function sendWebPush(
     body: message.body ? message.body.slice(0, MAX_BODY) : "",
     url: message.url,
     tag: message.tag,
+    // Only when set: every other payload stays exactly as it was.
+    ...(message.urgent ? { urgent: true } : {}),
   });
   const options: webpush.RequestOptions = {
     vapidDetails: {

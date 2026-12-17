@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { formatDate, todayISO } from "@/lib/format";
 import type { WorkOrder } from "@/lib/types";
 
 vi.mock("@/components/work-orders/use-desktop", () => ({ useIsDesktop: () => false }));
@@ -168,5 +170,82 @@ describe("WorkOrderForm — editing", () => {
     renderForm({ workOrder: SOLAR, contractTermsLocked: true });
     expect(screen.getByLabelText(/total cost/i)).toHaveAttribute("readonly");
     expect(document.querySelector('input[name="total_cost"]')).toBeNull();
+  });
+});
+
+describe("WorkOrderForm — the KSEB feasibility date", () => {
+  const field = () => screen.getByLabelText(/kseb feasibility date/i);
+
+  it("asks for it when a solar plant is logged: required, never in the future", () => {
+    renderForm({ team: { directory: DIRECTORY, viewer: RAHUL } });
+    expect(field()).toHaveAttribute("name", "feasibility_date");
+    expect(field()).toHaveAttribute("type", "date");
+    expect(field()).toBeRequired();
+    expect(field()).toHaveAttribute("max", todayISO());
+    expect(screen.getByText(/Valid 30 days from this date and never renewed/)).toBeInTheDocument();
+  });
+
+  it("is required for the office too", () => {
+    renderForm({ team: { directory: DIRECTORY, viewer: ADMIN } });
+    expect(field()).toBeRequired();
+  });
+
+  it("steps aside for a custom plan, and keeps what was typed for the way back", async () => {
+    const user = userEvent.setup();
+    renderForm({ team: { directory: DIRECTORY, viewer: RAHUL } });
+    await user.type(field(), "2026-12-01");
+
+    await user.click(screen.getByRole("radio", { name: "Custom plan" }));
+    const hidden = document.querySelector('input[name="feasibility_date"]') as HTMLInputElement;
+    // Neither shown, posted nor required.
+    expect(hidden).toBeDisabled();
+    expect(hidden.closest(".hidden")).not.toBeNull();
+    expect(new FormData(hidden.form!).has("feasibility_date")).toBe(false);
+
+    await user.click(screen.getByRole("radio", { name: "Solar plant" }));
+    expect(field()).toBeEnabled();
+    expect(field()).toHaveValue("2026-12-01");
+  });
+
+  it("is optional on an edit and starts from what is stored", () => {
+    renderForm({ workOrder: { ...SOLAR, feasibility_date: "2026-12-01" } as WorkOrder });
+    expect(field()).not.toBeRequired();
+    expect(field()).toHaveValue("2026-12-01");
+    expect(screen.getByText(/Leave blank if KSEB has not issued it yet/)).toBeInTheDocument();
+  });
+
+  it("is not shown for a custom plan's edit", () => {
+    renderForm({
+      workOrder: { ...SOLAR, plan_type: "custom", plant_capacity: "1 panel" } as WorkOrder,
+    });
+    expect(document.querySelector('input[name="feasibility_date"]')).toBeDisabled();
+  });
+
+  it("becomes required when a pending custom plan is switched to a solar plant", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      workOrder: {
+        ...SOLAR,
+        plan_type: "custom",
+        plant_capacity: "1 panel",
+        feasibility_date: null,
+      } as WorkOrder,
+    });
+    await user.click(screen.getByRole("radio", { name: "Solar plant" }));
+    expect(field()).toBeEnabled();
+    expect(field()).toBeRequired();
+    expect(screen.getByText(/Valid 30 days from this date and never renewed/)).toBeInTheDocument();
+    expect(screen.queryByText(/Leave blank if KSEB has not issued it yet/)).not.toBeInTheDocument();
+  });
+
+  it("is read-only to a coordinator once the office has reviewed it — ask the office", () => {
+    renderForm({
+      workOrder: { ...SOLAR, status: "approved", feasibility_date: "2026-12-01" } as WorkOrder,
+      feasibilityLocked: true,
+    });
+    expect(field()).toHaveAttribute("readonly");
+    expect(field()).toHaveValue(formatDate("2026-12-01"));
+    expect(document.querySelector('input[name="feasibility_date"]')).toBeNull();
+    expect(screen.getByText("Ask the office to correct the feasibility date.")).toBeInTheDocument();
   });
 });

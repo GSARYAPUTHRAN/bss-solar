@@ -715,6 +715,109 @@ describe("updatePayment", () => {
   });
 });
 
+describe("documents ready — a payment that settles a commissioned plant", () => {
+  /** Commissioned, ₹1,95,000 sold, ₹20,000 advance and ₹80,000 paid: ₹95,000 due. */
+  const plant = (project: Partial<NonNullable<WorkOrder["project"]>> = {}) =>
+    ({
+      ...commissioned(195000, 20000),
+      plan_type: "solar",
+      coordinators: SHARED_WORK_ORDER.coordinators,
+      project: { ...commissioned(195000, 20000).project!, ...project },
+    }) as WorkOrder;
+  const READY = {
+    type: "project.documents_ready",
+    actorId: "admin-1",
+    coordinatorIds: ["coord-1", "coord-2"],
+    projectId: "proj-1",
+    clientName: "Anand Kumar",
+    planType: "solar",
+  };
+
+  beforeEach(() => {
+    workOrders.byId.mockResolvedValue(plant());
+  });
+
+  it("the payment that clears the balance tells the office and everyone on the sale", async () => {
+    const res = await recordPayment(null, form({ ...ENTRY, amount: "95000", work_order_id: "wo-1" }));
+    expect(res?.ok).toBe(true);
+    expect(notify).toHaveBeenCalledWith(READY);
+  });
+
+  it("so does a write-off that settles it", async () => {
+    payments.listForWorkOrder.mockResolvedValue([
+      STAGE_1,
+      stored({ id: "pay-2", amount: 94200, paid_on: "2026-09-25" }),
+    ]);
+    const res = await writeOffBalance(null, form({ ...WRITE_OFF, work_order_id: "wo-1" }));
+    expect(res?.ok).toBe(true);
+    expect(notify).toHaveBeenCalledWith(READY);
+  });
+
+  it("and an edit that makes a payment the full balance", async () => {
+    payments.listForWorkOrder.mockResolvedValue([
+      STAGE_1,
+      stored({ id: "pay-2", amount: 50000, paid_on: "2026-09-25" }),
+    ]);
+    payments.byId.mockResolvedValue(stored({ id: "pay-2", amount: 50000, paid_on: "2026-09-25" }));
+    const res = await updatePayment(null, form({ ...ENTRY, id: "pay-2", amount: "95000" }));
+    expect(res?.ok).toBe(true);
+    expect(notify).toHaveBeenCalledWith(READY);
+  });
+
+  it("and deleting a mistaken refund that kept the balance owing", async () => {
+    const refund = stored({ id: "pay-r", amount: 5000, purpose: "refund", paid_on: "2026-09-26" });
+    payments.listForWorkOrder.mockResolvedValue([
+      STAGE_1,
+      stored({ id: "pay-2", amount: 95000, paid_on: "2026-09-25" }),
+      refund,
+    ]);
+    payments.byId.mockResolvedValue(refund);
+    await expect(deletePayment(form({ id: "pay-r", work_order_id: "wo-1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/proj-1\?flash=Payment%20deleted\./,
+    );
+    expect(notify).toHaveBeenCalledWith(READY);
+  });
+
+  it("a delete that leaves money due says nothing", async () => {
+    await expect(deletePayment(form({ id: "pay-1", work_order_id: "wo-1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/proj-1\?flash=Payment%20deleted\./,
+    );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("says nothing while money is still due", async () => {
+    await recordPayment(null, form({ ...ENTRY, amount: "45000", work_order_id: "wo-1" }));
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: "project.documents_ready" }));
+  });
+
+  it("says nothing before commissioning, once handed over, or on a cancelled project", async () => {
+    for (const project of [
+      { is_completed: false },
+      { documents_handed_over_on: "2026-09-30" },
+      { cancellation: "cancelled" as const },
+    ]) {
+      workOrders.byId.mockResolvedValue(plant(project));
+      await recordPayment(null, form({ ...ENTRY, kind: "contract", amount: "95000", work_order_id: "wo-1" }));
+    }
+    expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: "project.documents_ready" }));
+  });
+
+  it("an edit on a sale that was settled already does not announce it again", async () => {
+    payments.listForWorkOrder.mockResolvedValue([
+      STAGE_1,
+      stored({ id: "pay-2", amount: 95000, paid_on: "2026-09-25" }),
+    ]);
+    payments.byId.mockResolvedValue(stored({ id: "pay-2", amount: 95000, paid_on: "2026-09-25" }));
+    const res = await updatePayment(
+      null,
+      form({ ...ENTRY, id: "pay-2", amount: "95000", reference: "UTR 2" }),
+    );
+    expect(res?.ok).toBe(true);
+    expect(notify).not.toHaveBeenCalled();
+  });
+});
+
 describe("deletePayment", () => {
   it("is for deleters only: a refused guard deletes nothing", async () => {
     vi.mocked(requireDeleter).mockRejectedValue(new Error("REDIRECT:/work-orders"));

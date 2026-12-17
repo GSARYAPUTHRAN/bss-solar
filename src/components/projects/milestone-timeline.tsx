@@ -1,4 +1,4 @@
-import { CheckCircle2, Circle, Clock } from "lucide-react";
+import { CheckCircle2, Circle, Clock, Hourglass } from "lucide-react";
 import { updateMilestone } from "@/app/(app)/projects/actions";
 import { FormSelect } from "@/components/form-select";
 import { SubmitButton } from "@/components/submit-button";
@@ -7,10 +7,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { KSEB_FEES } from "@/lib/domain/kseb";
 import { stageLabel } from "@/lib/domain/plan";
 import { FEASIBILITY_CAPTURE_STAGE } from "@/lib/domain/project-progress";
+import { currentStageNote, stageDaysTone } from "@/lib/domain/stage-clock";
 import { MILESTONE_STATUS, statusOptions } from "@/lib/domain/status";
 import { formatDate } from "@/lib/format";
 import type { MilestoneStatus, PlanType, ProjectMilestone } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { STAGE_DAYS_TEXT_CLASS } from "./stage-days";
 
 const STATUS_ICON: Record<MilestoneStatus, React.ReactNode> = {
   completed: (
@@ -27,6 +29,11 @@ const STATUS_OPTIONS = statusOptions(MILESTONE_STATUS);
  * solar plant, or the single Handover step of a custom plan. Office staff update
  * each one in place; everyone else reads it. (A cancelled project's page passes
  * `canEdit={false}`: its milestones stay as they were until it is reinstated.)
+ *
+ * The current milestone (the first not completed) says how long the project
+ * has been in it. For the office, the last open milestone of a solar plant
+ * whose brands are not on record says they are needed to commission it — or,
+ * with every step done but the plant not commissioned, the last milestone.
  */
 export function MilestoneTimeline({
   projectId,
@@ -34,6 +41,8 @@ export function MilestoneTimeline({
   plan,
   canEdit,
   feasibilityCaptured,
+  stageDays = null,
+  brandsMissing = false,
 }: {
   projectId: string;
   /** In sort order. */
@@ -42,7 +51,23 @@ export function MilestoneTimeline({
   canEdit: boolean;
   /** A feasibility date is already recorded (so completing clearance keeps it). */
   feasibilityCaptured: boolean;
+  /** Days in the current stage; null once commissioned or cancelled. */
+  stageDays?: number | null;
+  /**
+   * A solar plant without both brands, not commissioned: commissioning must
+   * wait for them.
+   */
+  brandsMissing?: boolean;
 }) {
+  const current = milestones.findIndex((m) => m.status !== "completed");
+  let lastOpen = -1;
+  milestones.forEach((m, i) => {
+    if (m.status !== "completed") lastOpen = i;
+  });
+  // Where the brands hint goes: the last open step, else the last step (every
+  // step done, the commissioning not finished).
+  const brandsHintAt = lastOpen >= 0 ? lastOpen : milestones.length - 1;
+
   return (
     <ol className="space-y-4">
       {milestones.map((m, i) => {
@@ -75,6 +100,18 @@ export function MilestoneTimeline({
               {m.completed_at && (
                 <p className="text-xs text-muted-foreground">
                   Completed {formatDate(m.completed_at)}
+                </p>
+              )}
+
+              {i === current && stageDays !== null && (
+                <p
+                  className={cn(
+                    "flex items-center gap-1 text-xs font-medium",
+                    STAGE_DAYS_TEXT_CLASS[stageDaysTone(stageDays)],
+                  )}
+                >
+                  <Hourglass className="h-3.5 w-3.5" aria-hidden />
+                  {currentStageNote(stageDays, plan)}
                 </p>
               )}
 
@@ -111,6 +148,12 @@ export function MilestoneTimeline({
                         validity.
                       </p>
                     )}
+                  {brandsMissing && i === brandsHintAt && (
+                    <p className="text-xs text-amber-800 dark:text-amber-300">
+                      Record the panel and inverter brands under Plant equipment before
+                      commissioning — a solar plant is commissioned with both on record.
+                    </p>
+                  )}
                 </form>
               ) : (
                 m.notes && <p className="text-xs text-muted-foreground">{m.notes}</p>

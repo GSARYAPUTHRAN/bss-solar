@@ -4,11 +4,18 @@ import type { UserRole } from "@/lib/types";
  * Single source of truth for the role hierarchy.
  *
  *   coordinator       field sales; sees only their own work orders/projects.
+ *                     They also see the service tickets of their own clients
+ *                     and may raise one (never edit it).
  *   service_engineer  field service; sees and works only the service tickets
  *                     assigned to them (never work orders, projects or money).
+ *   supervisor        the service desk; the office's powers inside the ticket
+ *                     module only (TICKET_MANAGER_ROLES): every ticket, raise,
+ *                     assign, schedule, edit — never delete — and the services
+ *                     report. No sales, projects, money or team.
  *   admin             office staff; sees and manages everything. For now an
- *                     admin may also delete (see DELETE_ROLES) — coordinators
- *                     and engineers, never another admin or the Super Admin.
+ *                     admin may also delete (see DELETE_ROLES) — coordinators,
+ *                     engineers and supervisors, never another admin or the
+ *                     Super Admin.
  *   superadmin        exactly one account; everything an admin can, and the
  *                     only one who may delete an admin or change an admin's
  *                     role (see roleChangeAuthority in lib/domain/team.ts).
@@ -26,6 +33,7 @@ import type { UserRole } from "@/lib/types";
 export const ROLE_LABELS: Record<UserRole, string> = {
   coordinator: "Coordinator",
   service_engineer: "Service Engineer",
+  supervisor: "Supervisor",
   admin: "Admin",
   superadmin: "Super Admin",
 };
@@ -36,8 +44,28 @@ export const OFFICE_ROLES: UserRole[] = ["admin", "superadmin"];
 /** Roles that work the sales pipeline (/work-orders, /projects). */
 export const WORK_ORDER_ROLES: UserRole[] = ["coordinator", ...OFFICE_ROLES];
 
-/** Roles that may open the service-ticket module (engineers see only theirs). */
-export const TICKET_ROLES: UserRole[] = ["service_engineer", ...OFFICE_ROLES];
+/**
+ * Roles that may open the service-ticket module: engineers see only theirs,
+ * coordinators their clients' (read-only, plus raising a request), supervisors
+ * and the office every ticket.
+ */
+export const TICKET_ROLES: UserRole[] = [
+  "coordinator",
+  "service_engineer",
+  "supervisor",
+  ...OFFICE_ROLES,
+];
+
+/**
+ * Who runs the ticket module: see every ticket, raise one with an engineer and
+ * a date, edit the service sheet, assign, schedule and change any status. The
+ * office and supervisors. Deleting a ticket stays the office's. Database twin:
+ * `can_manage_tickets()`.
+ */
+export const TICKET_MANAGER_ROLES: UserRole[] = [...OFFICE_ROLES, "supervisor"];
+
+/** Who may raise a ticket: the managers, and a coordinator for their own client. */
+export const TICKET_RAISER_ROLES: UserRole[] = [...TICKET_MANAGER_ROLES, "coordinator"];
 
 /** Roles that may own a work order (log business). Never an engineer. */
 export const WORK_ORDER_OWNER_ROLES: UserRole[] = WORK_ORDER_ROLES;
@@ -79,6 +107,19 @@ export function isServiceEngineerRole(role: UserRole): boolean {
   return role === "service_engineer";
 }
 
+export function isSupervisorRole(role: UserRole): boolean {
+  return role === "supervisor";
+}
+
+export function isCoordinatorRole(role: UserRole): boolean {
+  return role === "coordinator";
+}
+
+/** The office or a supervisor (TICKET_MANAGER_ROLES). */
+export function canManageTickets(role: UserRole): boolean {
+  return TICKET_MANAGER_ROLES.includes(role);
+}
+
 export function canUseWorkOrders(role: UserRole): boolean {
   return WORK_ORDER_ROLES.includes(role);
 }
@@ -87,7 +128,12 @@ export function canUseWorkOrders(role: UserRole): boolean {
  * The roles a role picker may offer. `superadmin` is deliberately absent — the
  * seat cannot be assigned or removed through the app at all.
  */
-export const ASSIGNABLE_ROLES: UserRole[] = ["coordinator", "service_engineer", "admin"];
+export const ASSIGNABLE_ROLES: UserRole[] = [
+  "coordinator",
+  "service_engineer",
+  "supervisor",
+  "admin",
+];
 
 export function roleOptions(): { value: UserRole; label: string }[] {
   return ASSIGNABLE_ROLES.map((value) => ({
@@ -106,6 +152,7 @@ export function isUserRole(value: string): value is UserRole {
     value === "admin" ||
     value === "coordinator" ||
     value === "superadmin" ||
-    value === "service_engineer"
+    value === "service_engineer" ||
+    value === "supervisor"
   );
 }

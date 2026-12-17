@@ -330,7 +330,7 @@ export function createAccounts(db: Db = serviceClient()) {
   const ids = new Set<string>();
 
   async function account(
-    role: "coordinator" | "service_engineer" | "admin" = "coordinator",
+    role: "coordinator" | "service_engineer" | "admin" | "supervisor" = "coordinator",
   ): Promise<{ id: string; email: string; password: string; fullName: string }> {
     const tag = uniqueTag();
     const email = `disposable-${tag}@bsssolar.test`;

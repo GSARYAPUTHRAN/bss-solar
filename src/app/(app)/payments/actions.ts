@@ -13,6 +13,7 @@ import {
   parseWriteOffForm,
   recordedMessage,
 } from "@/server/forms/payment";
+import { announceSettledContract } from "@/server/documents-ready";
 import { notify } from "@/server/notifications";
 import { fail, ok, type ActionResult } from "@/lib/result";
 import { todayISO } from "@/lib/format";
@@ -100,6 +101,8 @@ async function addEntry(
   if (error) return fail(error);
 
   announce(actor, contract, entry);
+  // A payment or write-off that settles a commissioned plant makes its documents due.
+  announceSettledContract(actor.id, contract, allowed.data.balanceAfter);
   revalidateLedger(workOrder.id, workOrder.project?.id ?? null);
   return ok({ message: recordedMessage(entry, allowed.data.balanceAfter) });
 }
@@ -138,7 +141,7 @@ export async function updatePayment(
   _prev: PaymentFormState,
   formData: FormData,
 ): Promise<PaymentFormState> {
-  await requireAdmin();
+  const profile = await requireAdmin();
 
   const id = text(formData.get("id"));
   const existing = await paymentsRepository.byId(id);
@@ -166,6 +169,8 @@ export async function updatePayment(
   const { error } = await paymentsRepository.update(id, parsed.data);
   if (error) return fail(error);
 
+  // A corrected amount can settle the sale too.
+  announceSettledContract(profile.id, contract, allowed.data.balanceAfter);
   revalidateLedger(workOrder.id, workOrder.project?.id ?? null);
   return ok({ message: isWriteOff ? "Write-off updated." : "Payment updated." });
 }
@@ -182,7 +187,7 @@ export async function updatePayment(
  * the delete is refused if that would leave one of them over its limit.
  */
 export async function deletePayment(formData: FormData) {
-  await requireDeleter();
+  const actor = await requireDeleter();
 
   const id = text(formData.get("id"));
   const existing = await paymentsRepository.byId(id);
@@ -213,6 +218,8 @@ export async function deletePayment(formData: FormData) {
   const { error } = await paymentsRepository.remove(id);
   if (error) redirect(withFlash(back, error, "error"));
 
+  // So can deleting one: a mistaken refund, or an entry the balance was owed on.
+  announceSettledContract(actor.id, contract, allowed.data.balanceAfter);
   revalidateLedger(existing.work_order_id, projectId);
   redirect(withFlash(back, "Payment deleted."));
 }
