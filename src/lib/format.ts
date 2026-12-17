@@ -7,6 +7,14 @@ export function todayISO(timeZone = "Asia/Kolkata"): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date());
 }
 
+/**
+ * The current instant (epoch ms). A server render passes it to a live client
+ * clock (e.g. the ticket timer) so the first paint and hydration agree.
+ */
+export function nowEpochMs(): number {
+  return Date.now();
+}
+
 export function formatCurrency(value: number | null | undefined): string {
   const n = Number(value ?? 0);
   return new Intl.NumberFormat("en-IN", {

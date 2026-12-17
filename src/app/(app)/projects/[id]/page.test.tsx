@@ -252,7 +252,10 @@ beforeEach(() => {
       ticket_type: "routine_6m",
       status: "completed",
       scheduled_date: "2026-10-02",
+      service_date: "2026-10-02",
       total: 1500,
+      created_at: "2026-10-01T04:30:00Z",
+      closed_at: "2026-10-02T10:30:00Z",
     } as ServiceTicket,
   ]);
 });
@@ -440,11 +443,18 @@ describe("a coordinator's view of a shared project", () => {
     expect(screen.queryByLabelText(/^Status for/)).not.toBeInTheDocument();
   });
 
-  it("reads the service history, with no way into /tickets", () => {
-    expect(screen.getByText("Service History")).toBeInTheDocument();
-    expect(screen.getByText("BSS-2610-1001")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /bss-2610-1001/i })).not.toBeInTheDocument();
+  it("opens the client's tickets and raises a new one, without the charges", () => {
+    expect(screen.getByText("Service Tickets")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /bss-2610-1001/i })).toHaveAttribute(
+      "href",
+      "/tickets/t1",
+    );
+    expect(screen.getByRole("link", { name: /raise a ticket/i })).toHaveAttribute(
+      "href",
+      "/tickets/new?project_id=p1",
+    );
     expect(screen.queryByRole("link", { name: /new ticket/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Closed in 1d 6h")).toBeInTheDocument();
     expect(tickets.listByProject).toHaveBeenCalledWith("p1");
   });
 });
@@ -635,7 +645,7 @@ describe("access", () => {
     );
     expect(tickets.listByProject).not.toHaveBeenCalled();
     expect(screen.queryByRole("link", { name: /edit details/i })).not.toBeInTheDocument();
-    expect(screen.queryByText("Service History")).not.toBeInTheDocument();
+    expect(screen.queryByText("Service Tickets")).not.toBeInTheDocument();
     expect(screen.queryByText("Your incentive")).not.toBeInTheDocument();
   });
 });

@@ -47,7 +47,7 @@ import {
   unpaidIncentives,
 } from "@/lib/domain/project-settings";
 import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
-import { formatDate, todayISO } from "@/lib/format";
+import { formatDate, nowEpochMs, todayISO } from "@/lib/format";
 
 export default async function ProjectDetailPage({
   params,
@@ -294,7 +294,8 @@ export default async function ProjectDetailPage({
         <ProjectTicketsSection
           projectId={project.id}
           tickets={tickets}
-          readOnly={!isOffice}
+          viewer={isOffice ? "office" : "coordinator"}
+          now={nowEpochMs()}
         />
       )}
     </Page>

@@ -31,3 +31,4 @@ export { notificationsRepository } from "./notifications.repository";
 export type { PushSubscriptionInput } from "./notifications.repository";
 export { duplicatesRepository } from "./duplicates.repository";
 export { deletionLogRepository } from "./deletion-log.repository";
+export { equipmentRepository } from "./equipment.repository";

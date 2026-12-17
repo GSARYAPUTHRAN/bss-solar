@@ -19,7 +19,7 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
 
 ## Features
 
-- **Auth & RBAC** — Supabase email/password auth with four roles:
+- **Auth & RBAC** — Supabase email/password auth with five roles:
   - `superadmin` — **exactly one account**, the highest privilege. Everything an admin
     can do, plus the only role that can **delete an admin**. The role itself is not
     editable from the app by anyone — it is set directly on the database.
@@ -29,7 +29,14 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
     layer (enforced by RLS, not just the UI); see [Deleting records](#deleting-records),
     including how to make deletes Super Admin-only again.
   - `coordinator` (field sales) — sees only the sales they are on: their own, and ones
-    they **share** with other coordinators (enforced by RLS).
+    they **share** with other coordinators (enforced by RLS). In **Service Tickets** they see
+    their clients' tickets (no charges) and **raise a ticket** for one of their clients —
+    open and unassigned until the service desk assigns an engineer; they are notified as it
+    moves, but cannot edit, reassign or close it.
+  - `supervisor` (the service desk) — runs **Service Tickets** like the office: sees every
+    ticket, raises them with an engineer and a date, assigns, reschedules, edits the service
+    sheet and changes status, and reads the **Service report**. Not delete; no sales, money,
+    projects, team or the monthly report. Supervisors never own sales.
   - `service_engineer` (field service) — sees **only the service tickets assigned to them**,
     and can move them to *in progress* or *completed*. Nothing else in the CRM.
 - **Work Orders (CRM)** — client, capacity, KSEB consumer number & section, **financing
@@ -102,19 +109,22 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   the office, their own for a coordinator), and a coordinator is notified of each instalment.
 - **Service Tickets** — routine 6-month or ad-hoc tickets capturing the full BSS service sheet
   (system, battery, SPV details, post-service SPV string / MPPT readings, resolution, financials).
-  Every ticket is **assigned to a service engineer**, who works it from a phone-first worklist
-  with one-tap call / Google Maps links.
+  The service desk **assigns every ticket to a service engineer**, who works it from a phone-first worklist
+  with one-tap call / Google Maps links and the plant's panel and inverter brands. Each ticket
+  shows its **age** — how long it has been open (amber after a day, red after three), or how
+  long it took to close — and the service desk can filter the list by panel and inverter brand.
 - **Notifications** — a bell with an unread badge and a small panel on every page, a full
   `/notifications` inbox, live updates over Supabase Realtime, and **browser push** to phones
-  and PCs (new work order, approval, payment recorded, ticket assigned / started / completed,
-  feasibility expiring or expired, incentive set or paid, being added to a sale, a project
-  cancelled, refunded or reinstated). Being taken off a sale appears in the bell and the
+  and PCs (new work order, approval, payment recorded, ticket raised / assigned / rescheduled /
+  started / completed, feasibility expiring or expired, incentive set or paid, being added to
+  a sale, a project cancelled, refunded or reinstated). Supervisors and the client's
+  coordinators hear how each service ticket moves. Being taken off a sale appears in the bell and the
   inbox only — it sends no push. Each person gets only what concerns them — every
   coordinator on a shared sale, never someone who is not on it. On iPhone, push works once
   the app is added to the Home Screen (Safari → Share → *Add to Home Screen*, iOS 16.4+).
 - **PDF Export** — one click generates a PDF matching the official BSS Solar service form layout.
 - **Team Management** — admins can add staff accounts (coordinators, service engineers,
-  admins), assign roles, search/filter the team list, and **edit** a member's name, phone,
+  supervisors, admins), assign roles, search/filter the team list, and **edit** a member's name, phone,
   e-mail and password (to fix a misspelt name, or to replace a placeholder e-mail with a real
   one). An admin cannot change another admin's or the Super Admin's e-mail or password — the
   login is an account takeover — only the Super Admin can; names must stay unique because
@@ -158,10 +168,11 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   to date (April–March) against last year, a 12-month trend, a by-coordinator table (a shared
   sale is split exactly between its coordinators) and an *as of today* snapshot. Downloads:
   a **PDF** report and **CSV** files of the month's sales, collections and the trend.
-- **Services report** (office only, *Reports → Services*) — service visits completed per
-  engineer and in total for a month or all time (routine / ad-hoc, charges billed), what each
-  engineer has open, in progress and overdue now, a 12-month trend and the list of visits,
-  with a CSV download.
+- **Services report** (office and supervisors, *Reports → Services*) — service visits
+  completed per engineer and in total for a month or all time (routine / ad-hoc, charges
+  billed), what each engineer has open, in progress and overdue now, a 12-month trend,
+  **complaints by brand** (ad-hoc tickets per commissioned plant, for each panel and inverter
+  brand) and the list of visits, with a CSV download.
 - **Scalable lists** — every list paginates, filters, sorts and searches **server-side** (URL-driven) via RLS-respecting Postgres views, so they hold up at large data volumes.
 - **Installable app** — a web manifest and icons, so field staff can add it to their home screen.
 - **Light / dark theme** — system-aware with a toggle; preference persists.
@@ -198,6 +209,7 @@ Open http://localhost:3000 and sign in with the demo accounts:
 | Coordinator | `sneha@bsssolar.test`  | `Coord@12345` (Sneha Das) |
 | Service Engineer | `engineer@bsssolar.test` | `Engineer@12345` (Anil Kumar) |
 | Service Engineer | `vineeth@bsssolar.test`  | `Engineer@12345` (Vineeth Nair) |
+| Supervisor  | `supervisor@bsssolar.test` | `Supervisor@12345` (Shyam Prakash) |
 
 The demo data includes a few sales that show the newer features: *Harikrishnan Nair*
 (shared by Rahul and Priya, with a different incentive for each), *Sreedevi Amma* (a custom

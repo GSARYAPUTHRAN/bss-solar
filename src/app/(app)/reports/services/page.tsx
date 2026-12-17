@@ -7,7 +7,8 @@ import {
   IndianRupee,
   Wrench,
 } from "lucide-react";
-import { requireAdmin } from "@/lib/auth";
+import { requireTicketManager } from "@/lib/auth";
+import { equipmentRepository } from "@/server/data";
 import { serviceReportRepository } from "@/server/data/service-report.repository";
 import {
   buildServiceReport,
@@ -19,6 +20,7 @@ import {
 import { monthName } from "@/lib/domain/dates";
 import { formatCurrency, todayISO } from "@/lib/format";
 import { Section, StatCard } from "@/components/layout";
+import { ServicesBrandTable } from "@/components/reports/services-brand-table";
 import { ServicesCompletedList } from "@/components/reports/services-completed-list";
 import { ServicesCsvButton } from "@/components/reports/services-csv-button";
 import { ServicesEngineerTable } from "@/components/reports/services-engineer-table";
@@ -41,8 +43,9 @@ const ACCENT = {
 /**
  * Services report (`/reports/services?month=YYYY-MM|all`): visits completed per
  * service engineer and in total for a month (the current IST month by default)
- * or all time, what is open now, a 12-month trend and the visits themselves.
- * Office only; rendered inside the Reports layout (heading and tabs).
+ * or all time, what is open now, a 12-month trend, complaints by plant brand
+ * and the visits themselves. The office and supervisors (the service desk);
+ * rendered inside the Reports layout (heading and tabs).
  * Every figure is defined in lib/domain/service-report.ts.
  */
 export default async function ServicesReportPage({
@@ -50,7 +53,7 @@ export default async function ServicesReportPage({
 }: {
   searchParams: Promise<SearchParams>;
 }) {
-  await requireAdmin();
+  await requireTicketManager();
   const sp = await searchParams;
   const today = todayISO();
   const period = parseServicePeriod(
@@ -58,11 +61,12 @@ export default async function ServicesReportPage({
     today,
   );
 
-  const [tickets, engineers] = await Promise.all([
+  const [tickets, engineers, brandStats] = await Promise.all([
     serviceReportRepository.tickets(),
     serviceReportRepository.engineers(),
+    equipmentRepository.brandStats(),
   ]);
-  const report = buildServiceReport({ tickets, engineers, period, today });
+  const report = buildServiceReport({ tickets, engineers, brandStats, period, today });
   const { total } = report;
 
   return (
@@ -155,6 +159,18 @@ export default async function ServicesReportPage({
       )}
 
       <Section
+        title="Complaints by brand"
+        description={`Ad-hoc tickets raised${
+          period.kind === "month" ? ` in ${report.label}` : ""
+        } on plants with each brand, against the commissioned plants with it. Highest rate first.`}
+      >
+        <div className="grid gap-6 lg:grid-cols-2">
+          <ServicesBrandTable kind="panel" rows={report.brands.panel} />
+          <ServicesBrandTable kind="inverter" rows={report.brands.inverter} />
+        </div>
+      </Section>
+
+      <Section
         title="Completed visits"
         description={`${report.completed.length} in ${report.label}, latest first.`}
       >
@@ -217,6 +233,13 @@ function CountingNote() {
           <strong>Open, in progress and overdue</strong> show where tickets stand today,
           whichever period is chosen. Overdue tickets are open, scheduled or in progress with
           a scheduled date before today — they are already in the other two figures.
+        </li>
+        <li>
+          <strong>Complaints by brand</strong> count the ad-hoc tickets raised in the period
+          (India time) on a plant with that brand, except cancelled ones. Plants are the
+          commissioned projects with the brand today, not counting cancelled or refunded ones.
+          Complaints on plants with no brand recorded are listed as Not recorded; how many such
+          plants there are is not known, so they have no rate.
         </li>
         <li>
           Every service engineer has a row, even with no visits. Tickets held by someone who

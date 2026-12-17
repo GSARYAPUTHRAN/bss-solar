@@ -2,16 +2,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-/** The Reports shell: office only, one heading, the tabs, then the page. */
+/**
+ * The Reports shell: the office gets one heading, the tabs, then the page; a
+ * supervisor their one report, without tabs. Nobody else.
+ */
 
-const { requireAdmin } = vi.hoisted(() => ({ requireAdmin: vi.fn() }));
-vi.mock("@/lib/auth", () => ({ requireAdmin }));
+const { requireTicketManager } = vi.hoisted(() => ({ requireTicketManager: vi.fn() }));
+vi.mock("@/lib/auth", () => ({ requireTicketManager }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/reports/services" }));
 
 import ReportsLayout from "./layout";
 
 beforeEach(() => {
-  requireAdmin.mockReset().mockResolvedValue({ id: "admin", role: "admin" });
+  requireTicketManager.mockReset().mockResolvedValue({ id: "admin", role: "admin" });
 });
 
 describe("ReportsLayout", () => {
@@ -26,8 +29,17 @@ describe("ReportsLayout", () => {
     expect(screen.getByText("the page")).toBeInTheDocument();
   });
 
-  it("turns away anyone who is not office staff", async () => {
-    requireAdmin.mockRejectedValue(new Error("NEXT_REDIRECT"));
+  it("gives a supervisor the service report alone, with no tabs to the office's reports", async () => {
+    requireTicketManager.mockResolvedValue({ id: "sup", role: "supervisor" });
+    render(await ReportsLayout({ children: <p>the page</p> }));
+    expect(screen.getByRole("heading", { level: 1, name: "Service report" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Reports" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Monthly report" })).not.toBeInTheDocument();
+    expect(screen.getByText("the page")).toBeInTheDocument();
+  });
+
+  it("turns away anyone outside the office and the service desk", async () => {
+    requireTicketManager.mockRejectedValue(new Error("NEXT_REDIRECT"));
     await expect(ReportsLayout({ children: <p>the page</p> })).rejects.toThrow("NEXT_REDIRECT");
   });
 });

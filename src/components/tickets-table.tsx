@@ -9,23 +9,49 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TicketStatusBadge } from "@/components/status-badges";
 import { AssigneeLabel } from "@/components/tickets/assignee-label";
+import { TicketAge } from "@/components/tickets/ticket-age";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
+import {
+  EQUIPMENT_BRAND_LABELS,
+  UNRECORDED_BRAND_FILTER,
+  UNRECORDED_BRAND_LABEL,
+} from "@/lib/domain/equipment";
 import { TICKET_STATUS, statusOptions } from "@/lib/domain/status";
 import { UNASSIGNED_ENGINEER_FILTER } from "@/lib/domain/ticket-workflow";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { ServiceEngineer } from "@/server/data/profiles.repository";
 import type { TicketListRow, TicketType } from "@/lib/types";
 
-/** The office's ticket list (engineers get their own worklist instead). */
+/** The list's "Age" sort (`?sort=age`): youngest first ascending. */
+const AGE_SORT = "age";
+
+/**
+ * The ticket list for everyone but engineers (they get their own worklist).
+ *
+ *   manager      the office and supervisors: every ticket, the charges, the
+ *                engineer and brand filters, "New Ticket".
+ *   coordinator  their clients' tickets: no charges and no engineer filter;
+ *                "Raise a ticket".
+ *
+ * `now` is the server's time (epoch ms) for the live age column.
+ */
 export function TicketsTable({
   tickets,
-  engineers,
+  engineers = [],
+  brands = { panel: [], inverter: [] },
+  viewer = "manager",
+  now,
   server,
 }: {
   tickets: TicketListRow[];
-  engineers: ServiceEngineer[];
+  engineers?: ServiceEngineer[];
+  /** The panel and inverter brands on record, for the managers' filters. */
+  brands?: { panel: readonly string[]; inverter: readonly string[] };
+  viewer?: "manager" | "coordinator";
+  now: number;
   server?: { total: number; page: number; pageSize: number };
 }) {
+  const manager = viewer === "manager";
   const columns: ColumnDef<TicketListRow>[] = [
     {
       id: "ticket_no",
@@ -67,6 +93,26 @@ export function TicketsTable({
       cell: (t) => formatDate(t.scheduled_date),
     },
     {
+      id: "age",
+      header: "Age",
+      sortable: true,
+      sortKey: AGE_SORT,
+      // Older first is the larger age: sort by the raise time, reversed.
+      sortAccessor: (t) => -new Date(t.created_at).getTime(),
+      cell: (t) => (
+        <TicketAge
+          ticket={{
+            status: t.status,
+            createdAt: t.created_at,
+            closedAt: t.closed_at,
+            serviceDate: t.service_date,
+          }}
+          now={now}
+          className="whitespace-nowrap"
+        />
+      ),
+    },
+    {
       id: "total",
       header: "Total",
       sortable: true,
@@ -74,6 +120,8 @@ export function TicketsTable({
       sortAccessor: (t) => Number(t.total ?? 0),
       className: "text-right tabular-nums",
       headerClassName: "text-right",
+      // A client's service charges are the office's business.
+      hidden: !manager,
       cell: (t) => formatCurrency(t.total),
     },
     {
@@ -82,6 +130,23 @@ export function TicketsTable({
       cell: (t) => <TicketStatusBadge status={t.status} />,
     },
   ];
+
+  const brandFilter = (column: "panel_brand" | "inverter_brand"): FilterDef<TicketListRow> => {
+    const kind = column === "panel_brand" ? "panel" : "inverter";
+    return {
+      id: column,
+      placeholder: EQUIPMENT_BRAND_LABELS[kind],
+      column,
+      widthClass: "sm:w-48",
+      hidden: !manager,
+      options: [
+        { value: "all", label: `All ${kind} brands` },
+        ...brands[kind].map((brand) => ({ value: brand, label: brand })),
+        { value: UNRECORDED_BRAND_FILTER, label: UNRECORDED_BRAND_LABEL },
+      ],
+      predicate: (t, v) => (v === UNRECORDED_BRAND_FILTER ? t[column] === null : t[column] === v),
+    };
+  };
 
   const filters: FilterDef<TicketListRow>[] = [
     {
@@ -113,6 +178,7 @@ export function TicketsTable({
       placeholder: "Engineer",
       column: "assigned_to",
       widthClass: "sm:w-52",
+      hidden: !manager,
       options: [
         { value: "all", label: "All engineers" },
         { value: UNASSIGNED_ENGINEER_FILTER, label: "Unassigned" },
@@ -121,6 +187,8 @@ export function TicketsTable({
       predicate: (t, v) =>
         v === UNASSIGNED_ENGINEER_FILTER ? t.assigned_to === null : t.assigned_to === v,
     },
+    brandFilter("panel_brand"),
+    brandFilter("inverter_brand"),
   ];
 
   const search: SearchDef<TicketListRow> = {
@@ -131,7 +199,7 @@ export function TicketsTable({
       (t.client_name ?? "").toLowerCase().includes(q),
   };
 
-  const emptyState = (
+  const emptyState = manager ? (
     <EmptyState
       icon={Wrench}
       title="No service tickets yet"
@@ -140,6 +208,19 @@ export function TicketsTable({
         <Button asChild>
           <Link href="/tickets/new">
             <Plus className="mr-2 h-4 w-4" /> New Ticket
+          </Link>
+        </Button>
+      }
+    />
+  ) : (
+    <EmptyState
+      icon={Wrench}
+      title="No service tickets for your clients yet"
+      description="When one of your clients reports a problem, raise a ticket and the service desk will send an engineer."
+      action={
+        <Button asChild>
+          <Link href="/tickets/new">
+            <Plus className="mr-2 h-4 w-4" /> Raise a ticket
           </Link>
         </Button>
       }
