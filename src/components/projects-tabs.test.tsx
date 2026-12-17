@@ -51,7 +51,7 @@ describe("ProjectsTabs", () => {
     expect(lastUrl().searchParams.get("foo")).toBe("bar");
   });
 
-  it("clears every list filter, the plan and status ones included, when leaving the list", async () => {
+  it("clears every list filter, the plan and status ones included, when leaving the list — but keeps the search", async () => {
     const filters = Object.fromEntries(PROJECT_LIST_FILTER_KEYS.map((k) => [k, "x"]));
     renderTabs(
       "list",
@@ -71,6 +71,15 @@ describe("ProjectsTabs", () => {
     await userEvent.setup().click(screen.getByRole("tab", { name: "Board" }));
 
     const params = lastUrl().searchParams;
-    expect([...params.keys()]).toEqual(["foo"]);
+    // The board searches the same way, across every status.
+    expect([...params.keys()]).toEqual(["q", "foo"]);
+    expect(params.get("q")).toBe("anand");
+  });
+
+  it("takes the board's search to the list", async () => {
+    renderTabs("board", "q=1145678901234");
+    await userEvent.setup().click(screen.getByRole("tab", { name: "List" }));
+    expect(lastUrl().searchParams.get("view")).toBe("list");
+    expect(lastUrl().searchParams.get("q")).toBe("1145678901234");
   });
 });

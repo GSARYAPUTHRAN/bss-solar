@@ -107,6 +107,15 @@ describe("ProjectsPage — board", () => {
     await renderPage();
     expect(screen.queryByText(/sales you logged or share/i)).toBeNull();
   });
+
+  it("opens the board with the search in the address, and reads no list for it", async () => {
+    signInAs("coordinator", RAHUL);
+    await renderPage({ q: " 11456 7890-1234 " });
+    expect(boardProps).toHaveBeenCalledWith(
+      expect.objectContaining({ initialQuery: "11456 7890-1234" }),
+    );
+    expect(page).not.toHaveBeenCalled();
+  });
 });
 
 describe("ProjectsPage — list", () => {

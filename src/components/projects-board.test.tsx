@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -245,3 +245,114 @@ describe("ProjectsBoard — coordinators", () => {
     expect(screen.queryByRole("combobox", { name: "Coordinator" })).toBeNull();
   });
 });
+
+describe("ProjectsBoard — search", () => {
+  const CALLER = projectListRow({
+    id: "8",
+    client_name: "Sathyan Nambiar",
+    client_phone: "+91 98470 55555",
+    consumer_number: "11456 7890-1234",
+    current_stage: "plant_commissioning",
+    is_completed: true,
+  });
+  const OTHER = projectListRow({
+    id: "9",
+    client_name: "Deepa Pillai",
+    client_phone: "0471-2439322",
+    consumer_number: "1156304012",
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+  });
+
+  function searchBox(): HTMLElement {
+    return screen.getByRole("searchbox", { name: "Search projects" });
+  }
+
+  it("says what it searches", () => {
+    renderBoard();
+    expect(searchBox()).toHaveAttribute("placeholder", "Search client, phone, consumer no.…");
+  });
+
+  it("finds a commissioned plant by its consumer number typed without spaces, past the Active filter", async () => {
+    renderBoard([LIVE, CALLER, OTHER]);
+    expect(screen.queryByText("Sathyan Nambiar")).toBeNull();
+    await userEvent.setup().type(searchBox(), "1145678901234");
+    expect(screen.getByText("Sathyan Nambiar")).toBeInTheDocument();
+    expect(screen.queryByText("Deepa Pillai")).toBeNull();
+    expect(screen.queryByText("Live Sale")).toBeNull();
+    expect(screen.getByText("1 match across all statuses")).toBeInTheDocument();
+  });
+
+  it("finds a client by a phone typed with +91, or 0 and an STD code", async () => {
+    renderBoard([LIVE, CALLER, OTHER]);
+    const user = userEvent.setup();
+    await user.type(searchBox(), "98470-55555");
+    expect(screen.getByText("Sathyan Nambiar")).toBeInTheDocument();
+    await user.clear(searchBox());
+    await user.type(searchBox(), "0471 2439322");
+    expect(screen.getByText("Deepa Pillai")).toBeInTheDocument();
+    expect(screen.queryByText("Sathyan Nambiar")).toBeNull();
+  });
+
+  it("rests the status filter while searching, and counts the matches", async () => {
+    renderBoard([LIVE, CALLER, OTHER, CANCELLED]);
+    await userEvent.setup().type(searchBox(), "sale");
+    expect(screen.getByRole("combobox", { name: "Project status" })).toBeDisabled();
+    // A cancelled sale is found too: the search looks across every status.
+    expect(screen.getByText("Cancelled Sale")).toBeInTheDocument();
+    expect(screen.getByText("2 matches across all statuses")).toBeInTheDocument();
+  });
+
+  it("keeps the coordinator filter while searching", async () => {
+    renderBoard([
+      projectListRow({ id: "10", client_name: "Rahul's Sale" }),
+      projectListRow({
+        id: "11",
+        client_name: "Arun's Sale",
+        coordinator_ids: [ARUN],
+        coordinator_names: ["Arun Krishnan"],
+      }),
+    ]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Coordinator" }));
+    await user.click(await screen.findByRole("option", { name: "Arun Krishnan" }));
+    await user.type(searchBox(), "sale");
+    expect(screen.getByText("Arun's Sale")).toBeInTheDocument();
+    expect(screen.queryByText("Rahul's Sale")).toBeNull();
+  });
+
+  it("goes back to the active projects when the search is cleared", async () => {
+    renderBoard([LIVE, CALLER]);
+    const user = userEvent.setup();
+    await user.type(searchBox(), "Sathyan");
+    await user.clear(searchBox());
+    expect(screen.getByRole("combobox", { name: "Project status" })).toBeEnabled();
+    expect(onBoardOf([LIVE, CALLER])).toEqual(["Live Sale"]);
+    expect(screen.getByText("1 project")).toBeInTheDocument();
+  });
+
+  it("keeps the search in the address bar without reloading the board", async () => {
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    window.history.pushState(null, "", "/projects?coordinator=x");
+    renderBoard([LIVE, CALLER]);
+    const user = userEvent.setup();
+    await user.type(searchBox(), "98");
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/projects?coordinator=x&q=98");
+    await user.clear(searchBox());
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/projects?coordinator=x");
+  });
+
+  it("opens with the search the page was opened with", () => {
+    renderBoard([LIVE, CALLER], { initialQuery: "Sathyan" });
+    expect(searchBox()).toHaveValue("Sathyan");
+    expect(onBoardOf([LIVE, CALLER])).toEqual(["Sathyan Nambiar"]);
+  });
+});
+
+/** Names of the given projects that are on the board. */
+function onBoardOf(projects: ProjectListRow[]): string[] {
+  return projects.map((p) => p.client_name as string).filter((name) => screen.queryByText(name));
+}

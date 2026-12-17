@@ -163,6 +163,31 @@ describe("workOrdersRepository.page — filters", () => {
     expect(calls[0][0]).toBe("or");
     expect(String(calls[0][1])).toContain("coordinator_name.ilike.%priya%");
   });
+
+  it("searches the client, phone, address and consumer number as typed", async () => {
+    const [[, filter]] = await filtersFor({}, "Anand");
+    expect(String(filter).split(",")).toEqual([
+      "client_name.ilike.%Anand%",
+      "client_phone.ilike.%Anand%",
+      "address.ilike.%Anand%",
+      "coordinator_name.ilike.%Anand%",
+      "consumer_number.ilike.%Anand%",
+    ]);
+  });
+
+  it("finds a consumer number or a phone however it was typed, through the view's keys", async () => {
+    const [[, consumer]] = await filtersFor({}, "1156 30-4/012.5");
+    expect(String(consumer)).toContain("consumer_key.like.%11563040125%");
+    const [[, phone]] = await filtersFor({}, "+91 98470 11111");
+    expect(String(phone)).toContain("client_phone_digits.like.%9847011111%");
+  });
+
+  it("does not search for nothing, nor hand or() a comma or a quote", async () => {
+    expect(await filtersFor({}, " , ")).toEqual([]);
+    const [[, filter]] = await filtersFor({}, '"Anand", Kumar');
+    expect(String(filter)).not.toMatch(/"/);
+    expect(String(filter).split(",")).toHaveLength(5);
+  });
 });
 
 describe("workOrdersRepository.page — order", () => {

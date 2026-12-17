@@ -7,10 +7,10 @@ import {
 import {
   fetchCountedPage,
   rangeFor,
-  sanitizeSearch,
   type PageParams,
   type PageResult,
 } from "@/lib/pagination";
+import { PROJECT_SEARCH, searchFilter } from "@/lib/search";
 import { normalizeCoordinatorIds } from "@/lib/domain/coordinators";
 import { FEASIBILITY_WARNING_DAYS } from "@/lib/domain/kseb";
 import { incentivePaid } from "@/lib/domain/incentives";
@@ -383,14 +383,11 @@ export const projectsRepository = {
         .from("projects_list")
         .select("*", { count: "exact", head });
 
-      const q = sanitizeSearch(params.q);
-      if (q) {
-        const like = `%${q}%`;
-        // coordinator_name lists every coordinator of the sale.
-        query = query.or(
-          `client_name.ilike.${like},coordinator_name.ilike.${like},consumer_number.ilike.${like}`,
-        );
-      }
+      // Client, phone, address, consumer number, and every coordinator of the
+      // sale (coordinator_name lists them all) — a number however it was typed
+      // (lib/search.ts; the board filters with the same spec).
+      const search = searchFilter(params.q, PROJECT_SEARCH);
+      if (search) query = query.or(search);
 
       if (isProjectStatusFilter(status)) {
         switch (status) {

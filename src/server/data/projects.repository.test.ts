@@ -412,6 +412,30 @@ describe("projectsRepository.page — search and order", () => {
     expect(callsNamed("or")[0][1]).toContain("coordinator_name.ilike.%Abhijith%");
   });
 
+  it("searches the client's phone and address too, beside the name and consumer number", async () => {
+    await projectsRepository.page(params({}, { q: "Kowdiar" }));
+    expect(String(callsNamed("or")[0][1]).split(",")).toEqual([
+      "client_name.ilike.%Kowdiar%",
+      "client_phone.ilike.%Kowdiar%",
+      "address.ilike.%Kowdiar%",
+      "coordinator_name.ilike.%Kowdiar%",
+      "consumer_number.ilike.%Kowdiar%",
+    ]);
+  });
+
+  it("finds a consumer number or a phone however it was typed, through the view's keys", async () => {
+    await projectsRepository.page(params({}, { q: "11456 7890-1234" }));
+    expect(callsNamed("or")[0][1]).toContain("consumer_key.like.%1145678901234%");
+    await projectsRepository.page(params({}, { q: "0 98470 11111" }));
+    expect(callsNamed("or")[0][1]).toContain("client_phone_digits.like.%9847011111%");
+  });
+
+  it("searches across every status unless one is picked", async () => {
+    await projectsRepository.page(params({}, { q: "Anand" }));
+    expect(callsNamed("eq")).toEqual([]);
+    expect(callsNamed("is")).toEqual([]);
+  });
+
   it("sorts by the sale's incentive total, last when empty", async () => {
     await projectsRepository.page(params({}, { sort: "incentive_total", dir: "asc" }));
     expect(callsNamed("order")).toContainEqual([

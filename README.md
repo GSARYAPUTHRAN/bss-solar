@@ -220,6 +220,16 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   **complaints by brand** (ad-hoc tickets per commissioned plant, for each panel and inverter
   brand) and the list of visits, with a CSV download.
 - **Scalable lists** — every list paginates, filters, sorts and searches **server-side** (URL-driven) via RLS-respecting Postgres views, so they hold up at large data volumes.
+- **Search by consumer number and phone** — every search box (work orders, projects list and
+  board, service tickets for the desk and coordinators, an engineer's worklist) finds a client
+  by name, phone or KSEB consumer number however it was typed: "1156 30-4/012.5" is found as
+  `11563040125`, "+91 98470 11111" as `9847011111` or `09847011111`. A search with four or more
+  digits also matches the consumer number without its spaces, `-`, `/` and `.`, and every digit
+  of the phone field (a leading 91 or 0 is dropped from a long number). One spec per list in
+  `src/lib/search.ts` builds the server's query and the browser's filter alike. The board
+  searches across every status while a search is set; the dashboard's recent tables search the
+  latest few and Enter opens the full list searched; a desk search that finds nothing offers
+  *Raise a ticket for "…"*; an engineer's search on *Active* offers *Search all tickets*.
 - **Installable app** — a web manifest and icons, so field staff can add it to their home screen.
 - **Light / dark theme** — system-aware with a toggle; preference persists.
 
@@ -365,6 +375,7 @@ src/
     domain/                    # Pure business rules: payments, KSEB fees & feasibility,
                                # capacity, notifications, import, status registries
     auth.ts                    # getProfile / requireProfile / requireRole
+    search.ts                  # One search spec per list: the server's or() and the browser's filter
     pdf.ts                     # BSS service-form PDF generator
   components/
     layout/                    # Reusable page kit (Page, Section, Field, Form…)

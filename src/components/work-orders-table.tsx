@@ -29,6 +29,7 @@ import {
   workOrderStatusOptions,
 } from "@/lib/domain/work-order-list";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { WORK_ORDER_SEARCH, matchesSearch } from "@/lib/search";
 import type { Coordinator } from "@/server/data";
 import type { WorkOrderListRow } from "@/lib/types";
 
@@ -47,6 +48,7 @@ export function WorkOrdersTable({
   viewerId,
   server,
   noun = "work orders",
+  searchAllHref,
 }: {
   workOrders: WorkOrderListRow[];
   /** Everyone who can own a sale — the office's coordinator filter. */
@@ -60,6 +62,11 @@ export function WorkOrdersTable({
   server?: { total: number; page: number; pageSize: number };
   /** Plural noun for the pagination summary ("latest work orders" on the dashboard slice). */
   noun?: string;
+  /**
+   * The full list these rows are a slice of (the dashboard's latest): Enter in
+   * the search box opens it searched.
+   */
+  searchAllHref?: string;
 }) {
   const columns: ColumnDef<WorkOrderListRow>[] = [
     {
@@ -232,21 +239,10 @@ export function WorkOrdersTable({
     },
   ];
 
+  // The repository searches the server list with the same spec.
   const search: SearchDef<WorkOrderListRow> = {
-    placeholder: "Search client, phone, consumer no.…",
-    columns: [
-      "client_name",
-      "client_phone",
-      "address",
-      "coordinator_name",
-      "consumer_number",
-    ],
-    predicate: (w, q) =>
-      w.client_name.toLowerCase().includes(q) ||
-      (w.client_phone ?? "").toLowerCase().includes(q) ||
-      (w.address ?? "").toLowerCase().includes(q) ||
-      (w.coordinator_name ?? "").toLowerCase().includes(q) ||
-      (w.consumer_number ?? "").toLowerCase().includes(q),
+    placeholder: WORK_ORDER_SEARCH.placeholder,
+    predicate: (w, q) => matchesSearch(w, q, WORK_ORDER_SEARCH),
   };
 
   const emptyState = (
@@ -289,6 +285,7 @@ export function WorkOrdersTable({
       columns={columns}
       filters={filters}
       search={search}
+      searchAll={searchAllHref ? { href: searchAllHref, label: "all work orders" } : undefined}
       initialSort={{ id: "order_date", asc: false }}
       noun={noun}
       emptyMessage="No work orders found."

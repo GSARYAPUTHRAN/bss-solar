@@ -5,10 +5,10 @@ import { brandFilterPattern, UNRECORDED_BRAND_FILTER } from "@/lib/domain/equipm
 import {
   fetchCountedPage,
   rangeFor,
-  sanitizeSearch,
   type PageParams,
   type PageResult,
 } from "@/lib/pagination";
+import { ENGINEER_TICKET_SEARCH, TICKET_SEARCH, searchFilter } from "@/lib/search";
 import {
   UNASSIGNED_ENGINEER_FILTER,
   isTicketStatus,
@@ -228,11 +228,10 @@ export const ticketsRepository = {
         .from("service_tickets_list")
         .select(columns, { count: "exact", head });
 
-      const q = sanitizeSearch(params.q);
-      if (q) {
-        const like = `%${q}%`;
-        query = query.or(`ticket_no.ilike.${like},client_name.ilike.${like}`);
-      }
+      // Ticket no., client, phone, address or consumer number — a number however
+      // it was typed, so the desk finds a caller's plant (lib/search.ts).
+      const search = searchFilter(params.q, TICKET_SEARCH);
+      if (search) query = query.or(search);
       if (params.filters.type) {
         query = query.eq("ticket_type", params.filters.type as TicketType);
       }
@@ -307,11 +306,8 @@ export const ticketsRepository = {
     const filtered = (head: boolean) => {
       let query = supabase.rpc("engineer_tickets", {}, { count: "exact", head });
 
-      const q = sanitizeSearch(params.q);
-      if (q) {
-        const like = `%${q}%`;
-        query = query.or(`ticket_no.ilike.${like},client_name.ilike.${like}`);
-      }
+      const search = searchFilter(params.q, ENGINEER_TICKET_SEARCH);
+      if (search) query = query.or(search);
       if (statuses) query = query.in("status", statuses);
       if (isTicketStatus(params.filters.status)) {
         query = query.eq("status", params.filters.status);

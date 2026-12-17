@@ -53,9 +53,13 @@ export function parsePageParams(
   return { page, pageSize, q, sort, dir, filters };
 }
 
-/** Neutralize PostgREST `or()`/ilike metacharacters in a user search term. */
+/**
+ * Neutralize PostgREST `or()`/ilike metacharacters in a user search term:
+ * commas and brackets (they split `or()`), double quotes (they quote a value
+ * there), `%`, `*` and backslashes (ilike wildcards and escapes).
+ */
 export function sanitizeSearch(q: string): string {
-  return q.replace(/[,()%*\\]/g, " ").trim();
+  return q.replace(/[,()%*\\"]/g, " ").trim();
 }
 
 /** Convert 1-based page + size to an inclusive .range() tuple. */

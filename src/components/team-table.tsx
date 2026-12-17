@@ -141,7 +141,6 @@ export function TeamTable({
 
   const search: SearchDef<TeamMember> = {
     placeholder: "Search name or phone…",
-    columns: ["full_name", "phone"],
     predicate: (p, q) =>
       p.full_name.toLowerCase().includes(q) ||
       (p.phone ?? "").toLowerCase().includes(q),

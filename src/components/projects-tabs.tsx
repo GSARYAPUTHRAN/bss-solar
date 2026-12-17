@@ -5,8 +5,11 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PROJECT_LIST_FILTER_KEYS } from "@/lib/domain/project-list";
 
-/** Search/sort/paging state that only means something to the list. */
-const LIST_ONLY_PARAMS = ["q", "sort", "dir", "page", "size"];
+/**
+ * Sort/paging state that only means something to the list. The search (`?q=`)
+ * stays: the board searches the same way.
+ */
+const LIST_ONLY_PARAMS = ["sort", "dir", "page", "size"];
 
 /**
  * Board/List tabs whose active tab lives in the URL (`?view=list`), so that

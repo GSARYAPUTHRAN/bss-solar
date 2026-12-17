@@ -1,8 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { useLoadingRouter } from "@/lib/loading/use-loading-router";
-import { ArrowUpDown, Search } from "lucide-react";
+import { ArrowRight, ArrowUpDown, Search } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -21,15 +22,21 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DataPagination } from "@/components/data-pagination";
+import { searchHref } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { useDataTable } from "./use-data-table";
-import type { ColumnDef, FilterDef, SearchDef, SortState } from "./types";
+import type { ColumnDef, FilterDef, SearchAllDef, SearchDef, SortState } from "./types";
 
 export interface DataTableProps<T> {
   data: T[];
   columns: ColumnDef<T>[];
   filters?: FilterDef<T>[];
   search?: SearchDef<T>;
+  /**
+   * The full list these rows are a slice of: Enter in the search box opens it
+   * searched, and a typed search says only the slice is searched here.
+   */
+  searchAll?: SearchAllDef;
   initialSort?: SortState;
   pageSize?: number;
   /** Plural noun for the pagination summary (e.g. "work orders"). */
@@ -52,6 +59,7 @@ export function DataTable<T>({
   columns,
   filters,
   search,
+  searchAll,
   initialSort,
   pageSize = 10,
   noun = "rows",
@@ -77,6 +85,8 @@ export function DataTable<T>({
 
   const hasToolbar = Boolean(search) || visibleFilters.length > 0 || !!toolbarEnd;
   const clickable = Boolean(getRowHref || onRowClick);
+  const term = table.query.trim();
+  const searchAllHref = searchAll && term ? searchHref(searchAll.href, term) : null;
 
   function handleRowClick(row: T) {
     const href = getRowHref?.(row);
@@ -95,6 +105,14 @@ export function DataTable<T>({
                 placeholder={search.placeholder ?? "Search…"}
                 value={table.query}
                 onChange={(e) => table.setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter searches the whole list, not just this slice.
+                  if (e.key === "Enter" && searchAllHref) {
+                    e.preventDefault();
+                    router.push(searchAllHref);
+                  }
+                }}
+                enterKeyHint={searchAll ? "search" : undefined}
                 className="h-10 pl-8 sm:h-8"
               />
             </div>
@@ -125,6 +143,18 @@ export function DataTable<T>({
           {toolbarEnd}
         </div>
       )}
+      {searchAll && searchAllHref && (
+        <p className="-mt-2 mb-4 break-words text-sm text-muted-foreground">
+          Only the {noun} are searched here.{" "}
+          <Link
+            href={searchAllHref}
+            className="inline-flex min-h-10 items-center gap-1 font-medium text-primary hover:underline sm:min-h-0"
+          >
+            Search {searchAll.label} for “{term}”
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+          </Link>
+        </p>
+      )}
 
       <div className="overflow-x-auto">
         <Table>
@@ -154,6 +184,8 @@ export function DataTable<T>({
                 <TableCell colSpan={visibleColumns.length} className="p-0">
                   {data.length === 0 && emptyState ? (
                     <div className="py-6">{emptyState}</div>
+                  ) : data.length > 0 && term && search?.noMatches ? (
+                    <div className="py-6">{search.noMatches(term)}</div>
                   ) : (
                     <div className="flex h-24 items-center justify-center text-muted-foreground">
                       {data.length === 0
