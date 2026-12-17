@@ -73,6 +73,7 @@ export function projectListRow(overrides: Partial<ProjectListRow> = {}): Project
     documents_handed_over_on: null,
     documents_pending: false,
     feasibility_expired: false,
+    documents_handed_over_before_tracking: false,
     ...overrides,
   };
 }

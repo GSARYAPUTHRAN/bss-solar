@@ -157,12 +157,17 @@ function listRow(id: string, over: Partial<ProjectListRow> = {}): ProjectListRow
     ...over,
   } as ProjectListRow;
   // The view's own rules: only a commissioned, live project can be payment-pending
-  // — or have its documents pending (fully paid, not handed over).
+  // — or have its documents pending (fully paid, not handed over on a day or
+  // before the app tracked handovers).
   const live = base.is_completed && base.cancellation == null;
   return {
     ...base,
     payment_pending: live && base.balance_due! > 0,
-    documents_pending: live && base.balance_due! <= 0 && !base.documents_handed_over_on,
+    documents_pending:
+      live &&
+      base.balance_due! <= 0 &&
+      !base.documents_handed_over_on &&
+      !base.documents_handed_over_before_tracking,
   };
 }
 
@@ -184,6 +189,11 @@ const ROWS: ProjectListRow[] = [
   listRow("done-unpaid", { is_completed: true, balance_due: 40000, coordinator_ids: [ABHIJITH] }),
   listRow("done-late", { is_completed: true, feasibility_date: "2026-01-01" }),
   listRow("done-handed-over", { is_completed: true, documents_handed_over_on: "2026-12-01" }),
+  // Commissioned and paid up before the app tracked handovers.
+  listRow("done-before-tracking", {
+    is_completed: true,
+    documents_handed_over_before_tracking: true,
+  }),
   listRow("cancelled", { cancellation: "cancelled", cancelled_on: "2026-10-01", balance_due: 15000 }),
   listRow("refunded", {
     cancellation: "refunded",
@@ -269,6 +279,7 @@ describe("projectsRepository.page — filters agree with the row predicates", ()
   });
 
   it("documents: commissioned, live, fully paid and not handed over", async () => {
+    // Not the one handed over on a day, nor the one before the app tracked handovers.
     expect(idsOf(await filtered({ documents: "pending" }))).toEqual(["done-late", "done-paid"]);
     expect(callsNamed("eq")).toContainEqual(["eq", "documents_pending", true]);
   });
@@ -713,6 +724,7 @@ describe("projectsRepository.byId", () => {
       "inverter_brand",
       "documents_handed_over_on",
       "documents_note",
+      "documents_handed_over_before_tracking",
     ]) {
       expect(columns.split("work_order:")[0]).toContain(column);
     }
@@ -740,6 +752,7 @@ describe("projectsRepository.brief", () => {
         panel_brand: "Demo Panels A",
         inverter_brand: null,
         documents_handed_over_on: null,
+        documents_handed_over_before_tracking: true,
         work_order: {
           client_name: "Anand Kumar",
           plan_type: "custom",
@@ -785,6 +798,7 @@ describe("projectsRepository.brief", () => {
       panel_brand: "Demo Panels A",
       inverter_brand: null,
       documents_handed_over_on: null,
+      documents_handed_over_before_tracking: true,
       client_name: "Anand Kumar",
       plan_type: "custom",
       order_date: "2026-08-01",
@@ -821,6 +835,8 @@ describe("projectsRepository.brief", () => {
     response = { data: null, error: null };
     await projectsRepository.brief("p1");
     const columns = String(lastQuery().calls[0][1]);
+    // What decides the documents handover, before the work order.
+    expect(columns.split("work_order:")[0]).toContain("documents_handed_over_before_tracking");
     expect(columns).toContain(
       "payments:coordinator_incentive_payments!coordinator_incentive_payments_incentive_fkey(",
     );
@@ -1025,19 +1041,28 @@ describe("projectsRepository writes", () => {
       documents_handed_over_on: "2026-12-10",
       documents_note: "Invoice and warranty cards",
     });
+    // A recorded day replaces "handed over before the app tracked handovers".
     expect(written().calls[0]).toEqual([
       "update",
-      { documents_handed_over_on: "2026-12-10", documents_note: "Invoice and warranty cards" },
+      {
+        documents_handed_over_on: "2026-12-10",
+        documents_note: "Invoice and warranty cards",
+        documents_handed_over_before_tracking: false,
+      },
     ]);
     expect(JSON.stringify(written().calls)).not.toContain("documents_handed_over_by");
   });
 
-  it("setDocumentsHandover(null) undoes it: the day and the note cleared", async () => {
+  it("setDocumentsHandover(null) undoes it: the day and the note cleared, or the handover from before the app tracked them", async () => {
     response = { data: [{ id: "p1" }], error: null };
     await projectsRepository.setDocumentsHandover("p1", null);
     expect(written().calls[0]).toEqual([
       "update",
-      { documents_handed_over_on: null, documents_note: null },
+      {
+        documents_handed_over_on: null,
+        documents_note: null,
+        documents_handed_over_before_tracking: false,
+      },
     ]);
     response = { data: [], error: null };
     expect(await projectsRepository.setDocumentsHandover("p1", null)).toEqual({

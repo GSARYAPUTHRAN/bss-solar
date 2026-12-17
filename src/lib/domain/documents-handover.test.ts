@@ -17,7 +17,11 @@ const READY: DocumentsFacts = {
   cancellation: null,
   balanceDue: 0,
   handedOverOn: null,
+  handedOverBeforeTracking: false,
 };
+
+/** Taken as handed over before the app tracked handovers (2026-12-17). */
+const BEFORE_TRACKING: DocumentsFacts = { ...READY, handedOverBeforeTracking: true };
 
 describe("documentsHandover", () => {
   it("is ready once commissioned and fully paid", () => {
@@ -61,9 +65,26 @@ describe("documentsHandover", () => {
     }
   });
 
+  it("a plant handed over before the app tracked handovers: no day, whatever happened since", () => {
+    for (const facts of [
+      BEFORE_TRACKING,
+      { ...BEFORE_TRACKING, balanceDue: 1000 },
+      { ...BEFORE_TRACKING, isCompleted: false },
+      { ...BEFORE_TRACKING, cancellation: "refunded" as const },
+    ]) {
+      expect(documentsHandover(facts)).toEqual({ state: "handed_over_before_tracking" });
+    }
+    // A recorded day is the handover (the database clears the flag with it).
+    expect(documentsHandover({ ...BEFORE_TRACKING, handedOverOn: "2026-12-18" })).toEqual({
+      state: "handed_over",
+      on: "2026-12-18",
+    });
+  });
+
   it("isDocumentsReady is documents_pending: ready and not handed over", () => {
     expect(isDocumentsReady(READY)).toBe(true);
     expect(isDocumentsReady({ ...READY, handedOverOn: "2026-12-10" })).toBe(false);
+    expect(isDocumentsReady(BEFORE_TRACKING)).toBe(false);
     expect(isDocumentsReady({ ...READY, balanceDue: 0.01 })).toBe(false);
     expect(isDocumentsReady({ ...READY, isCompleted: false })).toBe(false);
     expect(isDocumentsReady({ ...READY, cancellation: "cancelled" })).toBe(false);
@@ -82,6 +103,19 @@ describe("becameDocumentsReady", () => {
       false,
     );
     expect(becameDocumentsReady(READY, { ...READY, balanceDue: 800 })).toBe(false);
+  });
+
+  it("is never true of a plant handed over before the app tracked handovers", () => {
+    // Its last payment, a reinstatement, commissioning again after a reopened step.
+    expect(becameDocumentsReady({ ...BEFORE_TRACKING, balanceDue: 800 }, BEFORE_TRACKING)).toBe(
+      false,
+    );
+    expect(
+      becameDocumentsReady({ ...BEFORE_TRACKING, cancellation: "cancelled" }, BEFORE_TRACKING),
+    ).toBe(false);
+    expect(becameDocumentsReady({ ...BEFORE_TRACKING, isCompleted: false }, BEFORE_TRACKING)).toBe(
+      false,
+    );
   });
 });
 
@@ -108,6 +142,12 @@ describe("documentsHandoverRefusal", () => {
   it("will not record a second handover over the first", () => {
     expect(documentsHandoverRefusal({ ...READY, handedOverOn: "2026-12-10" }, "solar")).toBe(
       "The documents were already marked handed over on 10 Dec 2026 — undo that first to change it.",
+    );
+  });
+
+  it("will not record a day over a handover from before the app tracked handovers", () => {
+    expect(documentsHandoverRefusal(BEFORE_TRACKING, "solar")).toBe(
+      "The documents are marked handed over before the app tracked handovers — undo that first to record a day.",
     );
   });
 });

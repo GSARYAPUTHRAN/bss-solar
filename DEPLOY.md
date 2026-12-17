@@ -222,6 +222,19 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     feasibility date, the tickets' `closed_at`, the projects' `stage_entered_at` — run only
     when their column is added, with the touch triggers off, so no row's *last edited*
     time changes.
+28. `20261217130000_documents_before_tracking.sql` — **documents handed over before the app
+    tracked handovers.** Adds `projects.documents_handed_over_before_tracking` and sets it
+    once, when the column is added, on every plant that is then commissioned, live, fully
+    paid and without a recorded handover, and was commissioned before 2026-12-17 00:00 IST
+    (or has no commissioning date — imported). No day and nobody is recorded for them.
+    Plants that still owe money are left alone: they show as *Ready to hand over* once
+    settled. `projects_list.documents_pending` (and the dashboard's *Documents to hand
+    over*) leaves flagged plants out, and the flag is appended to `projects_list`;
+    `stamp_project_documents()` clears the flag when a handover day is recorded.
+    **Safe to apply on live data:** one transaction, idempotent (the fill runs only when
+    the column is added, with the touch trigger off, so *last edited* does not change), and
+    it waits at most 10 seconds for its table locks. To see what it flagged:
+    `select count(*) from projects where documents_handed_over_before_tracking;`
 
 Steps 17–20 are **expand-only**: the currently-deployed build keeps working against them
 (see *Behaviour changes* below). A later release removes what they deprecate — the
@@ -232,6 +245,7 @@ that gap short too.
 Steps 25–27 are expand-only too; the one thing the previous build can no longer do is
 commission a solar plant without its brands (see *Behaviour changes* below). A later
 release drops the deprecated `feasibility_periods()` and `feasibility_renewal_fee()`.
+Step 28 is expand-only as well.
 
 Or, if the project is linked to the CLI, run `npx supabase db push` (the CLI applies
 each file in its own transaction, so the enum rule takes care of itself).
@@ -306,6 +320,16 @@ build runs against it:
 
   Nobody is a supervisor until the office adds one in the new build. From this release,
   every coordinator and supervisor can read every service engineer's name, role and phone.
+- Migration 28 is expand-only. From the moment it runs, plants commissioned and paid up
+  before 2026-12-17 drop out of *Documents to hand over* (the list filter and the
+  dashboard count), whichever build is live. Until the new build is live, the old one's
+  project page still shows such a plant as *Ready to hand over* with **Mark as handed
+  over** (it does not know the flag); marking it there records the day and clears the
+  flag, which is fine if the day is known. Once the new build is live, the page says
+  *Handed over before the app tracked handovers* (no date, no person) and the office can
+  **Undo** it on any plant where the documents were not handed over: it shows as *Ready to
+  hand over* again if it is still commissioned and fully paid. Undoing tells nobody, as
+  with any undo, and no "documents ready" notice is ever sent for a flagged plant.
 - **Rolling back** the build after it has gone live keeps every sale, payment and
   incentive row, but it is not entirely hands-off: the old build sees the first coordinator
   as the owner, a shared sale stays visible to its partners, and cancelled projects show no
@@ -859,6 +883,11 @@ What does not come back, and how to finish in the app:
   note are kept).
 - **Days in stage** come back as they were; a project deleted before 2026-12-17 has no
   `stage_entered_at` in its snapshot and counts them from its start.
+- **Handed over before the app tracked handovers** comes back with the project. A project
+  deleted before migration 28 has no such flag in its snapshot and comes back without it
+  (*Ready to hand over* if it is commissioned and fully paid); set
+  `documents_handed_over_before_tracking = true` on it by hand if its documents were
+  handed over before 2026-12-17.
 - Notifications are not restored.
 - `jsonb_populate_record` fills the table's *current* columns: a column added since the
   delete comes back empty, not with its default — set it by hand if an insert refuses it.

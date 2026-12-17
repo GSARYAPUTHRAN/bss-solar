@@ -639,11 +639,21 @@ describe("ProjectsTable — documents filter", () => {
       projectListRow({ client_name: "Due Sale", is_completed: true, documents_pending: true }),
       projectListRow({ id: "2", client_name: "Given Sale", is_completed: true, documents_pending: false }),
       projectListRow({ id: "3", client_name: "Live Sale" }),
+      // Commissioned and paid up before the app tracked handovers.
+      projectListRow({
+        id: "4",
+        client_name: "Earlier Sale",
+        is_completed: true,
+        balance_due: 0,
+        documents_handed_over_before_tracking: true,
+        documents_pending: false,
+      }),
     ]);
     await pickFilter("Any documents", "Documents to hand over");
     expect(screen.getByText("Due Sale")).toBeInTheDocument();
     expect(screen.queryByText("Given Sale")).not.toBeInTheDocument();
     expect(screen.queryByText("Live Sale")).not.toBeInTheDocument();
+    expect(screen.queryByText("Earlier Sale")).not.toBeInTheDocument();
   });
 });
 

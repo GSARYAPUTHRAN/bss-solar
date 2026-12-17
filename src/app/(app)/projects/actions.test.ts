@@ -99,6 +99,7 @@ function brief(over: Partial<ProjectBrief> = {}): ProjectBrief {
     panel_brand: null,
     inverter_brand: null,
     documents_handed_over_on: null,
+    documents_handed_over_before_tracking: false,
     client_name: "Anand Kumar",
     plan_type: "solar",
     order_date: "2026-08-01",
@@ -630,6 +631,16 @@ describe("documents ready when a milestone commissions a fully-paid plant", () =
     projects.brief.mockResolvedValue(brief({ ...BRANDS, documents_handed_over_on: "2026-10-01" }));
     await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow("REDIRECT");
 
+    // Handed over before the app tracked handovers (a reopened step, commissioned again).
+    projects.brief.mockResolvedValue(
+      brief({ ...BRANDS, documents_handed_over_before_tracking: true }),
+    );
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_OPEN]);
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_DONE]);
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
+    );
+
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     projects.brief.mockResolvedValue(brief(BRANDS));
     projects.milestones.mockResolvedValueOnce([...LAST_STEP_OPEN]);
@@ -1033,6 +1044,16 @@ describe("markDocumentsHandedOver", () => {
     );
     expect((await mark())?.ok).toBe(false);
 
+    // Taken as handed over before the app tracked handovers: undo that first.
+    projects.brief.mockResolvedValue(
+      brief({ is_completed: true, documents_handed_over_before_tracking: true }),
+    );
+    expect(await mark()).toEqual({
+      ok: false,
+      error:
+        "The documents are marked handed over before the app tracked handovers — undo that first to record a day.",
+    });
+
     projects.brief.mockResolvedValue(brief({ is_completed: true }));
     expect(await mark({ documents_handed_over_on: "2026-10-11" })).toEqual({
       ok: false,
@@ -1074,6 +1095,20 @@ describe("undoDocumentsHandover", () => {
     });
     expect(projects.setDocumentsHandover).toHaveBeenCalledWith("p1", null);
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("takes back a handover from before the app tracked handovers — and, like any undo, tells nobody", async () => {
+    projects.brief.mockResolvedValue(
+      brief({ ...BRANDS, is_completed: true, documents_handed_over_before_tracking: true }),
+    );
+    ledger.listForWorkOrder.mockResolvedValue(PAID_UP);
+    expect(await undo()).toEqual({
+      ok: true,
+      data: { message: "Handover undone — the documents are due again." },
+    });
+    expect(projects.setDocumentsHandover).toHaveBeenCalledWith("p1", null);
+    expect(notify).not.toHaveBeenCalled();
+    expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
   });
 
   it("has nothing to undo when none was recorded", async () => {
@@ -1805,6 +1840,7 @@ describe("reinstateProject", () => {
       [{ is_completed: true }, []],
       [{ is_completed: false }, PAID_UP],
       [{ is_completed: true, documents_handed_over_on: "2026-04-25" }, PAID_UP],
+      [{ is_completed: true, documents_handed_over_before_tracking: true }, PAID_UP],
     ] as const) {
       projects.brief.mockResolvedValue(cancelled(over));
       ledger.listForWorkOrder.mockResolvedValue([...payments]);

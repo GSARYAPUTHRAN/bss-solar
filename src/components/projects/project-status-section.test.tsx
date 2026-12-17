@@ -37,6 +37,7 @@ function project(over: Partial<ProjectDetail> = {}): ProjectDetail {
     documents_handed_over_by: null,
     documents_handed_over_by_name: null,
     documents_note: null,
+    documents_handed_over_before_tracking: false,
     coordinators: [],
     milestones: [],
     work_order: {

@@ -171,6 +171,7 @@ function project(over: Partial<ProjectDetail> = {}): ProjectDetail {
     documents_handed_over_by: null,
     documents_handed_over_by_name: null,
     documents_note: null,
+    documents_handed_over_before_tracking: false,
     // As the office loads it: everyone's incentive.
     coordinators: [
       RAVI({ amount: 2000, paid_on: null, payments: [], paid: 0 }),
@@ -896,6 +897,27 @@ describe("invoices & certificates", () => {
     expect(section().getByText("Handed over on 10 Dec 2026 by BSS Admin")).toBeInTheDocument();
     expect(section().getByText("Invoice and warranty cards")).toBeInTheDocument();
     expect(section().getByRole("button", { name: /undo/i })).toBeInTheDocument();
+  });
+
+  it("handed over before the app tracked handovers: no day and nobody, and the office can undo it", async () => {
+    payments.listForWorkOrder.mockResolvedValue(PAID_UP);
+    await renderPage(
+      ADMIN,
+      project({ is_completed: true, documents_handed_over_before_tracking: true }),
+    );
+    expect(section().getByText("Handed over before the app tracked handovers")).toBeInTheDocument();
+    expect(section().queryByText("Ready to hand over")).not.toBeInTheDocument();
+    expect(section().queryByRole("button", { name: /mark as handed over/i })).not.toBeInTheDocument();
+    expect(section().getByRole("button", { name: /undo/i })).toBeInTheDocument();
+    cleanupRender();
+
+    // A coordinator sees it, without the button.
+    await renderPage(
+      RAVI_PROFILE,
+      asSeenByRavi(project({ is_completed: true, documents_handed_over_before_tracking: true })),
+    );
+    expect(section().getByText("Handed over before the app tracked handovers")).toBeInTheDocument();
+    expect(section().queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("are not due on a cancelled project", async () => {
