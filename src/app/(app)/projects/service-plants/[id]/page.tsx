@@ -9,7 +9,7 @@ import { ConfirmSubmit } from "@/components/confirm-submit";
 import { Button } from "@/components/ui/button";
 import { PlantTicketsSection } from "@/components/service-plants/plant-tickets-section";
 import { AddressLink, PhoneLink } from "@/components/tickets/contact-links";
-import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
+import { canDeleteRole } from "@/lib/domain/role";
 import {
   SERVICE_PLANTS_PATH,
   installerLabel,
@@ -44,7 +44,6 @@ export default async function ServicePlantPage({
   ]);
   if (!plant) notFound();
 
-  const office = isOfficeRole(profile.role);
   // Only a link as the database allows it is offered to open.
   const mapLink = isMapLink(plant.location_url) ? plant.location_url : null;
 
@@ -108,7 +107,8 @@ export default async function ServicePlantPage({
       <PlantTicketsSection
         plantId={plant.id}
         tickets={tickets}
-        showCharges={office}
+        // The service desk sees the charges, as on its ticket list.
+        showCharges
         now={nowEpochMs()}
       />
 

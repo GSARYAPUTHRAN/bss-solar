@@ -13,7 +13,8 @@ import type { PlantTicket } from "@/server/data";
 /**
  * A plant's tickets, newest first, as its service history: each links into the
  * ticket with its age and who holds it, and says what was reported, found and
- * done. The office sees the charges; supervisors do not (as on the ticket list).
+ * done, with the charges when `showCharges` (the service desk, as on its ticket
+ * list).
  *
  * `now` is the server's time (epoch ms) for the ages.
  */

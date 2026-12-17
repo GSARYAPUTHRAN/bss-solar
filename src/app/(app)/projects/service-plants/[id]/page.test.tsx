@@ -19,6 +19,7 @@ vi.mock("@/components/confirm-submit", () => ({
   ConfirmSubmit: ({ triggerLabel }: { triggerLabel: string }) => <button>{triggerLabel}</button>,
 }));
 
+import { formatCurrency } from "@/lib/format";
 import type { ServicePlantListRow } from "@/lib/types";
 import ServicePlantPage from "./page";
 
@@ -138,11 +139,29 @@ describe("a service-only plant's page", () => {
     expect(screen.getByText(/This plant has 2 service tickets, so it cannot be deleted/)).toBeInTheDocument();
   });
 
-  it("gives a supervisor no delete, and no charges", async () => {
+  it("gives a supervisor no delete, but the charges, as on the desk's ticket list", async () => {
     requireTicketManager.mockResolvedValue(SUPERVISOR);
+    tickets.mockResolvedValue([
+      {
+        id: "t1",
+        ticket_no: "BSS-2606-1006",
+        ticket_type: "adhoc",
+        status: "completed",
+        scheduled_date: null,
+        service_date: "2026-06-02",
+        total: 1500,
+        created_at: "2026-06-01T04:30:00Z",
+        closed_at: "2026-06-02T10:00:00Z",
+        assignee_name: "Anil",
+        nature_of_complaint: null,
+        defects_found: null,
+        action_taken: null,
+      },
+    ]);
     await renderPage();
     expect(screen.queryByRole("button", { name: "Delete plant" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /edit plant/i })).toBeInTheDocument();
+    expect(screen.getByText(formatCurrency(1500))).toBeInTheDocument();
   });
 
   it("offers no link for a map link the database would not take", async () => {
