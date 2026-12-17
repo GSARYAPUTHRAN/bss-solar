@@ -12,6 +12,8 @@ function service(over: Partial<CompletedService> = {}): CompletedService {
     date: "2026-11-10",
     dateIsClosedDay: false,
     clientName: "Rajesh Babu",
+    consumerNumber: null,
+    siteKind: "project",
     engineer: "Anil Kumar",
     engineerKind: "engineer",
     ticketType: "routine_6m",

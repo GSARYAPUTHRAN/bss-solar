@@ -56,7 +56,9 @@ const ROW = {
   created_at: "2026-11-01T04:30:00+00:00",
   updated_at: "2026-11-05T06:00:00+00:00",
   project_id: "p1",
+  site_kind: "project",
   client_name: "Rajesh Babu",
+  consumer_number: "11456 7890-1234",
   assignee_name: "Anil Kumar",
   panel_brand: "Demo Panels A",
   inverter_brand: null,
@@ -84,6 +86,8 @@ describe("serviceReportRepository.tickets", () => {
         engineerName: "Anil Kumar",
         clientName: "Rajesh Babu",
         projectId: "p1",
+        siteKind: "project",
+        consumerNumber: "11456 7890-1234",
         panelBrand: "Demo Panels A",
         inverterBrand: null,
         scheduledDate: "2026-11-05",
@@ -109,7 +113,9 @@ describe("serviceReportRepository.tickets", () => {
       "updated_at",
       "total",
       "project_id",
+      "site_kind",
       "client_name",
+      "consumer_number",
       "panel_brand",
       "inverter_brand",
     ]) {
@@ -175,7 +181,9 @@ describe("toTicketFact", () => {
         assigned_to: null,
         assignee_name: null,
         project_id: null,
+        site_kind: null,
         client_name: null,
+        consumer_number: null,
         panel_brand: null,
         total: null,
         service_date: null,
@@ -188,12 +196,21 @@ describe("toTicketFact", () => {
       engineerName: null,
       clientName: null,
       projectId: null,
+      siteKind: null,
+      consumerNumber: null,
       panelBrand: null,
       inverterBrand: null,
       scheduledDate: null,
       serviceDate: null,
       total: null,
     });
+  });
+
+  it("reads a service-only plant's ticket as one, and an unknown kind as no site", () => {
+    expect(
+      toTicketFact({ ...ROW, project_id: null, site_kind: "service_plant" }),
+    ).toMatchObject({ projectId: null, siteKind: "service_plant" });
+    expect(toTicketFact({ ...ROW, site_kind: "elsewhere" }).siteKind).toBeNull();
   });
 
   it("reads a numeric total sent as a number or a string, and drops garbage", () => {

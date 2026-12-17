@@ -45,6 +45,8 @@ function ticket(over: Partial<ServiceTicketFact>): ServiceTicketFact {
     engineerName: "Anil Kumar",
     clientName: "Rajesh Babu",
     projectId: "p1",
+    siteKind: "project",
+    consumerNumber: null,
     panelBrand: null,
     inverterBrand: null,
     scheduledDate: null,
@@ -186,7 +188,9 @@ describe("Services report — the current month by default", () => {
     const [{ csv, filename }] = csvButton.mock.calls.at(-1) as [{ csv: string; filename: string }];
     expect(filename).toBe("bss-services-2026-11.csv");
     const lines = csv.split("\n");
-    expect(lines[0]).toBe("ticket_no,service_date,customer,engineer,type,total");
+    expect(lines[0]).toBe(
+      "ticket_no,service_date,customer,engineer,type,total,consumer_number,site",
+    );
     expect(lines).toHaveLength(3);
     expect(csv).toContain("BSS-2611-1001,2026-11-10,Rajesh Babu,Anil Kumar,Routine 6-month,1850.00");
   });
@@ -194,6 +198,42 @@ describe("Services report — the current month by default", () => {
   it("explains how the numbers are counted", async () => {
     await renderPage();
     expect(screen.getByText("How these numbers are counted")).toBeInTheDocument();
+    // The brand rate is BSS's own plants; the note says the plants are left out.
+    expect(
+      screen.getByText(/Service-only plants are left out: BSS did not install them/),
+    ).toBeInTheDocument();
+  });
+
+  it("splits the completed visits between BSS projects and service-only plants", async () => {
+    tickets.mockResolvedValue([
+      ...TICKETS,
+      ticket({
+        id: "t6",
+        ticketNo: "BSS-2611-1006",
+        clientName: "Babu Raj",
+        projectId: null,
+        siteKind: "service_plant",
+        consumerNumber: "11456 7890-1234",
+      }),
+    ]);
+    await renderPage();
+    expect(tile("Completed")).toHaveTextContent("3");
+    expect(tile("BSS projects")).toHaveTextContent("2");
+    expect(tile("Service-only plants")).toHaveTextContent("1");
+    // Only shown when some ticket has no site.
+    expect(screen.queryByText("No site", { selector: "p" })).toBeNull();
+    const [{ csv }] = csvButton.mock.calls.at(-1) as [{ csv: string }];
+    expect(csv).toContain(
+      "BSS-2611-1006,2026-11-10,Babu Raj,Anil Kumar,Routine 6-month,1850.00,11456 7890-1234,Service-only plant",
+    );
+  });
+
+  it("counts a ticket whose project was deleted under No site", async () => {
+    tickets.mockResolvedValue([
+      ticket({ id: "t7", ticketNo: "BSS-2611-1007", projectId: null, siteKind: null, clientName: null }),
+    ]);
+    await renderPage();
+    expect(tile("No site")).toHaveTextContent("1");
   });
 });
 
