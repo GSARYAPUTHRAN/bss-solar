@@ -8,6 +8,7 @@ import {
   KNOWN_BRANDS,
   PANEL_BRANDS,
   UNRECORDED_BRAND_LABEL,
+  brandFilterPattern,
   brandSuggestions,
   brandsOf,
   canonicalBrand,
@@ -15,9 +16,12 @@ import {
   isEquipmentKind,
   missingBrands,
   parsePlantEquipment,
+  recordedBrandsOf,
   tidyBrand,
   toBrandStats,
+  toRecordedBrands,
   type BrandStat,
+  type RecordedBrand,
 } from "./equipment";
 
 describe("equipment kinds", () => {
@@ -132,25 +136,103 @@ describe("canonicalBrand", () => {
   });
 });
 
+describe("toRecordedBrands", () => {
+  it("keeps panel and inverter brands, trimmed, and drops the rest", () => {
+    expect(
+      toRecordedBrands([
+        { kind: "panel", brand: " Waaree " },
+        { kind: "inverter", brand: "Growatt" },
+        { kind: "battery", brand: "Exide" },
+        { kind: "panel", brand: "  " },
+        { kind: "panel", brand: null },
+      ]),
+    ).toEqual([
+      { kind: "panel", brand: "Waaree" },
+      { kind: "inverter", brand: "Growatt" },
+    ]);
+  });
+});
+
+describe("recordedBrandsOf", () => {
+  it("lists one kind by name, one brand's spellings in a fixed order: mixed case, capitals, small letters", () => {
+    const recorded: RecordedBrand[] = [
+      { kind: "panel", brand: "waaree" },
+      { kind: "panel", brand: "WAAREE" },
+      { kind: "panel", brand: "Adani Solar" },
+      { kind: "panel", brand: "Waaree" },
+      { kind: "inverter", brand: "Growatt" },
+    ];
+    expect(recordedBrandsOf(recorded, "panel")).toEqual(["Adani Solar", "Waaree", "WAAREE", "waaree"]);
+    // The same answer whatever order the rows came in.
+    expect(recordedBrandsOf([...recorded].reverse(), "panel")).toEqual([
+      "Adani Solar",
+      "Waaree",
+      "WAAREE",
+      "waaree",
+    ]);
+    expect(recordedBrandsOf(recorded, "inverter")).toEqual(["Growatt"]);
+  });
+
+  it("prefers capitals to small letters for an all-capitals brand", () => {
+    expect(
+      recordedBrandsOf(
+        [
+          { kind: "inverter", brand: "sma" },
+          { kind: "inverter", brand: "SMA" },
+        ],
+        "inverter",
+      ),
+    ).toEqual(["SMA", "sma"]);
+  });
+});
+
 describe("brandSuggestions", () => {
-  const STATS: BrandStat[] = [
-    { kind: "panel", brand: "waaree", plants: 2 },
-    { kind: "panel", brand: "Vikram Solar", plants: 9 },
-    { kind: "inverter", brand: "Growatt", plants: 5 },
+  const RECORDED: RecordedBrand[] = [
+    { kind: "panel", brand: "waaree" },
+    { kind: "panel", brand: "Vikram Solar" },
+    { kind: "inverter", brand: "Growatt" },
   ];
 
   it("offers the owner's list first, then the brands on plants, each once whatever its case", () => {
-    expect(brandSuggestions("panel", STATS, ["Waaree", "Adani Solar"])).toEqual([
+    expect(brandSuggestions("panel", RECORDED, ["Waaree", "Adani Solar"])).toEqual([
       "Waaree",
       "Adani Solar",
       "Vikram Solar",
     ]);
   });
 
-  it("is the recorded brands alone, most plants first, until the owner's lists arrive", () => {
-    expect(brandSuggestions("panel", STATS)).toEqual(["Vikram Solar", "waaree"]);
-    expect(brandSuggestions("inverter", STATS)).toEqual(["Growatt"]);
+  it("is the recorded brands alone, by name, until the owner's lists arrive", () => {
+    expect(brandSuggestions("panel", RECORDED)).toEqual(["Vikram Solar", "waaree"]);
+    expect(brandSuggestions("inverter", RECORDED)).toEqual(["Growatt"]);
     expect(brandSuggestions("inverter", [])).toEqual([]);
+  });
+
+  it("offers one spelling of a brand recorded in several cases — the one a typed brand is stored in", () => {
+    const recorded: RecordedBrand[] = [
+      { kind: "panel", brand: "WAAREE" },
+      { kind: "panel", brand: "Waaree" },
+    ];
+    const known = brandSuggestions("panel", recorded);
+    expect(known).toEqual(["Waaree"]);
+    expect(canonicalBrand("waaree", known)).toBe("Waaree");
+    expect(canonicalBrand("WAAREE", known)).toBe("Waaree");
+  });
+});
+
+describe("brandFilterPattern", () => {
+  it("is the brand itself when nothing in it is special", () => {
+    expect(brandFilterPattern("Waaree")).toBe("Waaree");
+    expect(brandFilterPattern("Adani Solar")).toBe("Adani Solar");
+  });
+
+  it("takes %, _ and a backslash literally", () => {
+    expect(brandFilterPattern("100% Solar")).toBe("100\\% Solar");
+    expect(brandFilterPattern("Sun_Power")).toBe("Sun\\_Power");
+    expect(brandFilterPattern("A\\B")).toBe("A\\\\B");
+  });
+
+  it("gives up (exact match) on a brand with *, a PostgREST wildcard", () => {
+    expect(brandFilterPattern("Star*Power")).toBeNull();
   });
 });
 

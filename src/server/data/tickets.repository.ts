@@ -1,7 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { Database } from "@/lib/supabase/database.types";
-import { UNRECORDED_BRAND_FILTER } from "@/lib/domain/equipment";
+import { brandFilterPattern, UNRECORDED_BRAND_FILTER } from "@/lib/domain/equipment";
 import {
   fetchCountedPage,
   rangeFor,
@@ -246,8 +246,13 @@ export const ticketsRepository = {
       }
       for (const column of ["panel_brand", "inverter_brand"] as const) {
         const brand = params.filters[column];
-        if (brand === UNRECORDED_BRAND_FILTER) query = query.is(column, null);
-        else if (brand) query = query.eq(column, brand);
+        if (brand === UNRECORDED_BRAND_FILTER) {
+          query = query.is(column, null);
+        } else if (brand) {
+          // One brand in any case ("Waaree", "WAAREE"), as the figures count it.
+          const pattern = brandFilterPattern(brand);
+          query = pattern === null ? query.eq(column, brand) : query.ilike(column, pattern);
+        }
       }
       return query;
     };

@@ -6,7 +6,9 @@
  *
  * `equipment_brand_stats()` (SECURITY DEFINER; the office and supervisors)
  * returns the live commissioned plants per brand — the figures and filter
- * options here are built from it.
+ * options here are built from it. `equipment_brands()` lists every brand on
+ * record, whatever the plant's status: a typed brand is matched against those
+ * (and the owner's lists), so one brand is stored in one spelling.
  */
 
 import { fail, ok, type ActionResult } from "@/lib/result";
@@ -21,10 +23,14 @@ export const EQUIPMENT_BRAND_LABELS: Record<EquipmentKind, string> = {
   inverter: "Inverter brand",
 };
 
-/** Live commissioned plants (not cancelled or refunded) with one brand. */
-export interface BrandStat {
+/** A brand recorded on some plant (`equipment_brands()`). */
+export interface RecordedBrand {
   kind: EquipmentKind;
   brand: string;
+}
+
+/** Live commissioned plants (not cancelled or refunded) with one brand. */
+export interface BrandStat extends RecordedBrand {
   plants: number;
 }
 
@@ -56,6 +62,18 @@ export function toBrandStats(
     stats.push({ kind: row.kind, brand, plants });
   }
   return stats;
+}
+
+/** `equipment_brands()`'s rows, typed and cleaned: an unknown kind or a blank brand is dropped. */
+export function toRecordedBrands(
+  rows: readonly { kind: string; brand: string | null }[],
+): RecordedBrand[] {
+  const recorded: RecordedBrand[] = [];
+  for (const row of rows) {
+    const brand = row.brand?.trim();
+    if (isEquipmentKind(row.kind) && brand) recorded.push({ kind: row.kind, brand });
+  }
+  return recorded;
 }
 
 /** The brands of one kind, most plants first, then by name. */
@@ -132,18 +150,49 @@ export function canonicalBrand(
   return match ? tidyBrand(match) : brand;
 }
 
+/** Written with capitals and small letters (0), in capitals (1), in small letters (2). */
+function caseRank(brand: string): number {
+  const hasUpper = brand !== brand.toLocaleLowerCase("en-IN");
+  const hasLower = brand !== brand.toLocaleUpperCase("en-IN");
+  if (hasUpper && hasLower) return 0;
+  return hasUpper ? 1 : 2;
+}
+
 /**
- * What the brand field offers: the owner's list first, then the brands already
- * recorded on plants (most plants first), each once whatever its case.
+ * The brands of one kind recorded on plants, by name. One brand recorded in
+ * several cases comes in one fixed order — "Waaree" before "WAAREE" before
+ * "waaree" — so the first of them is the spelling every other is matched to,
+ * whichever plant asks.
+ */
+export function recordedBrandsOf(
+  recorded: readonly RecordedBrand[],
+  kind: EquipmentKind,
+): string[] {
+  return recorded
+    .filter((r) => r.kind === kind)
+    .map((r) => tidyBrand(r.brand))
+    .filter((brand) => brand !== "")
+    .sort(
+      (a, b) =>
+        a.localeCompare(b, "en-IN", { sensitivity: "base" }) ||
+        caseRank(a) - caseRank(b) ||
+        a.localeCompare(b, "en-IN"),
+    );
+}
+
+/**
+ * What the brand field offers, and what a typed brand is matched against: the
+ * owner's list first, then every brand already recorded on a plant (by name),
+ * each once whatever its case.
  */
 export function brandSuggestions(
   kind: EquipmentKind,
-  stats: readonly BrandStat[],
+  recorded: readonly RecordedBrand[],
   known: readonly string[] = KNOWN_BRANDS[kind],
 ): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const brand of [...known, ...brandsOf(stats, kind)]) {
+  for (const brand of [...known, ...recordedBrandsOf(recorded, kind)]) {
     const tidy = tidyBrand(brand);
     const key = brandKey(tidy);
     if (tidy === "" || seen.has(key)) continue;
@@ -174,6 +223,18 @@ export function commissioningBrandsRefusal(
 ): string | null {
   if (plan === "custom") return null;
   return missingBrands(equipment).length > 0 ? COMMISSIONING_BRANDS_ERROR : null;
+}
+
+/**
+ * The ticket list's brand filter as a case-insensitive LIKE pattern matching
+ * the brand exactly — "%", "_" and a backslash taken literally — so a brand recorded
+ * as "Waaree" on one plant and "WAAREE" on another is one option with all its
+ * tickets. Null for a brand with "*" in it, which PostgREST would read as a
+ * wildcard: that one is matched exactly as spelt.
+ */
+export function brandFilterPattern(brand: string): string | null {
+  if (brand.includes("*")) return null;
+  return brand.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
 /** "panel brand" / "inverter brand", for messages. */

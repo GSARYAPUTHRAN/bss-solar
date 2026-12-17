@@ -4,6 +4,8 @@ import { isIsoDate, istDateOf, monthKey, monthName } from "./dates";
 import {
   EQUIPMENT_KINDS,
   UNRECORDED_BRAND_LABEL,
+  recordedBrandsOf,
+  tidyBrand,
   type BrandStat,
   type EquipmentKind,
 } from "./equipment";
@@ -591,8 +593,13 @@ function isComplaintIn(ticket: ServiceTicketFact, period: ServicePeriod): boolea
 }
 
 function brandOf(ticket: ServiceTicketFact, kind: EquipmentKind): string | null {
-  const brand = (kind === "panel" ? ticket.panelBrand : ticket.inverterBrand)?.trim();
+  const brand = tidyBrand(kind === "panel" ? ticket.panelBrand : ticket.inverterBrand);
   return brand ? brand : null;
+}
+
+/** One brand whatever its case or spacing. */
+function brandKey(brand: string): string {
+  return tidyBrand(brand).toLocaleLowerCase("en-IN");
 }
 
 /** Most complaints per plant first; a brand with no plant count after, by complaints. */
@@ -612,9 +619,11 @@ function compareBrands(a: BrandComplaintRow, b: BrandComplaintRow): number {
  * "Complaints by brand", for panels and inverters separately: every brand on a
  * live commissioned plant (complaints or not, so the rates compare), plus any
  * brand only seen on a complaint (a plant not commissioned yet: 0 plants, no
- * rate), sorted by complaints per plant, highest first. Complaints on plants
- * with no brand recorded close the list as "Not recorded" — only when there
- * are some, since how many such plants there are is not known.
+ * rate), sorted by complaints per plant, highest first. One brand recorded in
+ * several cases ("Waaree", "WAAREE") is one row, under the figures' spelling.
+ * Complaints on plants with no brand recorded close the list as "Not recorded"
+ * — only when there are some, since how many such plants there are is not
+ * known.
  */
 export function complaintsByBrand(
   tickets: readonly ServiceTicketFact[],
@@ -625,20 +634,36 @@ export function complaintsByBrand(
   const byKind = {} as BrandComplaints;
 
   for (const kind of EQUIPMENT_KINDS) {
+    // Keyed on the brand in any case; shown in the figures' spelling, else the
+    // preferred one among the tickets'.
     const plants = new Map<string, number>();
+    const shown = new Map<string, string>();
     for (const stat of stats) {
-      if (stat.kind === kind) plants.set(stat.brand, (plants.get(stat.brand) ?? 0) + stat.plants);
+      if (stat.kind !== kind) continue;
+      const key = brandKey(stat.brand);
+      plants.set(key, (plants.get(key) ?? 0) + stat.plants);
+      if (!shown.has(key)) shown.set(key, tidyBrand(stat.brand));
     }
-    const counts = new Map<string, number>([...plants.keys()].map((brand) => [brand, 0]));
+    const counts = new Map<string, number>([...plants.keys()].map((key) => [key, 0]));
+    const spellings = new Map<string, string[]>();
     let unrecorded = 0;
     for (const ticket of complaints) {
       const brand = brandOf(ticket, kind);
-      if (brand === null) unrecorded += 1;
-      else counts.set(brand, (counts.get(brand) ?? 0) + 1);
+      if (brand === null) {
+        unrecorded += 1;
+        continue;
+      }
+      const key = brandKey(brand);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (!shown.has(key)) spellings.set(key, [...(spellings.get(key) ?? []), brand]);
     }
 
-    const rows: BrandComplaintRow[] = [...counts].map(([brand, count]) => {
-      const plantCount = plants.get(brand) ?? 0;
+    const rows: BrandComplaintRow[] = [...counts].map(([key, count]) => {
+      const plantCount = plants.get(key) ?? 0;
+      const brand =
+        shown.get(key) ??
+        recordedBrandsOf((spellings.get(key) ?? []).map((b) => ({ kind, brand: b })), kind)[0] ??
+        key;
       return {
         brand,
         recorded: true,
