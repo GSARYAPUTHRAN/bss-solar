@@ -795,6 +795,8 @@ describe("documents ready — a payment that settles a commissioned plant", () =
     for (const project of [
       { is_completed: false },
       { documents_handed_over_on: "2026-09-30" },
+      // Handed over before the app tracked handovers.
+      { documents_handed_over_before_tracking: true },
       { cancellation: "cancelled" as const },
     ]) {
       workOrders.byId.mockResolvedValue(plant(project));

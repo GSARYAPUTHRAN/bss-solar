@@ -96,6 +96,27 @@ describe("UndoDocumentsDialog", () => {
     expect((actions.undoDocumentsHandover.mock.calls[0][1] as FormData).get("project_id")).toBe("p1");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
+
+  it("takes back a handover from before the app tracked handovers, which has no day", async () => {
+    const user = userEvent.setup();
+    actions.undoDocumentsHandover.mockResolvedValue({
+      ok: true,
+      data: { message: "Handover undone — the documents are due again." },
+    });
+    render(<UndoDocumentsDialog projectId="p1" handedOverOn={null} />);
+
+    await user.click(screen.getByRole("button", { name: /undo/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Undo the handover?" });
+    expect(dialog).toHaveTextContent(
+      "This project was taken as handed over before the app tracked handovers. If the documents were not handed over, undo it and they show as still to hand over.",
+    );
+    expect(dialog).not.toHaveTextContent(/recorded for/);
+    await user.click(within(dialog).getByRole("button", { name: "Undo handover" }));
+
+    await waitFor(() => expect(actions.undoDocumentsHandover).toHaveBeenCalledTimes(1));
+    expect((actions.undoDocumentsHandover.mock.calls[0][1] as FormData).get("project_id")).toBe("p1");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
 });
 
 describe("DocumentsHandoverSection", () => {
@@ -145,6 +166,25 @@ describe("DocumentsHandoverSection", () => {
     expect(screen.getByText("Handed over on 10 Dec 2026 by BSS Admin")).toBeInTheDocument();
     expect(screen.getByText("Invoice and warranty cards")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /undo/i })).toBeInTheDocument();
+  });
+
+  it("handed over before the app tracked handovers: no day, nobody, no note — the office may undo it", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderSection({ state: "handed_over_before_tracking" });
+    expect(screen.getByText("Handed over")).toBeInTheDocument();
+    expect(screen.getByText("Handed over before the app tracked handovers")).toBeInTheDocument();
+    expect(screen.queryByText(/BSS Admin/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Invoice and warranty cards")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /mark as handed over/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /undo/i }));
+    expect(await screen.findByRole("dialog", { name: "Undo the handover?" })).toHaveTextContent(
+      "taken as handed over before the app tracked handovers",
+    );
+    unmount();
+
+    renderSection({ state: "handed_over_before_tracking" }, { canEdit: false });
+    expect(screen.getByText("Handed over before the app tracked handovers")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("is not due on a cancelled project", () => {

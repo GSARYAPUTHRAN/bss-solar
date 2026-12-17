@@ -158,6 +158,7 @@ export default async function ProjectDetailPage({
     cancellation: project.cancellation,
     balanceDue: payment.balanceDue,
     handedOverOn: project.documents_handed_over_on,
+    handedOverBeforeTracking: project.documents_handed_over_before_tracking,
   });
 
   // The incentive the viewer may see: the whole sale's to the office, their own

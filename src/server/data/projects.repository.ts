@@ -58,7 +58,8 @@ const PROJECT_COLUMNS = `id, work_order_id, current_stage, is_completed,
   started_at, completed_at, created_at, updated_at, feasibility_date,
   cancellation, cancelled_on, cancelled_by, cancellation_remarks,
   stage_entered_at, panel_brand, inverter_brand,
-  documents_handed_over_on, documents_handed_over_by, documents_note`;
+  documents_handed_over_on, documents_handed_over_by, documents_note,
+  documents_handed_over_before_tracking`;
 
 const WORK_ORDER_COLUMNS = `id, coordinator_id, client_name, client_phone, address,
   plant_capacity, plan_type, plant_capacity_kw, advance_amount, total_cost, order_date, status,
@@ -97,7 +98,7 @@ const SELECT_DETAIL = `${PROJECT_COLUMNS},
 
 const SELECT_BRIEF = `id, work_order_id, is_completed, completed_at, feasibility_date,
   cancellation, cancelled_on, cancellation_remarks,
-  panel_brand, inverter_brand, documents_handed_over_on,
+  panel_brand, inverter_brand, documents_handed_over_on, documents_handed_over_before_tracking,
   work_order:work_orders!projects_work_order_id_fkey(client_name, plan_type, order_date,
     total_cost, advance_amount,
     ${coordinatorsEmbed(false)})`;
@@ -160,6 +161,7 @@ export interface ProjectBrief
     | "panel_brand"
     | "inverter_brand"
     | "documents_handed_over_on"
+    | "documents_handed_over_before_tracking"
   > {
   client_name: string;
   plan_type: PlanType;
@@ -449,7 +451,8 @@ export const projectsRepository = {
       }
 
       // Commissioned, live and fully paid, the invoices and certificates not
-      // handed over yet (the view works it out).
+      // handed over yet — on a day or before the app tracked handovers (the
+      // view works it out).
       if (isDocumentsFilter(documents)) query = query.eq("documents_pending", true);
 
       // The incentive columns are the caller's own (RLS): the office sees every
@@ -665,8 +668,10 @@ export const projectsRepository = {
 
   /**
    * Record the invoices and certificates handover (null undoes it: the day and
-   * the note cleared). Who did it is stamped by the database from the session —
-   * never sent from here.
+   * the note cleared). Either way "handed over before the app tracked
+   * handovers" is cleared: a recorded day replaces it, and undoing it makes the
+   * documents due again. Who did it is stamped by the database from the
+   * session — never sent from here.
    */
   async setDocumentsHandover(
     id: string,
@@ -675,7 +680,10 @@ export const projectsRepository = {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("projects")
-      .update(handover ?? { documents_handed_over_on: null, documents_note: null })
+      .update({
+        ...(handover ?? { documents_handed_over_on: null, documents_note: null }),
+        documents_handed_over_before_tracking: false,
+      })
       .eq("id", id)
       .select("id");
     if (error) return { error: error.message };

@@ -57,7 +57,7 @@ const SELECT = `id, coordinator_id, client_name, client_phone, address,
     profile:profiles!work_order_coordinators_coordinator_id_fkey(id, full_name)
   ),
   projects(id, current_stage, is_completed, completed_at, cancellation, cancelled_on, cancellation_remarks,
-    documents_handed_over_on)`;
+    documents_handed_over_on, documents_handed_over_before_tracking)`;
 
 /**
  * The linked project as the work order's page sees it: where it is, and — once
@@ -68,7 +68,11 @@ export type WorkOrderProject = NonNullable<WorkOrder["project"]> &
   Partial<
     Pick<
       Project,
-      "completed_at" | "cancelled_on" | "cancellation_remarks" | "documents_handed_over_on"
+      | "completed_at"
+      | "cancelled_on"
+      | "cancellation_remarks"
+      | "documents_handed_over_on"
+      | "documents_handed_over_before_tracking"
     >
   >;
 

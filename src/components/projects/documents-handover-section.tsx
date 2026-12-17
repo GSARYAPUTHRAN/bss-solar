@@ -11,7 +11,8 @@ import { MarkDocumentsDialog, UndoDocumentsDialog } from "./documents-handover-d
 /**
  * The invoices and certificates handover. Everyone on the sale sees where it
  * stands; the office marks it done once the plant is commissioned (a custom
- * plan handed over) and fully paid, and can undo a mistaken record.
+ * plan handed over) and fully paid, and can undo a mistaken record — including
+ * one taken as done before the app tracked handovers (no day, nobody).
  *
  * `handover` is worked out on the page (`documentsHandover`) from the live
  * project and ledger.
@@ -55,6 +56,9 @@ export function DocumentsHandoverSection({
       {canEdit && handover.state === "handed_over" && (
         <UndoDocumentsDialog projectId={projectId} handedOverOn={handover.on} />
       )}
+      {canEdit && handover.state === "handed_over_before_tracking" && (
+        <UndoDocumentsDialog projectId={projectId} handedOverOn={null} />
+      )}
     </Section>
   );
 }
@@ -81,6 +85,13 @@ function HandoverState({
             Handed over on {formatDate(handover.on)}
             {byName ? ` by ${byName}` : ""}
           </span>
+        </p>
+      );
+    case "handed_over_before_tracking":
+      return (
+        <p className="flex flex-wrap items-center gap-2">
+          <StateBadge tone={TONES.emerald}>Handed over</StateBadge>
+          <span>Handed over before the app tracked handovers</span>
         </p>
       );
     case "ready":

@@ -415,6 +415,7 @@ export type Database = {
           coordinator_incentive: number | null;
           created_at: string;
           current_stage: Database["public"]["Enums"]["project_stage"];
+          documents_handed_over_before_tracking: boolean;
           documents_handed_over_by: string | null;
           documents_handed_over_on: string | null;
           documents_note: string | null;
@@ -442,6 +443,7 @@ export type Database = {
           coordinator_incentive?: number | null;
           created_at?: string;
           current_stage?: Database["public"]["Enums"]["project_stage"];
+          documents_handed_over_before_tracking?: boolean;
           documents_handed_over_by?: string | null;
           documents_handed_over_on?: string | null;
           documents_note?: string | null;
@@ -468,6 +470,7 @@ export type Database = {
           coordinator_incentive?: number | null;
           created_at?: string;
           current_stage?: Database["public"]["Enums"]["project_stage"];
+          documents_handed_over_before_tracking?: boolean;
           documents_handed_over_by?: string | null;
           documents_handed_over_on?: string | null;
           documents_note?: string | null;
@@ -901,6 +904,7 @@ export type Database = {
           created_at: string | null;
           current_stage: Database["public"]["Enums"]["project_stage"] | null;
           days_in_stage: number | null;
+          documents_handed_over_before_tracking: boolean | null;
           documents_handed_over_on: string | null;
           documents_pending: boolean | null;
           feasibility_date: string | null;

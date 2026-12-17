@@ -341,6 +341,9 @@ create table projects (
   documents_note text
     constraint projects_documents_note_length
     check (documents_note is null or char_length(documents_note) <= 500),
+  -- Plants commissioned and paid up before the handover was tracked
+  -- (2026-12-17): handed over, with no day and nobody recorded.
+  documents_handed_over_before_tracking boolean not null default false,
 
   -- DEPRECATED (dropped in the contract release): the single per-project
   -- incentive of the previous build. Incentives now live per person in
@@ -388,6 +391,8 @@ comment on column projects.documents_handed_over_on is
   'The day every invoice and certificate was handed to the customer (after commissioning and full payment).';
 comment on column projects.documents_handed_over_by is
   'Who marked the documents handed over (stamped from the session by stamp_project_documents).';
+comment on column projects.documents_handed_over_before_tracking is
+  'Handed over before the app tracked handovers: set once (2026-12-17) on every plant then commissioned and fully paid, with no day and nobody recorded. A recorded day clears it (stamp_project_documents); the office undoes it where the documents were not handed over.';
 
 -- ============ PROJECT MILESTONES (Kanban) ============
 create table project_milestones (
@@ -1777,6 +1782,8 @@ create trigger t_ms_guard_commissioning
 -- value is put back, while the FK's ON DELETE SET NULL (a profile deleted)
 -- passes untouched. A server context inserting a project (a restore from the
 -- deletion log) keeps the name it brings while that member still exists.
+-- "Handed over before the app tracked handovers" is cleared by a recorded day,
+-- and a restored snapshot from before the flag existed comes back without it.
 create or replace function stamp_project_documents()
 returns trigger language plpgsql as $$
 begin
@@ -1795,11 +1802,15 @@ begin
         and new.documents_handed_over_by is distinct from old.documents_handed_over_by then
     new.documents_handed_over_by := old.documents_handed_over_by;
   end if;
+  new.documents_handed_over_before_tracking :=
+    coalesce(new.documents_handed_over_before_tracking, false)
+    and new.documents_handed_over_on is null;
   return new;
 end;
 $$;
 create trigger t_proj_stamp_documents
-  before insert or update of documents_handed_over_on, documents_handed_over_by on projects
+  before insert or update of documents_handed_over_on, documents_handed_over_by,
+    documents_handed_over_before_tracking on projects
   for each row execute function stamp_project_documents();
 
 -- Service tickets: (a) only a service engineer can hold one; (b) field staff
@@ -2094,14 +2105,18 @@ select
   pr.inverter_brand,
   pr.documents_handed_over_on,
   -- Commissioned, live and fully paid, and the invoices and certificates not
-  -- handed over yet.
+  -- handed over yet — neither on a recorded day nor before the app tracked
+  -- handovers.
   (pr.is_completed and pr.cancellation is null and pr.documents_handed_over_on is null
+    and not pr.documents_handed_over_before_tracking
     and coalesce(wo.total_cost, 0) - coalesce(wo.advance_amount, 0)
         - coalesce(pay.contract_total, 0) + coalesce(pay.refunded_total, 0)
         - coalesce(pay.written_off_total, 0) <= 0) as documents_pending,
   -- A live project past its feasibility deadline.
   (not pr.is_completed and pr.cancellation is null and pr.feasibility_date is not null
-    and pr.feasibility_date + feasibility_validity_days() < ist_today()) as feasibility_expired
+    and pr.feasibility_date + feasibility_validity_days() < ist_today()) as feasibility_expired,
+  -- 2026-12-17 (later). Handed over before the app tracked handovers.
+  pr.documents_handed_over_before_tracking
 from projects pr
 left join work_orders wo on wo.id = pr.work_order_id
 left join lateral (

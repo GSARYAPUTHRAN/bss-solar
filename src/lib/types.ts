@@ -199,6 +199,12 @@ export interface Project extends ProjectCancellationFields {
   documents_handed_over_by: string | null;
   documents_note: string | null;
   /**
+   * Handed over before the app tracked handovers (set once on 2026-12-17 on the
+   * plants then commissioned and fully paid): no day, nobody. A recorded day
+   * clears it; the office can undo it.
+   */
+  documents_handed_over_before_tracking: boolean;
+  /**
    * @deprecated Each coordinator's incentive is in `coordinators[].incentive`
    * (`coordinator_incentives`). Kept only for the build before 2026-10-22.
    */
@@ -443,10 +449,15 @@ export interface ProjectListRow extends LedgerAggregates {
   panel_brand: string | null;
   inverter_brand: string | null;
   documents_handed_over_on: string | null;
-  /** Commissioned, live, fully paid — and the invoices and certificates not handed over yet. */
+  /**
+   * Commissioned, live, fully paid — and the invoices and certificates not handed
+   * over yet, neither on a recorded day nor before the app tracked handovers.
+   */
   documents_pending: boolean | null;
   /** A live project past its feasibility deadline. */
   feasibility_expired: boolean | null;
+  /** Handed over before the app tracked handovers (no day, nobody). */
+  documents_handed_over_before_tracking: boolean | null;
 }
 
 export interface ProjectMilestone {

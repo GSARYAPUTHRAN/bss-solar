@@ -127,13 +127,18 @@ function MarkForm({
   );
 }
 
-/** Office: take back a handover recorded by mistake (the documents are due again). */
+/**
+ * Office: take back a handover recorded by mistake (the documents are due
+ * again) — or one taken as done before the app tracked handovers
+ * (`handedOverOn` null), where the documents were not in fact handed over.
+ */
 export function UndoDocumentsDialog({
   projectId,
   handedOverOn,
 }: {
   projectId: string;
-  handedOverOn: string;
+  /** The day recorded; null when taken as handed over before the app tracked handovers. */
+  handedOverOn: string | null;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -147,8 +152,9 @@ export function UndoDocumentsDialog({
         <DialogHeader>
           <DialogTitle>Undo the handover?</DialogTitle>
           <DialogDescription>
-            The handover recorded for {formatDate(handedOverOn)} and its note are cleared, and
-            the documents show as still to hand over.
+            {handedOverOn
+              ? `The handover recorded for ${formatDate(handedOverOn)} and its note are cleared, and the documents show as still to hand over.`
+              : "This project was taken as handed over before the app tracked handovers. If the documents were not handed over, undo it and they show as still to hand over."}
           </DialogDescription>
         </DialogHeader>
         <UndoForm projectId={projectId} onSaved={() => setOpen(false)} />

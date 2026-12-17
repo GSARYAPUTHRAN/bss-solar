@@ -15,6 +15,11 @@ import type { NotificationEvent } from "./notifications";
  * stamped by the database, an optional note). `projects_list.documents_pending`
  * is the SQL twin of "ready and not handed over" (balance due ≤ 0, as
  * `paymentSummary().isSettled`); tests/integration pins the two together.
+ *
+ * Handovers were only recorded from 2026-12-17: the plants commissioned and
+ * fully paid before then are taken as handed over, with no day and nobody
+ * (`projects.documents_handed_over_before_tracking`). The office undoes that
+ * on any project where they were not.
  */
 
 /** The longest note on a handover (`projects_documents_note_length`). */
@@ -26,11 +31,15 @@ export interface DocumentsFacts {
   cancellation: ProjectCancellation | null;
   balanceDue: number;
   handedOverOn: string | null;
+  /** Handed over before the app tracked handovers (no day, nobody). */
+  handedOverBeforeTracking: boolean;
 }
 
 /**
  * Where the handover stands:
  *   - `handed_over`: recorded (whatever has happened since — it did happen);
+ *   - `handed_over_before_tracking`: taken as handed over before the app
+ *     tracked handovers — no day, nobody (likewise whatever has happened since);
  *   - `closed`: the project was cancelled or refunded, nothing is due;
  *   - `awaiting_completion`: not commissioned (handed over) yet;
  *   - `awaiting_payment`: commissioned, money still due;
@@ -38,6 +47,7 @@ export interface DocumentsFacts {
  */
 export type DocumentsHandover =
   | { state: "handed_over"; on: string }
+  | { state: "handed_over_before_tracking" }
   | { state: "closed"; cancellation: ProjectCancellation }
   | { state: "awaiting_completion" }
   | { state: "awaiting_payment"; balanceDue: number }
@@ -45,6 +55,7 @@ export type DocumentsHandover =
 
 export function documentsHandover(facts: DocumentsFacts): DocumentsHandover {
   if (facts.handedOverOn) return { state: "handed_over", on: facts.handedOverOn };
+  if (facts.handedOverBeforeTracking) return { state: "handed_over_before_tracking" };
   if (facts.cancellation) return { state: "closed", cancellation: facts.cancellation };
   if (!facts.isCompleted) return { state: "awaiting_completion" };
   if (facts.balanceDue > 0) return { state: "awaiting_payment", balanceDue: facts.balanceDue };
@@ -58,7 +69,8 @@ export function isDocumentsReady(facts: DocumentsFacts): boolean {
 
 /**
  * Whether a change (a milestone, a payment) has just made the documents due:
- * not ready before it, ready after it.
+ * not ready before it, ready after it. Never on a project taken as handed over
+ * before the app tracked handovers.
  */
 export function becameDocumentsReady(before: DocumentsFacts, after: DocumentsFacts): boolean {
   return !isDocumentsReady(before) && isDocumentsReady(after);
@@ -75,6 +87,8 @@ export function documentsHandoverRefusal(
       return null;
     case "handed_over":
       return `The documents were already marked handed over on ${formatDate(now.on)} — undo that first to change it.`;
+    case "handed_over_before_tracking":
+      return "The documents are marked handed over before the app tracked handovers — undo that first to record a day.";
     case "closed":
       return `This project was ${now.cancellation} — there are no documents to hand over.`;
     case "awaiting_completion":
