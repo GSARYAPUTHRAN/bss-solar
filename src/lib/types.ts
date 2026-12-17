@@ -67,13 +67,28 @@ export type PlanType = "solar" | "custom";
 /** Why a project left the pipeline. `null` on the project = live. */
 export type ProjectCancellation = "cancelled" | "refunded";
 
+/**
+ * A person's profile. `roles` are the roles they HOLD (one or more, in rank
+ * order — see lib/domain/role.ts); `role` is the one of them they are working
+ * in now, which every guard, menu and database policy reads. Ask `role` what
+ * the signed-in person may do; ask `roles` (the held-role helpers in
+ * lib/domain/role.ts) about anyone else — may they own a sale, hold a ticket,
+ * be deleted.
+ */
 export interface Profile {
   id: string;
   full_name: string;
   phone: string | null;
   role: UserRole;
+  roles: UserRole[];
   created_at: string;
 }
+
+/**
+ * The columns of a `Profile`. Every read that returns one selects exactly
+ * these, so a query cannot quietly leave `roles` out.
+ */
+export const PROFILE_COLUMNS = "id, full_name, phone, role, roles, created_at" as const;
 
 /** One dated instalment paid against a coordinator's incentive (`coordinator_incentive_payments`). */
 export interface IncentivePayment {

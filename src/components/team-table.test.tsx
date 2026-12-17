@@ -36,9 +36,11 @@ const SUPER = { id: "super-1", role: "superadmin" as const };
 const ADMIN = { id: "admin-1", role: "admin" as const };
 
 function member(overrides: Partial<TeamMember> & Pick<TeamMember, "id" | "full_name">): TeamMember {
+  const role = overrides.role ?? "coordinator";
   return {
     phone: null,
-    role: "coordinator",
+    role,
+    roles: [role],
     created_at: "2026-01-01T00:00:00Z",
     email: `${overrides.id}@bsssolar.test`,
     ...overrides,

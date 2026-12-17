@@ -10,7 +10,7 @@ import {
   WORK_ORDER_ROLES,
 } from "@/lib/domain/role";
 import { createClient } from "@/lib/supabase/server";
-import type { Profile, UserRole } from "./types";
+import { PROFILE_COLUMNS, type Profile, type UserRole } from "./types";
 
 /**
  * Resolve the current user's profile. Wrapped in React.cache so the layout and
@@ -26,11 +26,11 @@ export const getProfile = cache(async (): Promise<Profile | null> => {
 
   const { data } = await supabase
     .from("profiles")
-    .select("id, full_name, phone, role, created_at")
+    .select(PROFILE_COLUMNS)
     .eq("id", user.id)
     .single();
 
-  return (data as Profile) ?? null;
+  return data ?? null;
 });
 
 export async function requireProfile(): Promise<Profile> {
