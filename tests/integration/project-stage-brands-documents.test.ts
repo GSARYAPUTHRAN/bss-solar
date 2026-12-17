@@ -10,6 +10,11 @@ import {
 } from "./helpers";
 import { createFixtures, must, uniqueTag } from "./fixtures";
 import { addDays } from "@/lib/domain/dates";
+import { isDocumentsReady } from "@/lib/domain/documents-handover";
+import { COMMISSIONING_BRANDS_ERROR, parsePlantEquipment } from "@/lib/domain/equipment";
+import { paymentSummary, withLedger } from "@/lib/domain/payment";
+import { daysInStage } from "@/lib/domain/stage-clock";
+import type { Payment } from "@/lib/types";
 
 /**
  * A project's stage clock, plant equipment and documents handover (migrations
@@ -518,5 +523,132 @@ describe("equipment_brand_stats()", () => {
         { code: "42501" },
       );
     });
+  });
+});
+
+/**
+ * The app's twins of the database rules: the project page counts the days in
+ * stage and decides the documents section itself; both must read as the lists
+ * (projects_list) do, and what the brand form stores must pass the CHECKs.
+ */
+describe("the app reads these as the database does", () => {
+  it("daysInStage counts the IST days projects_list.days_in_stage does, around midnight too", async () => {
+    const today = await istToday();
+    const stamps = [
+      `${today}T00:01:00+05:30`,
+      `${addDays(today, -1)}T23:59:00+05:30`,
+      `${addDays(today, -3)}T00:05:00+05:30`,
+      `${addDays(today, -15)}T18:45:00Z`,
+    ];
+    for (const [i, stamp] of stamps.entries()) {
+      const { projectId } = await fx.approvedProject({
+        workOrder: { client_name: `Days Twin ${i} ${RUN}` },
+        project: { stage_entered_at: stamp },
+      });
+      const row = await listRow(projectId);
+      expect(
+        daysInStage({
+          stageEnteredAt: row.stage_entered_at,
+          isCompleted: false,
+          cancelled: false,
+          today,
+        }),
+        stamp,
+      ).toBe(row.days_in_stage);
+    }
+  });
+
+  it("isDocumentsReady over the ledger is projects_list.documents_pending", async () => {
+    const commissioned = {
+      is_completed: true,
+      current_stage: "plant_commissioning",
+      completed_at: new Date().toISOString(),
+    } as const;
+    const terms = { total_cost: 100000, advance_amount: 20000 };
+    const written = await fx.approvedProject({
+      workOrder: { client_name: `Docs Twin Write-off ${RUN}`, ...terms },
+      project: commissioned,
+    });
+    await fx.payment(written.workOrderId, { amount: 79200 });
+    await fx.payment(written.workOrderId, {
+      amount: 800,
+      purpose: "write_off",
+      method: "other",
+      notes: "Short at handover",
+    });
+
+    const refunded = await fx.approvedProject({
+      workOrder: { client_name: `Docs Twin Refund ${RUN}`, ...terms },
+      project: commissioned,
+    });
+    await fx.payment(refunded.workOrderId, { amount: 80000 });
+    await fx.payment(refunded.workOrderId, { amount: 5000, purpose: "refund" });
+
+    const officeFee = await fx.approvedProject({
+      workOrder: { client_name: `Docs Twin Fee ${RUN}`, ...terms },
+      project: commissioned,
+    });
+    await fx.payment(officeFee.workOrderId, { amount: 80000 });
+    await fx.payment(officeFee.workOrderId, {
+      amount: 5720,
+      purpose: "kseb_fees",
+      paid_by_office: true,
+    });
+
+    for (const { projectId, workOrderId } of [written, refunded, officeFee]) {
+      const ledger = must(
+        await svc.from("payments").select("*").eq("work_order_id", workOrderId),
+        "ledger",
+      ) as unknown as Payment[];
+      const project = await stored(projectId);
+      const balanceDue = paymentSummary(withLedger(terms, ledger)).balanceDue;
+      const ready = isDocumentsReady({
+        isCompleted: project.is_completed,
+        cancellation: null,
+        balanceDue,
+        handedOverOn: project.documents_handed_over_on,
+      });
+      expect(ready, workOrderId).toBe((await listRow(projectId)).documents_pending);
+    }
+    // The write-off and the office's fee settle it; the refund leaves ₹5,000 due.
+    expect((await listRow(written.projectId)).documents_pending).toBe(true);
+    expect((await listRow(refunded.projectId)).documents_pending).toBe(false);
+    expect((await listRow(officeFee.projectId)).documents_pending).toBe(true);
+  });
+
+  it("what the brand form stores passes the database's checks", async () => {
+    const { projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Brand Twin ${RUN}` },
+    });
+    const parsed = parsePlantEquipment(
+      { panel: "  Demo \t Panels   A ", inverter: "ü".repeat(80) },
+      { known: { panel: [], inverter: [] }, required: true },
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.panel_brand).toBe("Demo Panels A");
+    const { error } = await svc.from("projects").update(parsed.data).eq("id", projectId);
+    expect(error).toBeNull();
+
+    // One character more is refused by both, in the same place.
+    expect(
+      parsePlantEquipment(
+        { panel: "ü".repeat(81), inverter: null },
+        { known: { panel: [], inverter: [] } },
+      ).ok,
+    ).toBe(false);
+    const over = await svc.from("projects").update({ panel_brand: "ü".repeat(81) }).eq("id", projectId);
+    expect(over.error?.code).toBe("23514");
+  });
+
+  it("the app's commissioning refusal is the database's, word for word", async () => {
+    const { projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Brand Words ${RUN}` },
+    });
+    const { error } = await svc
+      .from("projects")
+      .update({ is_completed: true, current_stage: "plant_commissioning" })
+      .eq("id", projectId);
+    expect(error?.message).toBe(COMMISSIONING_BRANDS_ERROR);
   });
 });
