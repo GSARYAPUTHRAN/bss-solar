@@ -496,6 +496,16 @@ describe("parseWorkOrderForm", () => {
       }
     });
 
+    it("is required when a custom plan is switched to a solar plant", () => {
+      const switched = { previousPlan: "custom" as const, requireFeasibilityDate: true };
+      for (const fields of [NO_DATE, { ...VALID, feasibility_date: "" }]) {
+        expect(dateOf({ ...fields, plan_type: "solar" }, switched)).toBe(
+          `error: ${FEASIBILITY_REQUIRED_ERROR}`,
+        );
+      }
+      expect(dateOf({ ...VALID, plan_type: "solar" }, switched)).toBe(VALID.feasibility_date);
+    });
+
     it("is optional otherwise: blank clears it", () => {
       expect(dateOf({ ...VALID, feasibility_date: "" })).toBeNull();
       expect(

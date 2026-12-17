@@ -594,6 +594,54 @@ describe("updateWorkOrder", () => {
       );
     });
 
+    it("asks for the feasibility date when a pending custom plan is switched to a solar plant", async () => {
+      workOrders.byId.mockResolvedValue(
+        pendingOrder({ plan_type: "custom", plant_capacity: "Inverter + panel", feasibility_date: null }),
+      );
+      for (const date of [{ feasibility_date: "" }, {}] as Record<string, string>[]) {
+        const { feasibility_date: _f, ...withoutDate } = BODY;
+        void _f;
+        await expect(
+          updateWorkOrder(form({ ...withoutDate, ...date, id: "wo-1", plan_type: "solar" })),
+        ).rejects.toThrow(
+          `REDIRECT:/work-orders/wo-1/edit?error=${encodeURIComponent(FEASIBILITY_REQUIRED_ERROR)}`,
+        );
+      }
+      expect(workOrders.update).not.toHaveBeenCalled();
+
+      // With the date it is saved as a solar sale.
+      await expect(
+        updateWorkOrder(form({ ...BODY, id: "wo-1", plan_type: "solar" })),
+      ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+      expect(workOrders.update).toHaveBeenCalledWith(
+        "wo-1",
+        expect.objectContaining({ plan_type: "solar", feasibility_date: FEASIBILITY }),
+      );
+    });
+
+    it("lets a solar order's edit, or a custom plan that stays custom, go without the date", async () => {
+      const { feasibility_date: _f, ...withoutDate } = BODY;
+      void _f;
+      await expect(
+        updateWorkOrder(form({ ...withoutDate, feasibility_date: "", id: "wo-1" })),
+      ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+      expect(workOrders.update).toHaveBeenLastCalledWith(
+        "wo-1",
+        expect.objectContaining({ plan_type: "solar", feasibility_date: null }),
+      );
+
+      workOrders.byId.mockResolvedValue(
+        pendingOrder({ plan_type: "custom", plant_capacity: "Inverter + panel", feasibility_date: null }),
+      );
+      await expect(updateWorkOrder(form({ ...CUSTOM_BODY, id: "wo-1" }))).rejects.toThrow(
+        /^REDIRECT:\/work-orders\/wo-1\?flash=/,
+      );
+      expect(workOrders.update).toHaveBeenLastCalledWith(
+        "wo-1",
+        expect.objectContaining({ plan_type: "custom", feasibility_date: null }),
+      );
+    });
+
     it("does not let a custom label slip through as a solar capacity when the plan is switched", async () => {
       workOrders.byId.mockResolvedValue(
         pendingOrder({ plan_type: "custom", plant_capacity: "1 panel" }),
