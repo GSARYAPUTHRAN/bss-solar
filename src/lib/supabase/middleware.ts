@@ -11,10 +11,11 @@ const PUBLIC_PATHS = ["/login", "/auth"];
  *    own bearer secret;
  *  - PWA files — browsers fetch the manifest without cookies, and a service
  *    worker script must never be answered with a redirect (its update would
- *    fail on every expired session).
+ *    fail on every expired session); nor may the offline page it caches
+ *    (signed out, it would cache the sign-in page as "offline").
  */
 const SESSIONLESS_PREFIXES = ["/api/cron", "/icons"];
-const SESSIONLESS_FILES = ["/sw.js", "/manifest.webmanifest"];
+const SESSIONLESS_FILES = ["/sw.js", "/manifest.webmanifest", "/offline.html"];
 
 function underPrefix(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`);

@@ -32,8 +32,49 @@ function notAllowed(): Error {
   });
 }
 
-function loadWorker(windows: FakeWindow[] = []) {
+/** A minimal Cache Storage: cache name → (url → response). */
+function fakeCaches(initial: Record<string, Record<string, Response>> = {}) {
+  const store = new Map<string, Map<string, Response>>(
+    Object.entries(initial).map(([name, entries]) => [name, new Map(Object.entries(entries))]),
+  );
+  const open = (name: string) => {
+    if (!store.has(name)) store.set(name, new Map());
+    const cache = store.get(name)!;
+    return {
+      put: vi.fn(async (url: string, response: Response) => {
+        cache.set(url, response);
+      }),
+      match: vi.fn(async (url: string) => cache.get(url)),
+    };
+  };
+  return {
+    store,
+    open: vi.fn(async (name: string) => open(name)),
+    keys: vi.fn(async () => [...store.keys()]),
+    delete: vi.fn(async (name: string) => store.delete(name)),
+    match: vi.fn(async (url: string, options: { cacheName?: string } = {}) => {
+      const names = options.cacheName ? [options.cacheName] : [...store.keys()];
+      for (const name of names) {
+        const hit = store.get(name)?.get(url);
+        if (hit) return hit;
+      }
+      return undefined;
+    }),
+  };
+}
+
+interface WorkerOptions {
+  fetch?: (input: unknown, init?: unknown) => Promise<Response>;
+  caches?: ReturnType<typeof fakeCaches>;
+  /** Leave out navigationPreload, as in browsers without it. */
+  noNavigationPreload?: boolean;
+}
+
+function loadWorker(windows: FakeWindow[] = [], options: WorkerOptions = {}) {
   const handlers: Record<string, Handler> = {};
+  const fetchFn = vi.fn(options.fetch ?? (async () => new Response("online page")));
+  const caches = options.caches ?? fakeCaches();
+  const navigationPreload = { enable: vi.fn(async () => undefined) };
   const showNotification = vi.fn(async () => undefined);
   // As in Chromium, a notificationclick may focus OR open one window:
   // focus() and openWindow() spend the same single allowance.
@@ -68,7 +109,9 @@ function loadWorker(windows: FakeWindow[] = []) {
   });
   const self = {
     location: { origin: ORIGIN },
-    registration: { showNotification },
+    registration: options.noNavigationPreload
+      ? { showNotification }
+      : { showNotification, navigationPreload },
     clients: {
       claim: vi.fn(async () => undefined),
       matchAll: vi.fn(async (options: { includeUncontrolled?: boolean } = {}) =>
@@ -81,7 +124,7 @@ function loadWorker(windows: FakeWindow[] = []) {
       handlers[type] = handler;
     },
   };
-  runInNewContext(SOURCE, { self, URL });
+  runInNewContext(SOURCE, { self, URL, fetch: fetchFn, caches, Response });
 
   /** Dispatch an event and wait for whatever it passed to waitUntil(). */
   async function dispatch(type: string, event: Record<string, unknown> = {}) {
@@ -95,8 +138,157 @@ function loadWorker(windows: FakeWindow[] = []) {
     await pending;
   }
 
-  return { dispatch, showNotification, openWindow, clientList };
+  /**
+   * Dispatch a fetch event. `handled` is false when the worker left the request
+   * to the browser (no respondWith); otherwise `response` is what it answered.
+   */
+  async function dispatchFetch(request: Partial<Request>, preloadResponse?: Promise<unknown>) {
+    let answer: Promise<Response> | undefined;
+    handlers.fetch({
+      request,
+      preloadResponse: preloadResponse ?? Promise.resolve(undefined),
+      respondWith: (p: Promise<Response>) => {
+        answer = p;
+      },
+    });
+    return answer ? { handled: true, response: await answer } : { handled: false };
+  }
+
+  return {
+    dispatch,
+    dispatchFetch,
+    showNotification,
+    openWindow,
+    clientList,
+    fetch: fetchFn,
+    caches,
+    navigationPreload,
+    skipWaiting: self.skipWaiting,
+    claim: self.clients.claim,
+  };
 }
+
+const PAGE = { mode: "navigate", method: "GET", url: `${ORIGIN}/work-orders` } as const;
+const OFFLINE_PAGE = () => new Response("<h1>You're offline</h1>", { status: 200 });
+
+describe("service worker: installing and the offline page", () => {
+  it("caches the offline page when it installs, and activates straight away", async () => {
+    const sw = loadWorker([], { fetch: async () => OFFLINE_PAGE() });
+    await sw.dispatch("install");
+    expect(sw.skipWaiting).toHaveBeenCalled();
+    expect(sw.fetch).toHaveBeenCalledWith("/offline.html", { cache: "reload" });
+    expect(await sw.caches.match("/offline.html", { cacheName: "bss-offline-v1" })).toBeDefined();
+  });
+
+  it("still installs when the offline page cannot be fetched (push must keep working)", async () => {
+    const sw = loadWorker([], {
+      fetch: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    await expect(sw.dispatch("install")).resolves.toBeUndefined();
+    expect(sw.skipWaiting).toHaveBeenCalled();
+    expect(sw.caches.store.get("bss-offline-v1")?.size ?? 0).toBe(0);
+  });
+
+  it.each([
+    ["an error", () => new Response("nope", { status: 500 })],
+    [
+      "a redirect (e.g. to the sign-in page)",
+      () => Object.defineProperty(new Response("login"), "redirected", { value: true }),
+    ],
+  ])("never caches %s as the offline page", async (_what, answer) => {
+    const sw = loadWorker([], { fetch: async () => answer() });
+    await sw.dispatch("install");
+    expect(sw.caches.store.get("bss-offline-v1")?.size ?? 0).toBe(0);
+  });
+
+  it("turns on navigation preload, drops older offline caches only, and takes control", async () => {
+    const caches = fakeCaches({
+      "bss-offline-v0": { "/offline.html": OFFLINE_PAGE() },
+      "bss-offline-v1": { "/offline.html": OFFLINE_PAGE() },
+      "someone-elses-cache": {},
+    });
+    const sw = loadWorker([], { caches });
+    await sw.dispatch("activate");
+    expect(sw.navigationPreload.enable).toHaveBeenCalled();
+    expect([...caches.store.keys()].sort()).toEqual(["bss-offline-v1", "someone-elses-cache"]);
+    expect(sw.claim).toHaveBeenCalled();
+  });
+
+  it("activates in a browser without navigation preload", async () => {
+    const sw = loadWorker([], { noNavigationPreload: true });
+    await expect(sw.dispatch("activate")).resolves.toBeUndefined();
+    expect(sw.claim).toHaveBeenCalled();
+  });
+});
+
+describe("service worker: fetch", () => {
+  it("loads pages from the network, never from a cache", async () => {
+    const caches = fakeCaches({ "bss-offline-v1": { "/offline.html": OFFLINE_PAGE() } });
+    const sw = loadWorker([], { caches, fetch: async () => new Response("live page") });
+    const { handled, response } = await sw.dispatchFetch(PAGE);
+    expect(handled).toBe(true);
+    expect(await response!.text()).toBe("live page");
+    expect(sw.fetch).toHaveBeenCalledWith(PAGE);
+  });
+
+  it("uses the browser's preloaded page when there is one", async () => {
+    const sw = loadWorker();
+    const { response } = await sw.dispatchFetch(PAGE, Promise.resolve(new Response("preloaded")));
+    expect(await response!.text()).toBe("preloaded");
+    expect(sw.fetch).not.toHaveBeenCalled();
+  });
+
+  it("shows the offline page when a page cannot be loaded at all", async () => {
+    const caches = fakeCaches({ "bss-offline-v1": { "/offline.html": OFFLINE_PAGE() } });
+    const sw = loadWorker([], {
+      caches,
+      fetch: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    const { response } = await sw.dispatchFetch(PAGE);
+    expect(await response!.text()).toContain("offline");
+  });
+
+  it("also falls back when the preload itself fails", async () => {
+    const caches = fakeCaches({ "bss-offline-v1": { "/offline.html": OFFLINE_PAGE() } });
+    const sw = loadWorker([], { caches });
+    const { response } = await sw.dispatchFetch(
+      PAGE,
+      Promise.reject(new TypeError("Failed to fetch")),
+    );
+    expect(await response!.text()).toContain("offline");
+  });
+
+  it("answers with a network error when offline and nothing is cached yet", async () => {
+    const sw = loadWorker([], {
+      fetch: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    const { response } = await sw.dispatchFetch(PAGE);
+    expect(response!.type).toBe("error");
+  });
+
+  it("passes a server error page through instead of hiding it behind 'offline'", async () => {
+    const sw = loadWorker([], { fetch: async () => new Response("oops", { status: 500 }) });
+    const { response } = await sw.dispatchFetch(PAGE);
+    expect(response!.status).toBe(500);
+  });
+
+  it.each([
+    ["data requests", { mode: "cors", method: "GET", url: `${ORIGIN}/rest/v1/work_orders` }],
+    ["scripts and images", { mode: "no-cors", method: "GET", url: `${ORIGIN}/_next/static/x.js` }],
+    ["form posts", { mode: "navigate", method: "POST", url: `${ORIGIN}/login` }],
+  ])("leaves %s to the browser", async (_what, request) => {
+    const sw = loadWorker();
+    const { handled } = await sw.dispatchFetch(request as Partial<Request>);
+    expect(handled).toBe(false);
+    expect(sw.fetch).not.toHaveBeenCalled();
+  });
+});
 
 function pushEvent(payload: unknown) {
   return {
