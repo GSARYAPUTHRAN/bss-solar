@@ -17,7 +17,7 @@ import { round2 } from "./rounding";
  * tests and any future caller share one set of rules; what an instalment may be
  * (the cap, the date, the amount set first) is `planIncentiveInstalment` in
  * ./incentives. The lifecycle helpers at the end (what cancelling a project
- * touches, what reinstating it would cost) are pure for the same reason.
+ * touches, what reinstating it would bring back) are pure for the same reason.
  */
 
 /**
@@ -223,20 +223,16 @@ export function unpaidIncentives(
 /**
  * What marking a project cancelled or refunded touches, line by line, for the
  * confirmation dialog (nothing is a surprise after "Mark refunded"). The ledger
- * is never rewritten, the balance stops being receivable, the feasibility clock
- * stops on `cancelledOn` (renewals already borne stay a cost), and incentives
- * are NOT changed — which is why unpaid ones are called out.
+ * is never rewritten, the balance stops being receivable, the feasibility
+ * deadline stops counting (no more expiry alerts), and incentives are NOT
+ * changed — which is why unpaid ones are called out.
  */
 export function cancellationImpact(input: {
   /** What BSS holds now: advance + contract instalments − refunds. */
   received: number;
   balanceDue: number;
   feasibilityDate: string | null;
-  completedAt: string | null;
   isCompleted: boolean;
-  /** The date the clock would stop on; anything but a real date reads as today. */
-  cancelledOn: string | null;
-  today: string;
   unpaid: { count: number; total: number };
 }): string[] {
   const lines = ["Leaves the active pipeline and KPIs"];
@@ -246,21 +242,9 @@ export function cancellationImpact(input: {
   if (input.balanceDue > 0) {
     lines.push(`${formatCurrency(input.balanceDue)} balance is no longer counted as outstanding`);
   }
-  // A commissioned project's clock stopped at commissioning already.
+  // A commissioned project's feasibility stopped counting at commissioning.
   if (input.feasibilityDate && !input.isCompleted) {
-    const { extensionCost } = feasibilityStatus({
-      feasibilityDate: input.feasibilityDate,
-      completedAt: input.completedAt,
-      isCompleted: input.isCompleted,
-      cancelledOn: isIsoDate(input.cancelledOn) ? input.cancelledOn : input.today,
-      isCancelled: true,
-      today: input.today,
-    });
-    lines.push(
-      extensionCost > 0
-        ? `The feasibility clock stops (${formatCurrency(extensionCost)} of renewals already borne stays a cost)`
-        : "The feasibility clock stops",
-    );
+    lines.push("The feasibility clock stops");
   }
   if (input.unpaid.count > 0) {
     lines.push(
@@ -272,38 +256,35 @@ export function cancellationImpact(input: {
   return lines;
 }
 
+/** What the reinstate dialog warns about: the old feasibility has expired. */
+export interface ReinstateClockImpact {
+  feasibilityDate: string;
+  /** Its deadline (date + 30 days), already past. */
+  validUntil: string;
+}
+
 /**
- * What reinstating would do to the feasibility renewals BSS bears. A cancelled
- * project's clock stopped on `cancelledOn`; reopening it on the OLD feasibility
- * date counts the whole cancelled stretch as renewals. Null when there is
- * nothing to warn about (no feasibility date, commissioned already, or the
- * reopened clock costs the same).
+ * Whether reinstating would bring the project back with an expired
+ * feasibility. Reopened on its OLD date, the deadline is still date + 30 days —
+ * KSEB never renews it — so a project cancelled long enough ago comes back
+ * expired, and the office should enter the fresh date KSEB issued. Null when
+ * there is nothing to warn about (no feasibility date, commissioned already, or
+ * the deadline has not passed).
  */
 export function reinstateClockImpact(input: {
   feasibilityDate: string | null;
   completedAt: string | null;
   isCompleted: boolean;
-  cancelledOn: string | null;
   today: string;
-}): { feasibilityDate: string; costNow: number; costReopened: number } | null {
+}): ReinstateClockImpact | null {
   const { feasibilityDate } = input;
   if (!feasibilityDate) return null;
-  const common = {
+  const reopened = feasibilityStatus({
     feasibilityDate,
     completedAt: input.completedAt,
     isCompleted: input.isCompleted,
     today: input.today,
-  };
-  const stopped = feasibilityStatus({
-    ...common,
-    cancelledOn: input.cancelledOn,
-    isCancelled: true,
   });
-  const reopened = feasibilityStatus(common);
-  if (reopened.extensionCost <= stopped.extensionCost) return null;
-  return {
-    feasibilityDate,
-    costNow: stopped.extensionCost,
-    costReopened: reopened.extensionCost,
-  };
+  if (reopened.state !== "expired" || reopened.validUntil === null) return null;
+  return { feasibilityDate, validUntil: reopened.validUntil };
 }

@@ -165,19 +165,19 @@ describe("ProjectStatusSection — cancelled or refunded", () => {
     expect(within(dialog).getByLabelText(/cancelled on/i)).toHaveValue("");
   });
 
-  it("reinstating a solar plant offers a fresh feasibility date and the cost of the old clock", async () => {
+  it("reinstating a solar plant offers a fresh feasibility date and says the old one expired", async () => {
     const user = userEvent.setup();
     render(
       <ProjectStatusSection
         project={project(REFUNDED)}
         {...OFFICE_PROPS}
-        clockImpact={{ feasibilityDate: "2026-01-12", costNow: 1000, costReopened: 4000 }}
+        clockImpact={{ feasibilityDate: "2026-01-12", validUntil: "2026-02-11" }}
       />,
     );
     await user.click(screen.getByRole("button", { name: "Reinstate" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText(/new feasibility date/i)).toBeInTheDocument();
-    expect(within(dialog).getByRole("note")).toHaveTextContent(/12 Jan 2026/);
+    expect(within(dialog).getByRole("note")).toHaveTextContent(/12 Jan 2026.*expired on 11 Feb 2026/);
   });
 
   it("reinstating a custom plan offers no feasibility date", async () => {

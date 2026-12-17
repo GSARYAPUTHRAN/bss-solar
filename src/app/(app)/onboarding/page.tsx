@@ -30,12 +30,10 @@ import { KSEB_FEES } from "@/lib/domain/kseb";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
 import { PLAN_LABEL_MAX } from "@/lib/domain/plan";
 import { ROLE_LABELS, WORK_ORDER_OWNER_ROLES } from "@/lib/domain/role";
-import { formatCurrency } from "@/lib/format";
 
 export const metadata = { title: "Onboarding — Import Projects" };
 
 const FEASIBILITY_DAYS = KSEB_FEES.feasibilityValidityDays;
-const RENEWAL_FEE = formatCurrency(KSEB_FEES.feasibilityRenewalFee);
 
 /** The names a column also goes by, from the importer's own alias list. */
 function aliasesOf(column: ImportHeader): string {
@@ -80,7 +78,7 @@ const COLUMN_HINTS: Record<ImportHeader, string> = {
   cancelled_on:
     "Date it was cancelled or refunded, not before order_date. Required when there is a feasibility_date (it stops the feasibility clock); otherwise blank is recorded as not recorded. Needs cancellation.",
   cancellation_remarks: `Up to ${CANCELLATION_REMARKS_MAX.toLocaleString("en-IN")} characters: the refund amount and mode, the reason. Needs cancellation.`,
-  feasibility_date: `Date KSEB issued feasibility. It is valid for ${FEASIBILITY_DAYS} days; every further ${FEASIBILITY_DAYS}-day period until commissioning costs BSS ${RENEWAL_FEE}. Not for a custom plan.`,
+  feasibility_date: `Date KSEB issued feasibility. It is valid for ${FEASIBILITY_DAYS} days and is not renewed — the plant must be commissioned before then. Not for a custom plan.`,
   coordinator_incentive:
     "Shorthand for ONE coordinator's incentive, in rupees. A sum is several instalments — 12000+5000 — and then incentive_paid_on takes one date for each, joined by +. An amount with no date is an incentive not yet paid. Only on a row that names one coordinator itself: a row that took the default coordinator cannot carry one, and a shared sale uses the incentive_N_* columns below.",
   incentive_paid_on:

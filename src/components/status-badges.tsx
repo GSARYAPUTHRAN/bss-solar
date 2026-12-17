@@ -44,28 +44,34 @@ export function FinancingBadge({
   );
 }
 
+/** "1 day", "12 days". */
+function dayCount(days: number): string {
+  return `${days} day${days === 1 ? "" : "s"}`;
+}
+
 /**
- * Feasibility clock state (see lib/domain/kseb.ts). Shows the days left while it
- * matters, and the renewal count once BSS is paying extensions.
+ * Feasibility deadline state (see lib/domain/kseb.ts): the days left while the
+ * project is live, how long ago it expired once the deadline has passed (KSEB
+ * never renews it), and just the state otherwise.
  */
 export function FeasibilityBadge({
   status,
   className,
 }: {
-  status: Pick<FeasibilityStatus, "state" | "daysLeft" | "renewals">;
+  status: Pick<FeasibilityStatus, "state" | "daysLeft">;
   className?: string;
 }) {
   const meta = FEASIBILITY_STATE[status.state];
+  const { daysLeft } = status;
   let label = meta.label;
-  if (status.state === "expiring" && status.daysLeft !== null) {
-    label =
-      status.daysLeft <= 0
-        ? "Feasibility expires today"
-        : `Feasibility · ${status.daysLeft}d left`;
-  } else if (status.state === "extended") {
-    label = `Extended ×${status.renewals}`;
-  } else if (status.state === "closed" && status.renewals > 0) {
-    label = `Closed · ${status.renewals} renewal${status.renewals === 1 ? "" : "s"}`;
+  if (daysLeft !== null) {
+    if (status.state === "on_track") {
+      label = `Feasibility valid · ${dayCount(daysLeft)} left`;
+    } else if (status.state === "expiring") {
+      label = daysLeft === 0 ? "Feasibility expires today" : `Expiring · ${dayCount(daysLeft)} left`;
+    } else if (status.state === "expired") {
+      label = `Expired ${dayCount(-daysLeft)} ago`;
+    }
   }
   return (
     <Badge className={cn("border-transparent", meta.badgeClass, className)}>

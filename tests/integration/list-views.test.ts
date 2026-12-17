@@ -549,7 +549,8 @@ describe("the views, as the previous build reads them", () => {
       // Since 2026-12-17 a KSEB feasibility is never renewed: the old columns
       // keep their names and types but mean one period, no renewal, no cost,
       // valid until date + 30, and days left that go negative once it has
-      // expired (team-feedback.test.ts pins those meanings).
+      // expired (feasibility-work-orders.test.ts and feasibility.test.ts pin
+      // those meanings).
       const noRenewal = [
         "feasibility_periods",
         "feasibility_renewals",

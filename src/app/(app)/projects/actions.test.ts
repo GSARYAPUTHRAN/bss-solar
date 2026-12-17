@@ -440,7 +440,7 @@ describe("updateProjectSettings", () => {
     const undated = (over: Partial<ProjectBrief> = {}) =>
       brief({ is_completed: true, completed_at: null, feasibility_date: null, ...over });
 
-    it("refuses a date, which would start a renewal clock that never stops", async () => {
+    it("refuses a date, which would start a feasibility clock that never stops", async () => {
       projects.brief.mockResolvedValue(undated());
       await expect(
         updateProjectSettings(form({ project_id: "p1", feasibility_date: "2025-01-05" })),

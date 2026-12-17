@@ -287,20 +287,46 @@ describe("ProjectsTable — columns", () => {
     expect(cellUnder("Plain", "Feasibility")).toHaveTextContent("Feasibility not set");
   });
 
-  it("keeps the renewal cost visible on a cancelled project whose clock ran", () => {
+  it("shows nothing once the project is cancelled — its deadline no longer counts", () => {
     renderTable([
       projectListRow({
         cancellation: "refunded",
         cancelled_on: "2026-09-20",
         feasibility_date: "2026-07-01",
-        feasibility_periods: 3,
-        feasibility_renewals: 2,
-        feasibility_valid_until: "2026-09-29",
+        feasibility_periods: 1,
+        feasibility_renewals: 0,
+        feasibility_valid_until: "2026-07-31",
         feasibility_days_left: null,
-        feasibility_extension_cost: 2000,
+        feasibility_extension_cost: 0,
       }),
     ]);
-    expect(cellUnder("Anand Kumar", "Feasibility")).toHaveTextContent("Closed · 2 renewals");
+    expect(cellUnder("Anand Kumar", "Feasibility")).toHaveTextContent(/^—$/);
+  });
+
+  it("says how long ago a live project's feasibility expired, and how long one has left", () => {
+    renderTable([
+      projectListRow({
+        client_name: "Late",
+        feasibility_date: "2026-07-01",
+        feasibility_periods: 1,
+        feasibility_renewals: 0,
+        feasibility_valid_until: "2026-07-31",
+        feasibility_days_left: -3,
+        feasibility_extension_cost: 0,
+      }),
+      projectListRow({
+        id: "2",
+        client_name: "Soon",
+        feasibility_date: "2026-07-01",
+        feasibility_periods: 1,
+        feasibility_renewals: 0,
+        feasibility_valid_until: "2026-07-31",
+        feasibility_days_left: 4,
+        feasibility_extension_cost: 0,
+      }),
+    ]);
+    expect(cellUnder("Late", "Feasibility")).toHaveTextContent("Expired 3 days ago");
+    expect(cellUnder("Soon", "Feasibility")).toHaveTextContent("Expiring · 4 days left");
   });
 
   it("says nothing is due on a cancelled project, whatever its ledger shows", () => {

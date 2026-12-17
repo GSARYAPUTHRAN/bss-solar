@@ -72,12 +72,12 @@ describe("runFeasibilityAlerts", () => {
     const report = await runFeasibilityAlerts({
       today: TODAY,
       loadProjects: async () => [
-        // Day 25 of 30: expiring (7-day threshold).
+        // Day 25 of 30: expiring (10-day threshold).
         project({ projectId: "expiring", feasibilityDate: "2026-09-15" }),
-        // Day 32: renewed yesterday and not yet expiring.
-        project({ projectId: "extended", feasibilityDate: "2026-09-08" }),
-        // Day 40: renewed 9 days ago (e.g. an imported legacy project) — old news.
-        project({ projectId: "renewed-earlier", feasibilityDate: "2026-08-31" }),
+        // Day 29 of 30: expiring (final 1-day threshold).
+        project({ projectId: "last-call", feasibilityDate: "2026-09-11" }),
+        // Day 32: past its deadline — KSEB never renews it, nothing to count down.
+        project({ projectId: "expired", feasibilityDate: "2026-09-08" }),
         // Started today: nothing to say.
         project({ projectId: "fresh" }),
       ],
@@ -87,7 +87,7 @@ describe("runFeasibilityAlerts", () => {
     const types = deliver.mock.calls.map(([e]) => `${e.type}:${"projectId" in e ? e.projectId : ""}`);
     expect(types.sort()).toEqual([
       "feasibility.expiring:expiring",
-      "feasibility.extended:extended",
+      "feasibility.expiring:last-call",
     ]);
     expect(report).toEqual({
       date: TODAY,

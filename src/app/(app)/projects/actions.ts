@@ -567,11 +567,12 @@ export async function setProjectCancellation(
 
 /**
  * Bring a cancelled or refunded project back into the pipeline at its current
- * stage. The remarks stay (editable) as the history note. Reopening the clock on
- * the old feasibility date counts the whole cancelled stretch as renewals, so
- * the office may enter a fresh date in the same step (one update — the clock
- * never runs on the old date in between). A custom plan has no such date, nor
- * does a project commissioned on a day that was never recorded.
+ * stage. The remarks stay (editable) as the history note. A feasibility is
+ * valid 30 days and never renewed, so a project reopened on its old date may
+ * come back already expired: the office may enter the fresh date KSEB issued in
+ * the same step (one update — the project never runs on the old date in
+ * between). A custom plan has no such date, nor does a project commissioned on
+ * a day that was never recorded.
  */
 export async function reinstateProject(
   _prev: ProjectFormState,

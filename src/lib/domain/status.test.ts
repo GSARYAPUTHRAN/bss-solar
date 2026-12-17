@@ -34,8 +34,8 @@ describe("status registries", () => {
   it("cover every feasibility state from lib/domain/kseb", () => {
     expect(Object.keys(FEASIBILITY_STATE).sort()).toEqual([
       "closed",
+      "expired",
       "expiring",
-      "extended",
       "not_set",
       "on_track",
     ]);
@@ -47,10 +47,12 @@ describe("status registries", () => {
     expect(FINANCING.loan.label).toBe("Bank loan");
   });
 
-  it("flag an expiring feasibility louder than an extended one", () => {
-    // Expiring is the actionable state (commission now or BSS pays ₹1,000).
-    expect(FEASIBILITY_STATE.expiring.badgeClass).toMatch(/red/);
-    expect(FEASIBILITY_STATE.extended.badgeClass).toMatch(/amber/);
+  it("flag an expired feasibility louder than an expiring one", () => {
+    // KSEB never renews it: past the deadline is the alarm, the last ten days
+    // the warning.
+    expect(FEASIBILITY_STATE.expired.badgeClass).toMatch(/red/);
+    expect(FEASIBILITY_STATE.expiring.badgeClass).toMatch(/amber/);
+    expect(FEASIBILITY_STATE.on_track.badgeClass).toMatch(/emerald/);
   });
 
   it.each(REGISTRIES)("%s: every entry has a label and a dark-mode-safe badge", (_name, registry) => {
@@ -98,7 +100,7 @@ describe("statusOptions", () => {
       "not_set",
       "on_track",
       "expiring",
-      "extended",
+      "expired",
       "closed",
     ]);
   });

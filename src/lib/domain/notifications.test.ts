@@ -2,7 +2,7 @@ import { describe, it, expect, expectTypeOf } from "vitest";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { STAGE_LABELS } from "@/lib/constants";
 import { addDays } from "./dates";
-import { KSEB_FEES } from "./kseb";
+import { FEASIBILITY_WARNING_DAYS } from "./kseb";
 import {
   FEASIBILITY_FINAL_WARNING_DAYS,
   NOTIFICATION_TYPES,
@@ -191,10 +191,9 @@ const EVENTS: { [K in NotificationType]: EventOf<K> } = {
     coordinatorIds: ["coord-1"],
     projectId: "pr-1",
     clientName: "Anil Kumar",
-    daysLeft: 7,
+    daysLeft: 10,
     validUntil: "2026-01-31",
-    period: 1,
-    threshold: 7,
+    threshold: 10,
   },
   "feasibility.extended": {
     type: "feasibility.extended",
@@ -904,13 +903,13 @@ describe("describe — content per type", () => {
     }
   });
 
-  it("feasibility.expiring counts down and warns about the renewal", () => {
+  it("feasibility.expiring counts down to the deadline, which KSEB will not renew", () => {
     const base = EVENTS["feasibility.expiring"];
     expect(describeEvent(base)).toEqual({
-      title: "Feasibility expires in 7 days",
-      body: `Anil Kumar — valid until ${formatDate("2026-01-31")}. Commission before then to avoid a ${formatCurrency(KSEB_FEES.feasibilityRenewalFee)} renewal.`,
+      title: "Feasibility expires in 10 days",
+      body: `Anil Kumar · deadline ${formatDate("2026-01-31")}. KSEB will not renew it.`,
       link: "/projects/pr-1",
-      dedupeKey: "feasibility.expiring:pr-1:2026-01-31:d7",
+      dedupeKey: "feasibility.expiring:pr-1:2026-01-31:d10",
     });
     expect(describeEvent({ ...base, daysLeft: 1, threshold: 1 }).title).toBe(
       "Feasibility expires in 1 day",
@@ -918,19 +917,10 @@ describe("describe — content per type", () => {
     expect(describeEvent({ ...base, daysLeft: 0, threshold: 1 }).title).toBe(
       "Feasibility expires today",
     );
+    expect(describeEvent(base).body).not.toMatch(/₹|renewal/);
   });
 
-  // the expiring body hard-codes "₹1,000" instead of
-  // formatCurrency(KSEB_FEES.feasibilityRenewalFee). It drifts from the fee
-  // constant if KSEB changes it, and already disagrees in format with the
-  // "extended" alert for the same fee (formatCurrency renders "₹1,000.00").
-  // Fix: build the sentence from formatCurrency(KSEB_FEES.feasibilityRenewalFee).
-  it("feasibility.expiring prices the renewal from KSEB_FEES", () => {
-    expect(describeEvent(EVENTS["feasibility.expiring"]).body).toContain(
-      formatCurrency(KSEB_FEES.feasibilityRenewalFee),
-    );
-  });
-
+  // Kept so notifications stored before 2026-12-17 still render; no longer emitted.
   it("feasibility.extended states the renewals and BSS's cost", () => {
     expect(describeEvent(EVENTS["feasibility.extended"])).toEqual({
       title: `Feasibility renewed (1×) — BSS cost ${formatCurrency(1000)}`,
@@ -940,17 +930,17 @@ describe("describe — content per type", () => {
     });
   });
 
-  it("builds feasibility dedupe keys from project, validity window and threshold only", () => {
+  it("builds feasibility dedupe keys from project, deadline and threshold only", () => {
     const expiring = EVENTS["feasibility.expiring"];
     // Day-to-day changes inside one threshold window keep the key.
     expect(describeEvent({ ...expiring, daysLeft: 3 }).dedupeKey).toBe(
       describeEvent(expiring).dedupeKey,
     );
-    // A new threshold, validity window or project is a new alert.
+    // A new threshold, deadline or project is a new alert.
     const keys = new Set([
       describeEvent(expiring).dedupeKey,
       describeEvent({ ...expiring, threshold: 1, daysLeft: 1 }).dedupeKey,
-      describeEvent({ ...expiring, validUntil: "2026-03-02", period: 2 }).dedupeKey,
+      describeEvent({ ...expiring, validUntil: "2026-03-02" }).dedupeKey,
       describeEvent({ ...expiring, projectId: "pr-2" }).dedupeKey,
     ]);
     expect(keys.size).toBe(4);
@@ -991,17 +981,17 @@ describe("feasibilityEvents", () => {
     expect(on(59, { isCompleted: true })).toEqual([]);
   });
 
-  it("emits nothing while more than 7 days are left", () => {
+  it("emits nothing while more than 10 days are left", () => {
     expect(on(0)).toEqual([]);
-    expect(on(22)).toEqual([]);
+    expect(on(19)).toEqual([]);
   });
 
   it("emits nothing for a future feasibility date", () => {
     expect(on(-20)).toEqual([]);
   });
 
-  it("warns at the 7-day threshold from 7 down to 2 days left", () => {
-    for (const elapsed of [23, 25, 28]) {
+  it("warns at the 10-day threshold from 10 down to 2 days left", () => {
+    for (const elapsed of [20, 25, 28]) {
       const events = on(elapsed);
       expect(events).toHaveLength(1);
       expect(events[0]).toEqual({
@@ -1012,13 +1002,12 @@ describe("feasibilityEvents", () => {
         clientName: "Anil Kumar",
         daysLeft: 30 - elapsed,
         validUntil: "2026-01-31",
-        period: 1,
-        threshold: 7,
+        threshold: FEASIBILITY_WARNING_DAYS,
       });
     }
   });
 
-  it("warns again at the final 1-day threshold, and on the last day", () => {
+  it("warns again at the final 1-day threshold, and on the deadline day", () => {
     for (const elapsed of [29, 30]) {
       const [event] = on(elapsed);
       expect(event).toMatchObject({
@@ -1029,73 +1018,41 @@ describe("feasibilityEvents", () => {
     }
   });
 
-  it("announces a renewal once the first period lapses", () => {
-    const events = on(31);
-    expect(events).toEqual([
-      {
-        type: "feasibility.extended",
-        actorId: null,
-        coordinatorIds: ["coord-1"],
-        projectId: "pr-1",
-        clientName: "Anil Kumar",
-        renewals: 1,
-        validUntil: "2026-03-02",
-        extensionCost: 1000,
-      },
-    ]);
-  });
-
-  it("keeps announcing a renewal for 3 days, so a missed daily run still sends it", () => {
-    for (const elapsed of [31, 32, 33, 34]) {
-      expect(types(on(elapsed))).toEqual(["feasibility.extended"]);
-    }
-    expect(on(35)).toEqual([]);
-    // Every later renewal is news on its own day too.
-    expect(on(61)).toEqual([expect.objectContaining({ type: "feasibility.extended", renewals: 2 })]);
-    expect(on(91)).toEqual([expect.objectContaining({ type: "feasibility.extended", renewals: 3 })]);
-  });
-
-  // An onboarding import brings in projects whose feasibility was issued months
-  // ago; the first daily run must not turn each old renewal into a push.
-  it("never announces a renewal that started more than 3 days ago", () => {
-    for (const elapsed of [45, 66, 75, 140, 200]) {
+  // KSEB never renews a feasibility: there is no new period to announce, and
+  // nothing more to count down to once the deadline has passed.
+  it("never announces a renewal, and says nothing more once the deadline has passed", () => {
+    for (let elapsed = 0; elapsed <= 400; elapsed++) {
       expect(types(on(elapsed))).not.toContain("feasibility.extended");
     }
-    expect(on(75)).toEqual([]);
-  });
-
-  it("warns before a renewed period lapses without re-announcing the renewal", () => {
-    const events = on(59);
-    expect(types(events)).toEqual(["feasibility.expiring"]);
-    expect(events[0]).toMatchObject({ period: 2, daysLeft: 1, threshold: 1 });
+    for (const elapsed of [31, 32, 45, 59, 61, 140]) {
+      expect(on(elapsed)).toEqual([]);
+    }
   });
 
   it("produces stable dedupe keys across daily re-runs", () => {
     const keys = (elapsed: number) => on(elapsed).map((e) => describeEvent(e).dedupeKey);
     // Same day twice → identical.
     expect(keys(25)).toEqual(keys(25));
-    // Within the 7-day window → same key every day.
-    expect(keys(23)).toEqual(keys(28));
+    // Within the 10-day window → same key every day.
+    expect(keys(20)).toEqual(keys(28));
     // Crossing into the final warning → a new key.
     expect(keys(29)).not.toEqual(keys(28));
-    // The 1-day and last-day alerts share a key (one final reminder only).
+    // The 1-day and deadline-day alerts share a key (one final reminder only).
     expect(keys(30)).toEqual(keys(29));
-    // While a renewal is announced its "extended" key is constant.
-    expect(keys(31)).toEqual(keys(34));
   });
 
   // The office will correct feasibility dates (likely right after the bulk
-  // import). Keys are built from the validity WINDOW, not its ordinal, so the
-  // corrected window's alerts never collide with the old window's rows in
-  // UNIQUE (recipient_id, dedupe_key) — e.g. a date moved from 1 Jan to 10 Jan
-  // must still get the 7-day warning for its new 9 Feb expiry.
+  // import). Keys are built from the deadline, so the corrected deadline's
+  // alerts never collide with the old one's rows in UNIQUE (recipient_id,
+  // dedupe_key) — e.g. a date moved from 1 Jan to 10 Jan must still get the
+  // 10-day warning for its new 9 Feb deadline.
   it("a corrected feasibility date gets fresh alerts", () => {
     const key = (feasibilityDate: string, today: string) =>
       feasibilityEvents({ ...project, feasibilityDate }, today).map(
         (e) => describeEvent(e).dedupeKey,
       );
-    const original = key("2026-01-01", "2026-01-24"); // valid until 31 Jan
-    const corrected = key("2026-01-10", "2026-02-02"); // valid until 9 Feb
+    const original = key("2026-01-01", "2026-01-24"); // deadline 31 Jan
+    const corrected = key("2026-01-10", "2026-02-02"); // deadline 9 Feb
     expect(original).toHaveLength(1);
     expect(corrected).toHaveLength(1);
     expect(corrected).not.toEqual(original);
@@ -1112,7 +1069,7 @@ describe("feasibilityEvents", () => {
 
   it("reaches every coordinator of a shared sale, each alert once", () => {
     const team = ["coord-1", "coord-2"];
-    for (const elapsed of [25, 31]) {
+    for (const elapsed of [25, 30]) {
       const events = on(elapsed, { coordinatorIds: team });
       expect(events).toHaveLength(1);
       expect(audienceFor(events[0])).toEqual({ office: true, users: team });

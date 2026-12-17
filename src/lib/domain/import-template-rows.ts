@@ -19,8 +19,9 @@ export type TemplateRow = Partial<Record<TemplateColumn, string>>;
 
 export const TEMPLATE_ROWS: readonly TemplateRow[] = [
   // In progress on a bank loan, paid in four stages — the KSEB fee paid by the
-  // office, not the customer — feasibility issued and already into its first
-  // renewal. The advance says how and when it was paid.
+  // office, not the customer — feasibility issued more than 30 days ago, so
+  // already expired (KSEB never renews it). The advance says how and when it
+  // was paid.
   {
     client_name: "Anand Kumar",
     plant_capacity: "3kW",

@@ -350,10 +350,7 @@ describe("cancellationImpact", () => {
     received: 120000,
     balanceDue: 75000,
     feasibilityDate: null,
-    completedAt: null,
     isCompleted: false,
-    cancelledOn: TODAY,
-    today: TODAY,
     unpaid: { count: 0, total: 0 },
   };
 
@@ -371,34 +368,13 @@ describe("cancellationImpact", () => {
     ]);
   });
 
-  it("says the feasibility clock stops, and what renewals it already cost", () => {
-    // 39 days from the feasibility date to the day it stops: one renewal.
-    const lines = cancellationImpact({ ...BASE, feasibilityDate: "2026-09-01" });
-    expect(lines).toContain(
-      `The feasibility clock stops (${formatCurrency(1000)} of renewals already borne stays a cost)`,
-    );
-    // Inside the first 30 days nothing has been renewed yet.
-    expect(
-      cancellationImpact({ ...BASE, feasibilityDate: "2026-09-20" }),
-    ).toContain("The feasibility clock stops");
-  });
-
-  it("reads the clock to the date chosen, not to today", () => {
-    const lines = cancellationImpact({
-      ...BASE,
-      feasibilityDate: "2026-09-01",
-      cancelledOn: "2026-09-10",
-    });
-    expect(lines).toContain("The feasibility clock stops");
-  });
-
-  it("falls back to today for a date that is not a date", () => {
-    const lines = cancellationImpact({
-      ...BASE,
-      feasibilityDate: "2026-09-01",
-      cancelledOn: "",
-    });
-    expect(lines.join(" ")).toContain(formatCurrency(1000));
+  it("says the feasibility clock stops, with no renewal cost — KSEB never renews one", () => {
+    // Inside the 30 days and well past them: the same line, no money.
+    for (const feasibilityDate of ["2026-09-20", "2026-09-01", "2026-01-01"]) {
+      const lines = cancellationImpact({ ...BASE, feasibilityDate });
+      expect(lines).toContain("The feasibility clock stops");
+      expect(lines.join(" ")).not.toMatch(/renewal|borne/i);
+    }
   });
 
   it("says nothing about the clock of a commissioned project (it stopped already)", () => {
@@ -406,7 +382,6 @@ describe("cancellationImpact", () => {
       ...BASE,
       feasibilityDate: "2026-09-01",
       isCompleted: true,
-      completedAt: "2026-09-20T06:00:00Z",
     });
     expect(lines.join(" ")).not.toMatch(/feasibility/i);
   });
@@ -430,31 +405,30 @@ describe("reinstateClockImpact", () => {
     feasibilityDate: "2026-01-01",
     completedAt: null,
     isCompleted: false,
-    cancelledOn: "2026-02-01",
     today: TODAY,
   };
 
-  it("shows what the cancelled stretch would cost as renewals once the clock reopens", () => {
-    // Stopped after 31 days: 1 renewal (₹1,000). Reopened to 2026-10-10: 282 days, 9 renewals.
+  it("warns when the old feasibility's deadline has passed — KSEB does not renew it", () => {
     expect(reinstateClockImpact(CANCELLED)).toEqual({
       feasibilityDate: "2026-01-01",
-      costNow: 1000,
-      costReopened: 9000,
+      validUntil: "2026-01-31",
     });
+    // The day after the deadline is already expired.
+    expect(
+      reinstateClockImpact({ ...CANCELLED, feasibilityDate: "2026-09-09" }),
+    ).toEqual({ feasibilityDate: "2026-09-09", validUntil: "2026-10-09" });
   });
 
-  it("is null when the reopened clock costs the same", () => {
-    // Cancelled a week ago, within the same validity period as today.
-    expect(
-      reinstateClockImpact({ ...CANCELLED, feasibilityDate: "2026-10-01", cancelledOn: "2026-10-03" }),
-    ).toBeNull();
+  it("is null while the old feasibility is still valid, the deadline day included", () => {
+    expect(reinstateClockImpact({ ...CANCELLED, feasibilityDate: "2026-10-01" })).toBeNull();
+    expect(reinstateClockImpact({ ...CANCELLED, feasibilityDate: "2026-09-10" })).toBeNull();
   });
 
   it("is null without a feasibility date (nothing runs)", () => {
     expect(reinstateClockImpact({ ...CANCELLED, feasibilityDate: null })).toBeNull();
   });
 
-  it("is null for a commissioned project: its clock stopped at commissioning, whatever happens", () => {
+  it("is null for a commissioned project: its deadline stopped counting at commissioning", () => {
     expect(
       reinstateClockImpact({
         ...CANCELLED,
