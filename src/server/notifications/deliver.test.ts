@@ -300,7 +300,7 @@ describe("deliver — push", () => {
     expect(report).toMatchObject({ inserted: 1, pushed: 2, failedPushes: 0, prunedSubscriptions: 0 });
   });
 
-  it("sends the message's title, body, in-app link and dedupe tag", async () => {
+  it("sends the message's title, body, in-app link and tag", async () => {
     const { store } = fakeStore({ subscriptions: { "coord-1": [sub("coord-1")] } });
     const send = okSender();
     await deliver(expiring, { store, push: PUSH, send });
@@ -310,7 +310,8 @@ describe("deliver — push", () => {
       title: message.title,
       body: message.body,
       url: "/projects/pr-1",
-      tag: "feasibility.expiring:wo-1:2026-01-31:d7",
+      // One tag per sale, not the step's dedupe key.
+      tag: "feasibility:wo-1",
     });
     expect(send.mock.calls[0][2].vapidDetails).toEqual({
       subject: PUSH.subject,
@@ -329,10 +330,50 @@ describe("deliver — push", () => {
         title: message.title,
         body: message.body,
         url: message.link,
-        tag: message.dedupeKey,
+        tag: "feasibility:wo-1",
         urgent: true,
       });
     }
+  });
+
+  it("gives every step of one sale's feasibility ladder one tag, so each replaces the last on the device", async () => {
+    const tags: string[] = [];
+    for (const event of [
+      expiring,
+      lastDays,
+      { ...expiring, daysLeft: 2, threshold: 2 },
+      { ...expiring, daysLeft: 0, threshold: 0 },
+      expired,
+    ]) {
+      const { store } = fakeStore({ subscriptions: { "coord-1": [sub("coord-1")] } });
+      const send = okSender();
+      await deliver(event, { store, push: PUSH, send });
+      tags.push(JSON.parse(send.mock.calls[0][1]).tag);
+    }
+    expect(new Set(tags)).toEqual(new Set(["feasibility:wo-1"]));
+
+    // Another sale keeps its own.
+    const { store } = fakeStore({ subscriptions: { "coord-1": [sub("coord-1")] } });
+    const send = okSender();
+    await deliver({ ...lastDays, workOrderId: "wo-2" }, { store, push: PUSH, send });
+    expect(JSON.parse(send.mock.calls[0][1]).tag).toBe("feasibility:wo-2");
+  });
+
+  it("tags any other once-only alert with its dedupe key", async () => {
+    const { store } = fakeStore({ subscriptions: { "coord-1": [sub("coord-1")] } });
+    const send = okSender();
+    await deliver(
+      {
+        type: "project.documents_ready",
+        actorId: "admin-1",
+        coordinatorIds: ["coord-1"],
+        projectId: "pr-1",
+        clientName: "Anil Kumar",
+        planType: "solar",
+      },
+      { store, push: PUSH, send },
+    );
+    expect(JSON.parse(send.mock.calls[0][1]).tag).toBe("project.documents_ready:pr-1");
   });
 
   it("sends a pending work order's alert to the work order", async () => {
