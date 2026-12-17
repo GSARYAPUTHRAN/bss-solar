@@ -6,6 +6,8 @@ const ADMIN = { email: "admin@bsssolar.test", password: "Admin@12345" };
 
 /** Seeded active project owned by Rahul (coord@): Anand Kumar. */
 const RAHUL_PROJECT = "/projects/20000000-0000-0000-0000-000000000001";
+/** The pencil beside a member's role badges that opens the roles editor. */
+const CHANGE_ROLES = /^change roles of /i;
 
 /** Sign in and wait for the office landing page, so no navigation races it. */
 async function signInAsOffice(page: Page, email: string, password: string) {
@@ -45,13 +47,13 @@ test("an admin may delete sales, projects, coordinators and engineers — never 
   await expect(page.getByText(/only the super admin can delete an admin/i)).toBeVisible();
 
   // The Super Admin's role reads as a locked badge, never as a control an admin
-  // could operate; an ordinary member's row still has its role picker.
+  // could operate; an ordinary member's row still has its roles editor.
   const seatRow = page.getByRole("row").filter({ hasText: "BSS SuperAdmin" });
   await expect(seatRow.getByText("Super Admin")).toBeVisible();
-  await expect(seatRow.getByRole("combobox")).toHaveCount(0);
+  await expect(seatRow.getByRole("button", { name: CHANGE_ROLES })).toHaveCount(0);
   await expect(seatRow.getByRole("button", { name: /^delete /i })).toHaveCount(0);
   await expect(
-    page.getByRole("row").filter({ hasText: "Rahul Menon" }).getByRole("combobox").first(),
+    page.getByRole("row").filter({ hasText: "Rahul Menon" }).getByRole("button", { name: CHANGE_ROLES }).first(),
   ).toBeVisible();
 
   // No admin row offers Delete to an admin — their own included, and whatever
@@ -60,8 +62,8 @@ test("an admin may delete sales, projects, coordinators and engineers — never 
   await expect(page.getByRole("row").filter({ hasText: ACCOUNTS.admin.fullName })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: ACCOUNTS.rahul.fullName })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^delete /i })).toHaveCount(0);
-  // Nor a role picker: an admin demoted by another admin could then be deleted.
-  await expect(page.getByRole("row").getByRole("combobox")).toHaveCount(0);
+  // Nor a roles editor: an admin demoted by another admin could then be deleted.
+  await expect(page.getByRole("row").getByRole("button", { name: CHANGE_ROLES })).toHaveCount(0);
   await expect(page.getByText(/only the super admin can change an admin's role/i)).toBeVisible();
 
   await page.goto("/work-orders?status=pending");
@@ -118,12 +120,16 @@ test("the SuperAdmin can delete users, work orders and projects", async ({
   // (only looked at here: office-deletes.spec.ts deletes one it added itself).
   await expect(deleteMember(page, ACCOUNTS.admin.fullName)).toBeVisible();
   await expect(
-    page.getByRole("row").filter({ hasText: ACCOUNTS.admin.fullName }).getByRole("combobox").first(),
+    page
+      .getByRole("row")
+      .filter({ hasText: ACCOUNTS.admin.fullName })
+      .getByRole("button", { name: CHANGE_ROLES })
+      .first(),
   ).toBeVisible();
 
   // Even the holder cannot edit or delete their own seat.
   const seatRow = page.getByRole("row").filter({ hasText: "BSS SuperAdmin" });
-  await expect(seatRow.getByRole("combobox")).toHaveCount(0);
+  await expect(seatRow.getByRole("button", { name: CHANGE_ROLES })).toHaveCount(0);
   await expect(seatRow.getByRole("button", { name: /^delete /i })).toHaveCount(0);
 
   await page.goto("/work-orders?status=pending");
