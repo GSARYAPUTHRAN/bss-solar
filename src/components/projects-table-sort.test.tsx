@@ -53,7 +53,8 @@ describe("ProjectsTable — server-side sorting", () => {
     for (const sort of sorts) {
       expect(isProjectSortColumn(sort), `"${sort}" is not a project sort column`).toBe(true);
     }
-  });
+    // One real click per sortable column: on a loaded machine that can pass 5s.
+  }, 15_000);
 
   it("sorts the Incentive column by the sale's incentive total", async () => {
     const user = userEvent.setup();
