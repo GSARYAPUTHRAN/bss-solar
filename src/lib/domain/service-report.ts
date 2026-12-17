@@ -1,6 +1,12 @@
 import { spreadsheetText, toCsv } from "@/lib/csv";
 import type { TicketStatus, TicketType } from "@/lib/types";
 import { isIsoDate, istDateOf, monthKey, monthName } from "./dates";
+import {
+  EQUIPMENT_KINDS,
+  UNRECORDED_BRAND_LABEL,
+  type BrandStat,
+  type EquipmentKind,
+} from "./equipment";
 import { round2 } from "./rounding";
 import { isActiveTicket } from "./ticket-workflow";
 
@@ -27,6 +33,11 @@ import { isActiveTicket } from "./ticket-workflow";
  * someone who is no longer a service engineer keep a row under that person's
  * name, and tickets with nobody on them an "Unassigned" row — each only when it
  * has something to show — so the rows always add up to the totals.
+ *
+ * **Complaints by brand**: per panel brand and per inverter brand, the live
+ * commissioned plants with it (`equipment_brand_stats()`), the ad-hoc tickets
+ * raised in the period on a plant with it (not cancelled), and complaints per
+ * plant — to spot a bad brand. See `complaintsByBrand`.
  */
 
 /** A ticket as the report reads it. */
@@ -41,6 +52,11 @@ export interface ServiceTicketFact {
   engineerName: string | null;
   /** The customer on the ticket's project; null for a ticket with no project. */
   clientName: string | null;
+  /** The ticket's project; null for a ticket with no project. */
+  projectId: string | null;
+  /** The brands recorded on the ticket's project; null when not recorded. */
+  panelBrand: string | null;
+  inverterBrand: string | null;
   scheduledDate: string | null;
   serviceDate: string | null;
   total: number | null;
@@ -541,6 +557,112 @@ export function servicesCsv(list: readonly CompletedService[]): string {
 }
 
 // ---------------------------------------------------------------------------
+// Complaints by brand
+// ---------------------------------------------------------------------------
+
+/** One brand's line in "Complaints by brand". */
+export interface BrandComplaintRow {
+  /** The brand, or "Not recorded" for plants with no brand on record. */
+  brand: string;
+  /** False for the "Not recorded" group. */
+  recorded: boolean;
+  /**
+   * Live commissioned plants with the brand; 0 for a brand only seen on
+   * plants not commissioned yet, null when not known ("Not recorded":
+   * equipment_brand_stats() counts recorded brands only).
+   */
+  plants: number | null;
+  /** Ad-hoc tickets raised in the period on a plant with the brand. */
+  complaints: number;
+  /** complaints ÷ plants, to 2 decimals; null without a plant count. */
+  perPlant: number | null;
+}
+
+export type BrandComplaints = Record<EquipmentKind, BrandComplaintRow[]>;
+
+/** A complaint: an ad-hoc ticket on a plant, raised in the period, not cancelled. */
+function isComplaintIn(ticket: ServiceTicketFact, period: ServicePeriod): boolean {
+  return (
+    ticket.ticketType === "adhoc" &&
+    ticket.status !== "cancelled" &&
+    ticket.projectId !== null &&
+    inPeriod(istDay(ticket.createdAt), period)
+  );
+}
+
+function brandOf(ticket: ServiceTicketFact, kind: EquipmentKind): string | null {
+  const brand = (kind === "panel" ? ticket.panelBrand : ticket.inverterBrand)?.trim();
+  return brand ? brand : null;
+}
+
+/** Most complaints per plant first; a brand with no plant count after, by complaints. */
+function compareBrands(a: BrandComplaintRow, b: BrandComplaintRow): number {
+  if (a.perPlant !== null && b.perPlant !== null && a.perPlant !== b.perPlant) {
+    return b.perPlant - a.perPlant;
+  }
+  if ((a.perPlant === null) !== (b.perPlant === null)) return a.perPlant === null ? 1 : -1;
+  return (
+    b.complaints - a.complaints ||
+    (b.plants ?? 0) - (a.plants ?? 0) ||
+    a.brand.localeCompare(b.brand, "en-IN")
+  );
+}
+
+/**
+ * "Complaints by brand", for panels and inverters separately: every brand on a
+ * live commissioned plant (complaints or not, so the rates compare), plus any
+ * brand only seen on a complaint (a plant not commissioned yet: 0 plants, no
+ * rate), sorted by complaints per plant, highest first. Complaints on plants
+ * with no brand recorded close the list as "Not recorded" — only when there
+ * are some, since how many such plants there are is not known.
+ */
+export function complaintsByBrand(
+  tickets: readonly ServiceTicketFact[],
+  stats: readonly BrandStat[],
+  period: ServicePeriod,
+): BrandComplaints {
+  const complaints = tickets.filter((t) => isComplaintIn(t, period));
+  const byKind = {} as BrandComplaints;
+
+  for (const kind of EQUIPMENT_KINDS) {
+    const plants = new Map<string, number>();
+    for (const stat of stats) {
+      if (stat.kind === kind) plants.set(stat.brand, (plants.get(stat.brand) ?? 0) + stat.plants);
+    }
+    const counts = new Map<string, number>([...plants.keys()].map((brand) => [brand, 0]));
+    let unrecorded = 0;
+    for (const ticket of complaints) {
+      const brand = brandOf(ticket, kind);
+      if (brand === null) unrecorded += 1;
+      else counts.set(brand, (counts.get(brand) ?? 0) + 1);
+    }
+
+    const rows: BrandComplaintRow[] = [...counts].map(([brand, count]) => {
+      const plantCount = plants.get(brand) ?? 0;
+      return {
+        brand,
+        recorded: true,
+        plants: plantCount,
+        complaints: count,
+        perPlant: plantCount > 0 ? round2(count / plantCount) : null,
+      };
+    });
+    rows.sort(compareBrands);
+    if (unrecorded > 0) {
+      rows.push({
+        brand: UNRECORDED_BRAND_LABEL,
+        recorded: false,
+        plants: null,
+        complaints: unrecorded,
+        perPlant: null,
+      });
+    }
+    byKind[kind] = rows;
+  }
+  return byKind;
+}
+
+// ---------------------------------------------------------------------------
 // The whole page
 // ---------------------------------------------------------------------------
 
@@ -554,17 +676,22 @@ export interface ServiceReport {
   trend: ServiceTrend | null;
   /** Every completed visit in the period, latest first. */
   completed: CompletedService[];
+  /** Complaints per panel brand and per inverter brand, in the period. */
+  brands: BrandComplaints;
   options: PeriodOption[];
 }
 
 export function buildServiceReport({
   tickets,
   engineers,
+  brandStats = [],
   period,
   today,
 }: {
   tickets: readonly ServiceTicketFact[];
   engineers: readonly ServiceEngineerRef[];
+  /** The live commissioned plants per brand (`equipment_brand_stats()`). */
+  brandStats?: readonly BrandStat[];
   period: ServicePeriod;
   today: string;
 }): ServiceReport {
@@ -577,6 +704,7 @@ export function buildServiceReport({
     trend:
       period.kind === "month" ? completedTrend(tickets, engineers, period.month) : null,
     completed: completedServices(tickets, engineers, period),
+    brands: complaintsByBrand(tickets, brandStats, period),
     options: periodOptions(earliestServiceMonth(tickets), today, period),
   };
 }

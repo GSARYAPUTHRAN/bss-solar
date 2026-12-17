@@ -294,7 +294,43 @@ export interface TicketListRow {
   client_name: string | null;
   assigned_to: string | null;
   assignee_name: string | null;
+  // 2026-12-17 — the view is a definer view: readable as far as the ticket is
+  // (office and supervisors every ticket, an engineer theirs, a coordinator
+  // their clients'), with the site details and the plant's brands.
+  updated_at: string;
+  /** When it was completed or cancelled; null while it is open. */
+  closed_at: string | null;
+  created_by: string | null;
+  /** Who raised it. */
+  created_by_name: string | null;
+  client_phone: string | null;
+  address: string | null;
+  /** The capacity, or a custom plan's details. */
+  plant_capacity: string | null;
+  consumer_number: string | null;
+  kseb_section: string | null;
+  panel_brand: string | null;
+  inverter_brand: string | null;
 }
+
+/**
+ * Where a ticket's plant is and what is in it, plus who holds and raised the
+ * ticket — read from `service_tickets_list`, so every role that may read the
+ * ticket gets it without reading the sales tables.
+ */
+export type TicketSite = Pick<
+  TicketListRow,
+  | "client_name"
+  | "client_phone"
+  | "address"
+  | "plant_capacity"
+  | "consumer_number"
+  | "kseb_section"
+  | "panel_brand"
+  | "inverter_brand"
+  | "assignee_name"
+  | "created_by_name"
+>;
 
 /**
  * A service engineer's worklist row (`engineer_tickets()` RPC): the ticket plus
@@ -477,12 +513,17 @@ export interface ServiceTicket {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  /** When it was completed or cancelled (stamped by the database); null while open. */
+  closed_at: string | null;
 
-  // joined
+  // Joined, from service_tickets_list (see ticketsRepository.byId): whoever
+  // may read the ticket gets its client and engineer, supervisors included.
   project?:
-    | (Pick<Project, "id" | "work_order_id"> & {
+    | {
+        id: string;
         work_order?: Pick<WorkOrder, "client_name" | "address" | "client_phone"> | null;
-      })
+      }
     | null;
   assignee?: Pick<Profile, "id" | "full_name"> | null;
+  site?: TicketSite | null;
 }

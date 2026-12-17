@@ -20,6 +20,7 @@ import {
   withDb,
 } from "./helpers";
 import { createFixtures, must, uniqueTag } from "./fixtures";
+import { ticketsRepository } from "@/server/data/tickets.repository";
 
 /**
  * The notification inbox and Web Push subscriptions (migration
@@ -381,6 +382,32 @@ describe("insert_notifications(), the fan-out's write path", () => {
           .eq("recipient_id", USERS.sneha.id)
       ).error?.code,
     ).toBe("42501");
+  });
+});
+
+describe("who hears about a service ticket", () => {
+  it("finds every supervisor, and only supervisors, with the service role", async () => {
+    const supervisors = await serviceRoleStore().supervisorIds();
+    expect(supervisors).toContain(USERS.supervisor.id);
+    const roles = must(
+      await svc.from("profiles").select("role").in("id", supervisors),
+      "supervisor roles",
+    );
+    expect(roles.length).toBe(supervisors.length);
+    expect(new Set(roles.map((r) => r.role))).toEqual(new Set(["supervisor"]));
+  });
+
+  it("finds a ticket's coordinators through its project's sale, in the sale's order", async () => {
+    const { projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Ticket audience ${uniqueTag()}` },
+      partners: [USERS.priya.id],
+    });
+    expect(await ticketsRepository.coordinatorIdsFor(projectId)).toEqual([
+      USERS.rahul.id,
+      USERS.priya.id,
+    ]);
+    expect(await ticketsRepository.coordinatorIdsFor(null)).toEqual([]);
+    expect(await ticketsRepository.coordinatorIdsFor(randomUUID())).toEqual([]);
   });
 });
 

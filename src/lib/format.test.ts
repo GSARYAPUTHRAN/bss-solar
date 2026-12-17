@@ -1,11 +1,24 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   formatCurrency,
   formatCurrencyWhole,
   formatDate,
   formatDateTime,
+  nowEpochMs,
   todayISO,
 } from "./format";
+
+describe("nowEpochMs", () => {
+  it("is the current instant in epoch milliseconds", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-17T06:30:00Z"));
+      expect(nowEpochMs()).toBe(Date.parse("2026-12-17T06:30:00Z"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("todayISO", () => {
   it("returns a YYYY-MM-DD string", () => {

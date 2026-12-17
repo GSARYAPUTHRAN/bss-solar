@@ -1,14 +1,15 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { requireTicketRole } from "@/lib/auth";
-import { profilesRepository, ticketsRepository } from "@/server/data";
+import { equipmentRepository, profilesRepository, ticketsRepository } from "@/server/data";
 import { parsePageParams } from "@/lib/pagination";
-import { isServiceEngineerRole } from "@/lib/domain/role";
+import { canManageTickets, isServiceEngineerRole } from "@/lib/domain/role";
+import { brandsOf, type BrandStat } from "@/lib/domain/equipment";
 import {
   ENGINEER_TICKET_SCOPES,
   parseEngineerScope,
 } from "@/lib/domain/ticket-workflow";
-import { todayISO } from "@/lib/format";
+import { nowEpochMs, todayISO } from "@/lib/format";
 import { Page, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { TicketsTable } from "@/components/tickets-table";
@@ -26,11 +27,9 @@ export default async function TicketsPage({
   const profile = await requireTicketRole();
   const sp = await searchParams;
 
-  return isServiceEngineerRole(profile.role) ? (
-    <EngineerTickets searchParams={sp} />
-  ) : (
-    <OfficeTickets searchParams={sp} />
-  );
+  if (isServiceEngineerRole(profile.role)) return <EngineerTickets searchParams={sp} />;
+  if (canManageTickets(profile.role)) return <ManagerTickets searchParams={sp} />;
+  return <CoordinatorTickets searchParams={sp} />;
 }
 
 /** A service engineer's own worklist — RLS/engineer_tickets() scope it to them. */
@@ -57,20 +56,30 @@ async function EngineerTickets({ searchParams }: { searchParams: SearchParams })
         scope={scope}
         q={params.q}
         today={todayISO()}
+        now={nowEpochMs()}
       />
     </Page>
   );
 }
 
-async function OfficeTickets({ searchParams }: { searchParams: SearchParams }) {
+/**
+ * The service desk's list — the office and supervisors see every ticket, with
+ * the charges and the engineer and plant-brand filters.
+ */
+async function ManagerTickets({ searchParams }: { searchParams: SearchParams }) {
   const params = parsePageParams(searchParams, {
-    filterKeys: ["type", "status", "engineer"],
+    filterKeys: ["type", "status", "engineer", "panel_brand", "inverter_brand"],
     defaultSort: "created_at",
     defaultDir: "desc",
   });
-  const [pageResult, engineers] = await Promise.all([
+  const [pageResult, engineers, brandStats] = await Promise.all([
     ticketsRepository.page(params),
     profilesRepository.serviceEngineers(),
+    // The filters are a convenience: without the figures the list still works.
+    equipmentRepository.brandStats().catch((error: unknown): BrandStat[] => {
+      console.error("[tickets] brand figures unavailable:", error);
+      return [];
+    }),
   ]);
 
   return (
@@ -89,6 +98,51 @@ async function OfficeTickets({ searchParams }: { searchParams: SearchParams }) {
       <TicketsTable
         tickets={pageResult.rows}
         engineers={engineers}
+        brands={{
+          panel: brandsOf(brandStats, "panel"),
+          inverter: brandsOf(brandStats, "inverter"),
+        }}
+        now={nowEpochMs()}
+        server={{
+          total: pageResult.total,
+          page: pageResult.page,
+          pageSize: pageResult.pageSize,
+        }}
+      />
+    </Page>
+  );
+}
+
+/**
+ * A coordinator's view: every ticket on their clients' projects (shared sales
+ * included — the view's access filter), without the charges. They raise
+ * requests; the service desk assigns and runs them.
+ */
+async function CoordinatorTickets({ searchParams }: { searchParams: SearchParams }) {
+  const params = parsePageParams(searchParams, {
+    filterKeys: ["type", "status"],
+    defaultSort: "created_at",
+    defaultDir: "desc",
+  });
+  const pageResult = await ticketsRepository.page(params, { withCharges: false });
+
+  return (
+    <Page>
+      <PageHeader
+        title="Service Tickets"
+        description="Service visits for your clients. Raise a ticket when a client reports a problem — the service desk assigns an engineer and you are told of every update."
+      >
+        <Button asChild>
+          <Link href="/tickets/new">
+            <Plus className="mr-2 h-4 w-4" /> Raise a ticket
+          </Link>
+        </Button>
+      </PageHeader>
+
+      <TicketsTable
+        tickets={pageResult.rows}
+        viewer="coordinator"
+        now={nowEpochMs()}
         server={{
           total: pageResult.total,
           page: pageResult.page,

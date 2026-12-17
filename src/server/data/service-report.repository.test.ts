@@ -55,8 +55,11 @@ const ROW = {
   total: "1850.00",
   created_at: "2026-11-01T04:30:00+00:00",
   updated_at: "2026-11-05T06:00:00+00:00",
-  project: { work_order: { client_name: "Rajesh Babu" } },
-  assignee: { full_name: "Anil Kumar" },
+  project_id: "p1",
+  client_name: "Rajesh Babu",
+  assignee_name: "Anil Kumar",
+  panel_brand: "Demo Panels A",
+  inverter_brand: null,
 } as const;
 
 function calls(name: string) {
@@ -69,7 +72,7 @@ beforeEach(() => {
 });
 
 describe("serviceReportRepository.tickets", () => {
-  it("maps a ticket with its customer and engineer", async () => {
+  it("maps a ticket with its customer, engineer and the plant's brands", async () => {
     db.pages = [{ data: [ROW], error: null }];
     expect(await serviceReportRepository.tickets()).toEqual([
       {
@@ -80,6 +83,9 @@ describe("serviceReportRepository.tickets", () => {
         engineerId: "e-anil",
         engineerName: "Anil Kumar",
         clientName: "Rajesh Babu",
+        projectId: "p1",
+        panelBrand: "Demo Panels A",
+        inverterBrand: null,
         scheduledDate: "2026-11-05",
         serviceDate: "2026-11-05",
         total: 1850,
@@ -87,18 +93,30 @@ describe("serviceReportRepository.tickets", () => {
         updatedAt: ROW.updated_at,
       },
     ]);
-    expect(calls("from")).toEqual([["from", "service_tickets"]]);
+    // The list view: supervisors read every ticket there, not the sales tables.
+    expect(calls("from")).toEqual([["from", "service_tickets_list"]]);
   });
 
-  it("selects only what the report reads, including updated_at and the embeds", async () => {
+  it("selects only what the report reads, with no embeds", async () => {
     await serviceReportRepository.tickets();
     const [[, columns]] = calls("select") as [string, string][];
-    for (const column of ["ticket_type", "status", "assigned_to", "service_date", "updated_at", "total"]) {
+    for (const column of [
+      "ticket_type",
+      "status",
+      "assigned_to",
+      "assignee_name",
+      "service_date",
+      "updated_at",
+      "total",
+      "project_id",
+      "client_name",
+      "panel_brand",
+      "inverter_brand",
+    ]) {
       expect(columns).toContain(column);
     }
-    expect(columns).toContain("client_name");
-    expect(columns).toContain("assignee:profiles!service_tickets_assigned_to_fkey(full_name)");
     expect(columns).not.toContain("*");
+    expect(columns).not.toContain("(");
   });
 
   it("pages through more than 1,000 tickets in a fixed order", async () => {
@@ -150,22 +168,15 @@ describe("serviceReportRepository.tickets", () => {
 });
 
 describe("toTicketFact", () => {
-  it("reads both embed shapes PostgREST may return", () => {
-    const asArrays = toTicketFact({
-      ...ROW,
-      project: [{ work_order: [{ client_name: "Meera Nair" }] }],
-      assignee: [{ full_name: "Vineeth Nair" }],
-    });
-    expect(asArrays).toMatchObject({ clientName: "Meera Nair", engineerName: "Vineeth Nair" });
-  });
-
   it("keeps nulls: no project, nobody assigned, no total", () => {
     expect(
       toTicketFact({
         ...ROW,
         assigned_to: null,
-        project: null,
-        assignee: null,
+        assignee_name: null,
+        project_id: null,
+        client_name: null,
+        panel_brand: null,
         total: null,
         service_date: null,
         scheduled_date: null,
@@ -176,6 +187,9 @@ describe("toTicketFact", () => {
       engineerId: null,
       engineerName: null,
       clientName: null,
+      projectId: null,
+      panelBrand: null,
+      inverterBrand: null,
       scheduledDate: null,
       serviceDate: null,
       total: null,

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { formatCurrency } from "@/lib/format";
 import { ProjectTicketsSection, type ProjectTicket } from "./project-tickets-section";
+
+const NOW = Date.parse("2026-10-05T06:30:00Z");
 
 const TICKETS: ProjectTicket[] = [
   {
@@ -11,7 +13,10 @@ const TICKETS: ProjectTicket[] = [
     ticket_type: "routine_6m",
     status: "completed",
     scheduled_date: "2026-10-02",
+    service_date: "2026-10-02",
     total: 1500,
+    created_at: "2026-10-01T04:30:00Z",
+    closed_at: "2026-10-02T10:30:00Z",
   },
   {
     id: "t2",
@@ -19,13 +24,21 @@ const TICKETS: ProjectTicket[] = [
     ticket_type: "adhoc",
     status: "open",
     scheduled_date: null,
+    service_date: null,
     total: null,
+    // Raised 2 days 2 hours before NOW: past the 24-hour mark.
+    created_at: "2026-10-03T04:30:00Z",
+    closed_at: null,
   },
 ];
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("ProjectTicketsSection — office", () => {
   it("links each ticket, shows what it cost and offers a new one", () => {
-    render(<ProjectTicketsSection projectId="p1" tickets={TICKETS} />);
+    render(<ProjectTicketsSection projectId="p1" tickets={TICKETS} now={NOW} />);
 
     expect(screen.getByText("Service Tickets")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /bss-2610-1001/i })).toHaveAttribute(
@@ -39,32 +52,47 @@ describe("ProjectTicketsSection — office", () => {
     );
   });
 
+  it("shows how long each ticket has been open, or took to close", () => {
+    // In the browser the age follows the device clock, not the server's.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    render(<ProjectTicketsSection projectId="p1" tickets={TICKETS} now={NOW} />);
+    expect(screen.getByText("Closed in 1d 6h")).toBeInTheDocument();
+    expect(screen.getByText("2d 2h")).toBeInTheDocument();
+  });
+
   it("invites the first ticket when there are none", () => {
-    render(<ProjectTicketsSection projectId="p1" tickets={[]} />);
+    render(<ProjectTicketsSection projectId="p1" tickets={[]} now={NOW} />);
     expect(screen.getByText("No service tickets yet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /new ticket/i })).toBeInTheDocument();
   });
 });
 
-describe("ProjectTicketsSection — read-only service history (the sale's coordinators)", () => {
-  it("lists number, type, date and status — with nothing to open, raise or price", () => {
-    render(<ProjectTicketsSection projectId="p1" tickets={TICKETS} readOnly />);
+describe("ProjectTicketsSection — the sale's coordinators", () => {
+  it("opens each ticket and raises a request, with no charges", () => {
+    render(
+      <ProjectTicketsSection projectId="p1" tickets={TICKETS} viewer="coordinator" now={NOW} />,
+    );
 
-    expect(screen.getByText("Service History")).toBeInTheDocument();
-    expect(screen.getByText("BSS-2610-1001")).toBeInTheDocument();
+    expect(screen.getByText("Service Tickets")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /bss-2610-1001/i })).toHaveAttribute(
+      "href",
+      "/tickets/t1",
+    );
     expect(screen.getByText("Completed")).toBeInTheDocument();
     expect(screen.getByText("Open")).toBeInTheDocument();
-
-    // /tickets is closed to coordinators: no links into it, no "New Ticket".
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /new ticket/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /raise a ticket/i })).toHaveAttribute(
+      "href",
+      "/tickets/new?project_id=p1",
+    );
+    expect(screen.queryByRole("link", { name: /new ticket/i })).not.toBeInTheDocument();
     // The service charge is the office's business.
     expect(screen.queryByText(formatCurrency(1500))).not.toBeInTheDocument();
   });
 
-  it("says there have been no visits yet", () => {
-    render(<ProjectTicketsSection projectId="p1" tickets={[]} readOnly />);
-    expect(screen.getByText("No service visits yet")).toBeInTheDocument();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  it("tells them how to ask for a visit when there are none", () => {
+    render(<ProjectTicketsSection projectId="p1" tickets={[]} viewer="coordinator" now={NOW} />);
+    expect(screen.getByText("No service tickets yet")).toBeInTheDocument();
+    expect(screen.getByText(/raise a ticket and the service desk will send an engineer/i)).toBeInTheDocument();
   });
 });
