@@ -740,11 +740,22 @@ describe("the restore recipe in DEPLOY.md", () => {
         .select("id"),
       "progress",
     );
+    // Who handed the documents over is stamped from the office's session; the
+    // restore (no session) must bring the name back, not blank it.
+    must(
+      await (await signedInAs(USERS.admin))
+        .from("projects")
+        .update({ documents_handed_over_on: "2025-03-20", documents_note: "Invoices and warranty" })
+        .eq("id", sale.projectId)
+        .select("id"),
+      "documents handed over",
+    );
 
     await rolledBack(async (db) => {
       const before = await state(db, sale.workOrderId);
       expect((before.members as unknown[]).length).toBe(3);
       expect((before.tickets as unknown[]).length).toBe(2);
+      expect(before.project).toMatchObject({ documents_handed_over_by: USERS.admin.id });
 
       // The office deletes both sales (as Find duplicates does)…
       await db.query("select set_config('request.jwt.claims', $1, true)", [

@@ -1190,6 +1190,13 @@ export type Database = {
           plants: number;
         }[];
       };
+      equipment_brands: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          brand: string;
+          kind: string;
+        }[];
+      };
       feasibility_periods: {
         Args: { p_as_of: string; p_started: string };
         Returns: number;

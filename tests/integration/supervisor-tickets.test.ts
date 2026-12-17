@@ -527,6 +527,22 @@ describe("closed_at", () => {
     });
     expect((await ticketRow(open)).closed_at).toBeNull();
   });
+
+  it("is the last change of a closed ticket restored from before it existed, as the backfill dates it", async () => {
+    // A deletion-log snapshot logged before this release has no closed_at: the
+    // ticket was closed at its last change at the latest, not on the restore day.
+    const restored = await fx.ticket({
+      project_id: rahulOnly.projectId,
+      status: "completed",
+      service_date: "2026-03-02",
+      created_at: "2026-03-01T04:00:00+00:00",
+      updated_at: "2026-03-02T09:00:00+00:00",
+      nature_of_complaint: `${TAG}: restored closed`,
+    });
+    const row = await ticketRow(restored);
+    expect(Date.parse(row.closed_at!)).toBe(Date.parse("2026-03-02T09:00:00+00:00"));
+    expect(Date.parse(row.updated_at)).toBe(Date.parse("2026-03-02T09:00:00+00:00"));
+  });
 });
 
 describe("service_tickets_list", () => {

@@ -379,7 +379,7 @@ create index idx_projects_feasibility_date
 create index idx_projects_cancellation
   on projects (cancellation) where cancellation is not null;
 comment on column projects.stage_entered_at is
-  'When the project entered its current stage (restamped by trigger whenever current_stage changes).';
+  'When the project entered its current stage (restamped by trigger whenever current_stage changes, and when a project is reinstated or un-commissioned).';
 comment on column projects.panel_brand is
   'The plant''s solar panel brand. A solar plant is commissioned with both brands on record (guard_project_commissioning).';
 comment on column projects.inverter_brand is
@@ -1147,8 +1147,9 @@ create trigger t_profiles_guard_role before update on profiles
 -- its status or owner, and may not change its advance (amount, method, date or
 -- reference) or total cost once it has left 'pending' (they feed the money
 -- received and the balance), nor its KSEB feasibility date once one is set (a
--- missing one may still be added). In EVERY context the plan is fixed once the
--- work order has a project.
+-- missing one may still be added). A date they give — new or changed — is
+-- today or earlier (IST): it becomes the project's clock. In EVERY context the
+-- plan is fixed once the work order has a project.
 create or replace function guard_work_order_update()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -1159,6 +1160,12 @@ begin
   end if;
 
   if auth.uid() is not null and not public.is_admin() then
+    if new.feasibility_date > ist_today()
+       and (tg_op = 'INSERT' or new.feasibility_date is distinct from old.feasibility_date) then
+      raise exception 'The KSEB feasibility date cannot be in the future'
+        using errcode = '23514';
+    end if;
+
     if tg_op = 'INSERT' then
       if new.status is distinct from 'pending' then
         raise exception 'A new work order starts as pending; only the office can approve or reject it'
@@ -1674,20 +1681,37 @@ create trigger t_proj_stamp_cancellation
 -- ---- The stage clock, plant brands, documents handover ----------------------
 -- A new project keeps the stage_entered_at it is given (a restore from the
 -- deletion log; otherwise the default, now()) — a snapshot from before this
--- column falls back to started_at. Every change of stage restamps it.
+-- column falls back to started_at. A project set up in the transaction that
+-- created it (the import, approval) is dated by its milestones: the latest
+-- completion before its stage, never earlier than its start. After that,
+-- every change of stage restamps it, and so does coming back into the
+-- pipeline — reinstated, or un-commissioned — so the time spent cancelled or
+-- commissioned is not counted as time in the stage.
 create or replace function stamp_project_stage_entered()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if tg_op = 'INSERT' then
     new.stage_entered_at := coalesce(new.stage_entered_at, new.started_at, now());
-  elsif new.current_stage is distinct from old.current_stage then
+  elsif old.created_at = now() then
+    new.stage_entered_at := greatest(new.started_at, (
+      select max(m.completed_at)
+      from project_milestones m
+      join project_milestones cur
+        on cur.project_id = m.project_id and cur.stage = new.current_stage
+      where m.project_id = new.id
+        and m.status = 'completed'
+        and m.sort_order < cur.sort_order
+    ));
+  elsif new.current_stage is distinct from old.current_stage
+     or (old.cancellation is not null and new.cancellation is null)
+     or (old.is_completed and not new.is_completed) then
     new.stage_entered_at := now();
   end if;
   return new;
 end;
 $$;
 create trigger t_proj_stage_entered
-  before insert or update of current_stage on projects
+  before insert or update of current_stage, cancellation, is_completed on projects
   for each row execute function stamp_project_stage_entered();
 
 -- A solar plant is commissioned with its panel and inverter brands on record.
@@ -1711,14 +1735,57 @@ create trigger t_proj_guard_commissioning
   for each row when (new.is_completed and not old.is_completed)
   execute function guard_project_commissioning();
 
+-- The same rule one step earlier, on the last open milestone, so a commissioning
+-- made in two requests (the milestone, then the project — the previous build)
+-- is refused whole rather than half-saved. The app records the brands before it
+-- writes the milestone. Exempt like the guard above (custom plans, the
+-- transaction that created the project), and cancelled projects, whose
+-- milestones are locked in the app.
+create or replace function guard_milestone_commissioning()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if exists (
+       select 1
+       from projects p
+       join work_orders w on w.id = p.work_order_id
+       where p.id = new.project_id
+         and w.plan_type = 'solar'
+         and not p.is_completed
+         and p.cancellation is null
+         and p.created_at <> now()
+         and (p.panel_brand is null or p.inverter_brand is null)
+     )
+     and not exists (
+       select 1 from project_milestones m
+       where m.project_id = new.project_id
+         and m.id <> new.id
+         and m.status <> 'completed'
+     ) then
+    raise exception 'Record the panel and inverter brands before commissioning'
+      using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+create trigger t_ms_guard_commissioning
+  before update on project_milestones
+  for each row when (new.status = 'completed' and old.status is distinct from 'completed')
+  execute function guard_milestone_commissioning();
+
 -- Who marked the documents handed over comes from the session, never from the
 -- request: stamped when the date changes (cleared with it); otherwise a forged
 -- value is put back, while the FK's ON DELETE SET NULL (a profile deleted)
--- passes untouched.
+-- passes untouched. A server context inserting a project (a restore from the
+-- deletion log) keeps the name it brings while that member still exists.
 create or replace function stamp_project_documents()
 returns trigger language plpgsql as $$
 begin
-  if tg_op = 'INSERT'
+  if tg_op = 'INSERT' and auth.uid() is null then
+    if new.documents_handed_over_on is null
+       or not exists (select 1 from profiles where id = new.documents_handed_over_by) then
+      new.documents_handed_over_by := null;
+    end if;
+  elsif tg_op = 'INSERT'
      or new.documents_handed_over_on is distinct from old.documents_handed_over_on then
     new.documents_handed_over_by := case
       when new.documents_handed_over_on is null then null
@@ -1824,11 +1891,16 @@ begin
 
   -- (e) closed_at: stamped when the status moves into completed or cancelled,
   --     cleared when a closed ticket is reopened, never set by hand. A server
-  --     context may date a ticket it inserts already closed (the seed).
+  --     context may date a ticket it inserts already closed (the seed); a
+  --     restored snapshot from before closed_at existed was closed at its last
+  --     change at the latest (as the backfill dates it).
   if new.status::text not in ('completed', 'cancelled') then
     new.closed_at := null;
   elsif tg_op = 'INSERT' then
-    new.closed_at := case when auth.uid() is null then coalesce(new.closed_at, now()) else now() end;
+    new.closed_at := case
+      when auth.uid() is null then coalesce(new.closed_at, new.updated_at, now())
+      else now()
+    end;
   elsif old.status::text not in ('completed', 'cancelled') then
     new.closed_at := now();
   else
@@ -2264,7 +2336,8 @@ revoke execute on function engineer_tickets() from public, anon;
 grant execute on function engineer_tickets() to authenticated, service_role;
 
 -- Live commissioned plants per panel and inverter brand: the ticket filters,
--- the services report's "Complaints by brand" and the brand suggestions. The
+-- the services report's "Complaints by brand" and the brand suggestions. One
+-- brand typed in two cases is one row, shown in its most common spelling. The
 -- office and supervisors (and server contexts); nobody else.
 create or replace function equipment_brand_stats()
 returns table (kind text, brand text, plants bigint)
@@ -2275,20 +2348,42 @@ begin
       using errcode = '42501';
   end if;
   return query
-    select 'panel'::text, p.panel_brand, count(*)::bigint
+    select 'panel'::text, mode() within group (order by p.panel_brand), count(*)::bigint
     from projects p
     where p.is_completed and p.cancellation is null and p.panel_brand is not null
-    group by p.panel_brand
+    group by lower(p.panel_brand)
     union all
-    select 'inverter'::text, p.inverter_brand, count(*)::bigint
+    select 'inverter'::text, mode() within group (order by p.inverter_brand), count(*)::bigint
     from projects p
     where p.is_completed and p.cancellation is null and p.inverter_brand is not null
-    group by p.inverter_brand
+    group by lower(p.inverter_brand)
     order by 1, 3 desc, 2;
 end;
 $$;
 revoke execute on function equipment_brand_stats() from public, anon;
 grant execute on function equipment_brand_stats() to authenticated, service_role;
+
+-- Every brand on record, whatever the plant's status (in progress, cancelled
+-- or commissioned): what a typed brand is matched against, so one brand keeps
+-- one spelling from its first plant on. The office and supervisors (and server
+-- contexts); nobody else.
+create or replace function equipment_brands()
+returns table (kind text, brand text)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and not can_manage_tickets() then
+    raise exception 'Only the office and supervisors can read the brand figures'
+      using errcode = '42501';
+  end if;
+  return query
+    select 'panel'::text, p.panel_brand from projects p where p.panel_brand is not null
+    union
+    select 'inverter'::text, p.inverter_brand from projects p where p.inverter_brand is not null
+    order by 1, 2;
+end;
+$$;
+revoke execute on function equipment_brands() from public, anon;
+grant execute on function equipment_brands() to authenticated, service_role;
 
 -- The only write path for who shares a sale. Office (or a server context): any
 -- list. The first coordinator of a PENDING work order: add partners only

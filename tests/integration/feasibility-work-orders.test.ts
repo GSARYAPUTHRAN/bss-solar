@@ -10,7 +10,8 @@ import { addDays } from "@/lib/domain/dates";
  *   - the work order captures it with the sale (solar only) and the project's
  *     clock column follows it, both ways, by trigger;
  *   - a coordinator may add a missing one at any time, but only the office
- *     changes one once the sale is approved or rejected;
+ *     changes one once the sale is approved or rejected, and a date a
+ *     coordinator gives is never in the future;
  *   - a sale approved with its feasibility starts at material dispatch, the
  *     three steps before it completed on the feasibility day;
  *   - the list views and the KPIs give the previous build's columns their
@@ -190,6 +191,67 @@ describe("a coordinator and the feasibility date", () => {
         "project",
       ).feasibility_date,
     ).toBe("2026-12-10");
+  });
+
+  it("never gives one in the future — new or changed — while a date already there is left alone", async () => {
+    const MESSAGE = "The KSEB feasibility date cannot be in the future";
+    const today = await istToday();
+    const tomorrow = addDays(today, 1);
+    const rahul = await signedInAs(USERS.rahul);
+
+    // Logging a sale with it.
+    const log = (name: string, date: string) =>
+      rahul
+        .from("work_orders")
+        .insert({
+          coordinator_id: RAHUL,
+          client_name: `${name} ${RUN}`,
+          plant_capacity: "5kW",
+          total_cost: 300000,
+          status: "pending",
+          feasibility_date: date,
+        })
+        .select("id")
+        .single();
+    const future = await log("Future Log", tomorrow);
+    if (future.data) fx.trackWorkOrder(future.data.id);
+    expect(future.error?.code).toBe("23514");
+    expect(future.error?.message).toBe(MESSAGE);
+    const logged = must(await log("Today Log", today), "logged today");
+    fx.trackWorkOrder(logged.id);
+    expect(await workOrderDate(logged.id)).toBe(today);
+
+    // Setting it on a pending sale, and adding a missing one after approval.
+    const pending = await pendingSale("Future Pending");
+    const late = await fx.approvedProject({ workOrder: { client_name: `Future Late ${RUN}` } });
+    for (const id of [pending, late.workOrderId]) {
+      const { error } = await rahulSets(rahul, id, tomorrow);
+      expect(error?.code, id).toBe("23514");
+      expect(error?.message).toBe(MESSAGE);
+      expect(await workOrderDate(id)).toBeNull();
+    }
+    expect(
+      must(
+        await svc.from("projects").select("feasibility_date").eq("id", late.projectId).single(),
+        "project",
+      ).feasibility_date,
+    ).toBeNull();
+    must(await rahulSets(rahul, pending, today), "today is fine");
+
+    // A date the office put there is not the coordinator's to answer for: other
+    // edits go through; changing it to another future day does not.
+    const officeDated = await pendingSale("Office Dated", { feasibility_date: tomorrow });
+    must(
+      await rahul
+        .from("work_orders")
+        .update({ address: "Edited, date untouched" })
+        .eq("id", officeDated)
+        .select("id"),
+      "other edit",
+    );
+    const moved = await rahulSets(rahul, officeDated, addDays(today, 2));
+    expect(moved.error?.code).toBe("23514");
+    expect(await workOrderDate(officeDated)).toBe(tomorrow);
   });
 
   it("cannot change or clear one once the sale is approved or rejected — the office can", async () => {
