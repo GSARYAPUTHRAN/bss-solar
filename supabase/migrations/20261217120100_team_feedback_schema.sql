@@ -21,26 +21,32 @@
 --    column — by three triggers (a new project inherits it; a change on either
 --    side is copied to the other, guarded with IS DISTINCT FROM so they cannot
 --    loop). Once a work order has left 'pending' with a date, only the office
---    changes it. Approving a work order that has the date creates its project
+--    changes it, and a date a coordinator gives is never in the future. The
+--    previous build's expiring-alert claims move to the work-order keys the
+--    alerts now use. Approving a work order that has the date creates its project
 --    with the three pre-feasibility milestones done (dated the feasibility day)
 --    and the plant at material dispatch. A feasibility is valid 30 days and is
 --    never renewed; feasibility_warning_days() = 10 is the expiring window.
 --    feasibility_periods() / feasibility_renewal_fee() stay for the previous
 --    build (deprecated).
 --
--- 4. Projects. stage_entered_at (restamped whenever the stage changes; the
---    kanban's "days in stage"). panel_brand / inverter_brand: a solar plant is
---    commissioned with both on record (23514 otherwise; inserts, custom plans
---    and a project set up in the transaction that created it — the import —
---    are exempt). The invoices & certificates handover: documents_handed_over_on
---    / _by (stamped from the session) / documents_note.
+-- 4. Projects. stage_entered_at (restamped whenever the stage changes, and on
+--    reinstating or un-commissioning; the kanban's "days in stage").
+--    panel_brand / inverter_brand: a solar plant is commissioned with both on
+--    record (23514 otherwise, on the project and on its last open milestone;
+--    inserts, custom plans and a project set up in the transaction that
+--    created it — the import — are exempt). The invoices & certificates
+--    handover: documents_handed_over_on / _by (stamped from the session) /
+--    documents_note.
 --
--- 5. equipment_brand_stats() and ticket_project_options (definer view) for the
---    ticket module; the list views and KPIs follow in 20261217120200.
+-- 5. equipment_brand_stats(), equipment_brands() and ticket_project_options
+--    (definer view) for the ticket module; the list views and KPIs follow in
+--    20261217120200.
 --
 -- Expand-only: the previous build keeps working against this schema until the
 -- code deploys (its own commissioning of a solar plant without brands is
--- refused with the message above). Idempotent; safe to re-run.
+-- refused with the message above, before the last milestone is saved).
+-- Idempotent; safe to re-run.
 -- ============================================================================
 
 begin;
@@ -159,8 +165,10 @@ $$;
 -- ---------------------------------------------------------------------------
 -- closed_at: when a ticket was completed or cancelled. Backfilled once, when
 -- the column is added: a closed ticket was closed at its last change at the
--- latest. The touch and guard triggers stay off for it, so updated_at keeps
--- meaning "last edited" (the reports read it).
+-- latest — and a completed one by the end of its service day (IST), since the
+-- office often fills in the sheet days after the visit (never before the
+-- ticket was raised). The touch and guard triggers stay off for it, so
+-- updated_at keeps meaning "last edited" (the reports read it).
 do $$
 begin
   if not exists (
@@ -173,7 +181,13 @@ begin
       disable trigger t_ticket_updated,
       disable trigger t_ticket_guard;
     update public.service_tickets
-       set closed_at = updated_at
+       set closed_at = case
+         when status::text = 'completed' and service_date is not null then
+           least(updated_at, greatest(
+             created_at,
+             ((service_date + 1)::timestamp at time zone 'Asia/Kolkata') - interval '1 second'))
+         else updated_at
+       end
      where status::text in ('completed', 'cancelled');
     alter table public.service_tickets
       enable trigger t_ticket_updated,
@@ -291,11 +305,16 @@ begin
 
   -- (e) closed_at: stamped when the status moves into completed or cancelled,
   --     cleared when a closed ticket is reopened, never set by hand. A server
-  --     context may date a ticket it inserts already closed (the seed).
+  --     context may date a ticket it inserts already closed (the seed); a
+  --     restored snapshot from before closed_at existed was closed at its last
+  --     change at the latest (as the backfill dates it).
   if new.status::text not in ('completed', 'cancelled') then
     new.closed_at := null;
   elsif tg_op = 'INSERT' then
-    new.closed_at := case when auth.uid() is null then coalesce(new.closed_at, now()) else now() end;
+    new.closed_at := case
+      when auth.uid() is null then coalesce(new.closed_at, new.updated_at, now())
+      else now()
+    end;
   elsif old.status::text not in ('completed', 'cancelled') then
     new.closed_at := now();
   else
@@ -372,7 +391,9 @@ comment on column public.work_orders.feasibility_date is
 
 -- Work-order guard (20261104120100) + the feasibility date locks like the
 -- amounts: once an order has left 'pending' with a date, only the office
--- changes it (a coordinator may still add a missing one).
+-- changes it (a coordinator may still add a missing one). A date a coordinator
+-- gives — new or changed — is today or earlier (IST): it becomes the project's
+-- clock.
 create or replace function public.guard_work_order_update()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -383,6 +404,12 @@ begin
   end if;
 
   if auth.uid() is not null and not public.is_admin() then
+    if new.feasibility_date > ist_today()
+       and (tg_op = 'INSERT' or new.feasibility_date is distinct from old.feasibility_date) then
+      raise exception 'The KSEB feasibility date cannot be in the future'
+        using errcode = '23514';
+    end if;
+
     if tg_op = 'INSERT' then
       if new.status is distinct from 'pending' then
         raise exception 'A new work order starts as pending; only the office can approve or reject it'
@@ -476,6 +503,21 @@ create trigger t_proj_sync_feasibility
   after insert or update of feasibility_date on public.projects
   for each row execute function public.sync_project_feasibility();
 
+-- The expiring alerts are now claimed per work order, not per project
+-- ('feasibility.expiring:<work order>:<deadline>:d<step>'). The previous
+-- build's claims ('feasibility.expiring:<project>:<deadline>:d7' / ':d1') are
+-- carried over to the new keys, so an alert already sent is not sent again
+-- after the deploy. Re-running adds nothing (the primary key).
+insert into public.notification_dedupe (recipient_id, dedupe_key, created_at)
+select d.recipient_id,
+       'feasibility.expiring:' || p.work_order_id
+         || substr(d.dedupe_key, length('feasibility.expiring:' || p.id) + 1),
+       d.created_at
+from public.notification_dedupe d
+join public.projects p on p.id::text = split_part(d.dedupe_key, ':', 2)
+where d.dedupe_key like 'feasibility.expiring:%'
+on conflict (recipient_id, dedupe_key) do nothing;
+
 -- Approval creates the project (20260709120000). A solar sale approved with its
 -- KSEB feasibility already has the steps before it done: they are completed
 -- (dated the feasibility day, 00:00 IST) and the plant starts at material
@@ -537,7 +579,7 @@ begin
 end $$;
 
 comment on column public.projects.stage_entered_at is
-  'When the project entered its current stage (restamped by trigger whenever current_stage changes).';
+  'When the project entered its current stage (restamped by trigger whenever current_stage changes, and when a project is reinstated or un-commissioned).';
 
 alter table public.projects
   add column if not exists panel_brand text,
@@ -576,13 +618,30 @@ comment on column public.projects.documents_handed_over_by is
 
 -- A new project keeps the stage_entered_at it is given (a restore from the
 -- deletion log; otherwise the default, now()) — a snapshot from before this
--- column falls back to started_at. Every change of stage restamps it.
+-- column falls back to started_at. A project set up in the transaction that
+-- created it (the import, approval) is dated like the backfill above: the
+-- latest completion before its stage, never earlier than its start. After
+-- that, every change of stage restamps it, and so does coming back into the
+-- pipeline — reinstated, or un-commissioned — so the time spent cancelled or
+-- commissioned is not counted as time in the stage.
 create or replace function public.stamp_project_stage_entered()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if tg_op = 'INSERT' then
     new.stage_entered_at := coalesce(new.stage_entered_at, new.started_at, now());
-  elsif new.current_stage is distinct from old.current_stage then
+  elsif old.created_at = now() then
+    new.stage_entered_at := greatest(new.started_at, (
+      select max(m.completed_at)
+      from project_milestones m
+      join project_milestones cur
+        on cur.project_id = m.project_id and cur.stage = new.current_stage
+      where m.project_id = new.id
+        and m.status = 'completed'
+        and m.sort_order < cur.sort_order
+    ));
+  elsif new.current_stage is distinct from old.current_stage
+     or (old.cancellation is not null and new.cancellation is null)
+     or (old.is_completed and not new.is_completed) then
     new.stage_entered_at := now();
   end if;
   return new;
@@ -590,7 +649,7 @@ end;
 $$;
 drop trigger if exists t_proj_stage_entered on public.projects;
 create trigger t_proj_stage_entered
-  before insert or update of current_stage on public.projects
+  before insert or update of current_stage, cancellation, is_completed on public.projects
   for each row execute function public.stamp_project_stage_entered();
 
 -- A solar plant is commissioned with its panel and inverter brands on record.
@@ -615,14 +674,59 @@ create trigger t_proj_guard_commissioning
   for each row when (new.is_completed and not old.is_completed)
   execute function public.guard_project_commissioning();
 
+-- The same rule one step earlier, on the last open milestone. The previous
+-- build commissions in two requests — the milestone, then the project — so
+-- without this its milestone would be saved and only the project refused,
+-- leaving every step done on a plant that is not commissioned. The app records
+-- the brands before it writes the milestone. Exempt like the guard above (custom
+-- plans, the transaction that created the project: the import, approval), and
+-- cancelled projects, whose milestones are locked in the app.
+create or replace function public.guard_milestone_commissioning()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if exists (
+       select 1
+       from projects p
+       join work_orders w on w.id = p.work_order_id
+       where p.id = new.project_id
+         and w.plan_type = 'solar'
+         and not p.is_completed
+         and p.cancellation is null
+         and p.created_at <> now()
+         and (p.panel_brand is null or p.inverter_brand is null)
+     )
+     and not exists (
+       select 1 from project_milestones m
+       where m.project_id = new.project_id
+         and m.id <> new.id
+         and m.status <> 'completed'
+     ) then
+    raise exception 'Record the panel and inverter brands before commissioning'
+      using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists t_ms_guard_commissioning on public.project_milestones;
+create trigger t_ms_guard_commissioning
+  before update on public.project_milestones
+  for each row when (new.status = 'completed' and old.status is distinct from 'completed')
+  execute function public.guard_milestone_commissioning();
+
 -- Who marked the documents handed over comes from the session, never from the
 -- request: stamped when the date changes (cleared with it); otherwise a forged
 -- value is put back, while the FK's ON DELETE SET NULL (a profile deleted)
--- passes untouched.
+-- passes untouched. A server context inserting a project (a restore from the
+-- deletion log) keeps the name it brings while that member still exists.
 create or replace function public.stamp_project_documents()
 returns trigger language plpgsql as $$
 begin
-  if tg_op = 'INSERT'
+  if tg_op = 'INSERT' and auth.uid() is null then
+    if new.documents_handed_over_on is null
+       or not exists (select 1 from profiles where id = new.documents_handed_over_by) then
+      new.documents_handed_over_by := null;
+    end if;
+  elsif tg_op = 'INSERT'
      or new.documents_handed_over_on is distinct from old.documents_handed_over_on then
     new.documents_handed_over_by := case
       when new.documents_handed_over_on is null then null
@@ -644,7 +748,8 @@ create trigger t_proj_stamp_documents
 -- 6. The ticket module's reads
 -- ---------------------------------------------------------------------------
 -- Live commissioned plants per panel and inverter brand: the ticket filters,
--- the services report's "Complaints by brand" and the brand suggestions. The
+-- the services report's "Complaints by brand" and the brand suggestions. One
+-- brand typed in two cases is one row, shown in its most common spelling. The
 -- office and supervisors (and server contexts); nobody else.
 create or replace function public.equipment_brand_stats()
 returns table (kind text, brand text, plants bigint)
@@ -655,20 +760,42 @@ begin
       using errcode = '42501';
   end if;
   return query
-    select 'panel'::text, p.panel_brand, count(*)::bigint
+    select 'panel'::text, mode() within group (order by p.panel_brand), count(*)::bigint
     from projects p
     where p.is_completed and p.cancellation is null and p.panel_brand is not null
-    group by p.panel_brand
+    group by lower(p.panel_brand)
     union all
-    select 'inverter'::text, p.inverter_brand, count(*)::bigint
+    select 'inverter'::text, mode() within group (order by p.inverter_brand), count(*)::bigint
     from projects p
     where p.is_completed and p.cancellation is null and p.inverter_brand is not null
-    group by p.inverter_brand
+    group by lower(p.inverter_brand)
     order by 1, 3 desc, 2;
 end;
 $$;
 revoke execute on function public.equipment_brand_stats() from public, anon;
 grant execute on function public.equipment_brand_stats() to authenticated, service_role;
+
+-- Every brand on record, whatever the plant's status (in progress, cancelled
+-- or commissioned): what a typed brand is matched against, so one brand keeps
+-- one spelling from its first plant on. The office and supervisors (and server
+-- contexts); nobody else.
+create or replace function public.equipment_brands()
+returns table (kind text, brand text)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and not can_manage_tickets() then
+    raise exception 'Only the office and supervisors can read the brand figures'
+      using errcode = '42501';
+  end if;
+  return query
+    select 'panel'::text, p.panel_brand from projects p where p.panel_brand is not null
+    union
+    select 'inverter'::text, p.inverter_brand from projects p where p.inverter_brand is not null
+    order by 1, 2;
+end;
+$$;
+revoke execute on function public.equipment_brands() from public, anon;
+grant execute on function public.equipment_brands() to authenticated, service_role;
 
 -- The projects a ticket may be raised for (the ticket form's picker): all of
 -- them for the office and supervisors, a coordinator's own (shared sales
