@@ -3,6 +3,7 @@ import { requireTicketManager } from "@/lib/auth";
 import { profilesRepository, ticketsRepository } from "@/server/data";
 import { Page, PageHeader, FormError } from "@/components/layout";
 import { ServiceTicketForm } from "@/components/service-ticket-form";
+import { isOfficeRole } from "@/lib/domain/role";
 
 export default async function EditTicketPage({
   params,
@@ -12,7 +13,7 @@ export default async function EditTicketPage({
   searchParams: Promise<{ error?: string }>;
 }) {
   // The service desk: the office and supervisors.
-  await requireTicketManager();
+  const profile = await requireTicketManager();
   const { id } = await params;
   const { error } = await searchParams;
 
@@ -32,7 +33,11 @@ export default async function EditTicketPage({
 
       <FormError message={error} />
 
-      <ServiceTicketForm ticket={ticket} engineers={engineers} />
+      <ServiceTicketForm
+        ticket={ticket}
+        engineers={engineers}
+        canAddEngineer={isOfficeRole(profile.role)}
+      />
     </Page>
   );
 }
