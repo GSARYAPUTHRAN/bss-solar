@@ -284,8 +284,8 @@ test.describe("team members", () => {
     await page.getByLabel(/^email/i).fill(member.email);
     await page.getByLabel(/^password/i).fill(PASSWORD);
     if (member.role) {
-      await page.getByRole("combobox", { name: /^role/i }).click();
-      await page.getByRole("option", { name: exactly(member.role) }).click();
+      // Roles are a checkbox group; ticking Admin leaves it on its own.
+      await page.getByRole("checkbox", { name: exactly(member.role) }).check();
     }
     await page.getByRole("button", { name: /add member/i }).click();
     await expectFlash(page, /team member added/i);
