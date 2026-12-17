@@ -764,6 +764,27 @@ describe("documents ready — a payment that settles a commissioned plant", () =
     expect(notify).toHaveBeenCalledWith(READY);
   });
 
+  it("and deleting a mistaken refund that kept the balance owing", async () => {
+    const refund = stored({ id: "pay-r", amount: 5000, purpose: "refund", paid_on: "2026-09-26" });
+    payments.listForWorkOrder.mockResolvedValue([
+      STAGE_1,
+      stored({ id: "pay-2", amount: 95000, paid_on: "2026-09-25" }),
+      refund,
+    ]);
+    payments.byId.mockResolvedValue(refund);
+    await expect(deletePayment(form({ id: "pay-r", work_order_id: "wo-1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/proj-1\?flash=Payment%20deleted\./,
+    );
+    expect(notify).toHaveBeenCalledWith(READY);
+  });
+
+  it("a delete that leaves money due says nothing", async () => {
+    await expect(deletePayment(form({ id: "pay-1", work_order_id: "wo-1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/proj-1\?flash=Payment%20deleted\./,
+    );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it("says nothing while money is still due", async () => {
     await recordPayment(null, form({ ...ENTRY, amount: "45000", work_order_id: "wo-1" }));
     expect(notify).toHaveBeenCalledTimes(1);

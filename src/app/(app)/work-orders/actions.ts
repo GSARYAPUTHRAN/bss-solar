@@ -17,6 +17,7 @@ import { text } from "@/server/form";
 import { readCoordinatorIds } from "@/server/forms/coordinators";
 import { checkContractTerms } from "@/server/forms/payment";
 import { parseWorkOrderForm } from "@/server/forms/work-order";
+import { announceSettledContract } from "@/server/documents-ready";
 import { notify } from "@/server/notifications";
 import { todayISO } from "@/lib/format";
 import { withFlash } from "@/lib/flash";
@@ -252,6 +253,10 @@ export async function updateWorkOrder(formData: FormData) {
 
   const { error } = await workOrdersRepository.update(id, parsed.data);
   if (error) redirect(withError(editPath, error));
+
+  // New terms can settle a commissioned plant (a lower total, a larger advance):
+  // its invoices and certificates are then due.
+  announceSettledContract(profile.id, contract, terms.data.balanceAfter);
 
   // The office approves on these details, so it hears about field edits — and
   // so do the sale's other coordinators.
