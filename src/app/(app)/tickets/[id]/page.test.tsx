@@ -55,6 +55,16 @@ function job(status: TicketStatus): EngineerTicketRow {
     plant_capacity: "3kW",
     consumer_number: null,
     kseb_section: null,
+    panel_brand: null,
+    inverter_brand: null,
+    commissioned_on: null,
+    plan_type: "solar",
+    site_kind: "project",
+    service_plant_id: null,
+    location_url: null,
+    consumer_key: null,
+    client_phone_digits: "9847011111",
+    installer: "BSS",
   };
 }
 

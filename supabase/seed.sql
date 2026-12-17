@@ -43,6 +43,19 @@
 --   scheduled ticket BSS-2606-1005 on Deepa Pillai's plant (Arun's client).
 --   Everyone else holds the one role they work in.
 --
+-- Service-only plants (2026-12-18): plants BSS services but did not install.
+--   Babu Raj (Pattom)     -> consumer no. typed with spaces and a dash
+--                            ("11456 7890-1234"), another installer, brands on
+--                            record; a completed visit (Anil) and an open
+--                            complaint nobody has been sent to yet.
+--   Mohammed Rafi (Kannur) -> phone only, a Google Maps pin, installed by BSS
+--                            before the app, NO brands on record yet; a
+--                            completed visit (Vineeth) and a scheduled one for
+--                            Anil (who can add the missing brands).
+--   Sathyan Nambiar's BSS plant has two past visits (Vineeth, then Anil), so a
+--   ticket there shows its previous visits.
+--   Anand Kumar's and George Varghese's sales carry a map pin (location_url).
+--
 -- NOTE: For local development only. Never run this against production.
 -- ============================================================================
 
@@ -61,6 +74,8 @@
 -- work orders 15..18 / projects 10..13: the 2026-10-22 additions (see below);
 -- work orders 19..20 / projects 14..15: the 2026-11-04 additions;
 -- work order 21 / project 16 / ticket 5: the 2026-12-18 additions (Faisal).
+-- service-only plants 1..2 (40000000-…) / tickets 6..11: the 2026-12-18
+-- service additions.
 
 -- ---------- Auth users ----------
 insert into auth.users (
@@ -367,6 +382,12 @@ update public.work_orders set
 update public.work_orders set
   consumer_number = '1156789033333', kseb_section = 'Angamaly',
   financing_type = 'self'
+  where id = '10000000-0000-0000-0000-000000000009';
+
+-- A Google Maps pin for two sites (the engineer's "Open location").
+update public.work_orders set location_url = 'https://maps.google.com/?q=9.9673,76.3183'
+  where id = '10000000-0000-0000-0000-000000000001';
+update public.work_orders set location_url = 'https://maps.google.com/?q=10.1960,76.3860'
   where id = '10000000-0000-0000-0000-000000000009';
 
 -- ---------- Payments ledger (collections after the booking advance) ----------
@@ -781,6 +802,26 @@ select set_config('request.jwt.claim.sub', '', false);
 update public.profiles set role = 'coordinator'
   where id = '00000000-0000-0000-0000-000000000010';
 
+-- ---------- Service-only plants ----------
+-- Plants BSS services but did not install. Recorded by the desk (the stamp
+-- comes from the session, so a server context keeps the name it gives).
+insert into public.service_plants (
+  id, client_name, client_phone, address, location_url, consumer_number,
+  kseb_section, plant_capacity, panel_brand, inverter_brand, installer,
+  installed_on, notes, created_by, created_at, updated_at
+) values
+  ('40000000-0000-0000-0000-000000000001', 'Babu Raj', '+91 94470 31313',
+   'TC 12/345, Pattom, Thiruvananthapuram, Kerala', null, '11456 7890-1234',
+   'Pattom', '3kW', 'Demo Panels C', 'Demo Inverters X', 'SunTech Installers',
+   current_date - 700, 'Terrace on the second floor; the stairs are behind the gate.',
+   '00000000-0000-0000-0000-000000000009', now() - interval '40 days', now() - interval '40 days'),
+  ('40000000-0000-0000-0000-000000000002', 'Mohammed Rafi', '+91 94470 42424',
+   'Near the Juma Masjid, Thalassery Road, Kannur, Kerala',
+   'https://maps.google.com/?q=11.8745,75.3704', null,
+   'Thalassery', '5kW', null, null, 'BSS',
+   null, null,
+   '00000000-0000-0000-0000-000000000001', now() - interval '60 days', now() - interval '60 days');
+
 -- ---------- Service Tickets ----------
 insert into public.service_tickets (
   id, project_id, ticket_no, ticket_type, status, assigned_to,
@@ -880,6 +921,79 @@ insert into public.service_tickets (
     0, 0, 0, 0,
     '00000000-0000-0000-0000-000000000001'
   );
+
+-- Service-only plants' tickets and two past visits to Sathyan Nambiar's BSS
+-- plant (P15, Priya's client), so their pages show previous visits.
+insert into public.service_tickets (
+  id, project_id, service_plant_id, ticket_no, ticket_type, status, assigned_to,
+  scheduled_date, service_date,
+  sys_capacity, sys_make, sys_model, sys_serial_no, spv_make,
+  nature_of_complaint, defects_found, action_taken,
+  service_charge, cost_of_spares, amc_charge, total,
+  created_by, created_at, updated_at, closed_at
+) values
+  -- Babu Raj: visited 20 days ago; a new complaint, not yet given to anyone.
+  ('30000000-0000-0000-0000-000000000006', null, '40000000-0000-0000-0000-000000000001',
+   'BSS-2606-1006', 'adhoc', 'completed', '00000000-0000-0000-0000-000000000007',
+   current_date - 20, current_date - 20,
+   '3kW', 'Demo Inverters X', 'DX-3000', 'SN-DX3K-0042', 'Demo Panels C',
+   'Inverter shuts down every afternoon',
+   'Inverter overheating: its cooling fan was jammed with dust',
+   'Cleaned and freed the fan; advised a shade over the inverter',
+   800, 0, 0, 800,
+   '00000000-0000-0000-0000-000000000009',
+   now() - interval '22 days', now() - interval '20 days', now() - interval '20 days'),
+  ('30000000-0000-0000-0000-000000000007', null, '40000000-0000-0000-0000-000000000001',
+   'BSS-2606-1007', 'adhoc', 'open', null,
+   null, null,
+   null, null, null, null, null,
+   'Generation has dropped by half since last week',
+   null, null,
+   0, 0, 0, 0,
+   '00000000-0000-0000-0000-000000000009',
+   now() - interval '1 day', now() - interval '1 day', null),
+  -- Mohammed Rafi: cleaned 45 days ago; Anil goes next (the brands are not on
+  -- record yet — he can add them).
+  ('30000000-0000-0000-0000-000000000008', null, '40000000-0000-0000-0000-000000000002',
+   'BSS-2606-1008', 'adhoc', 'completed', '00000000-0000-0000-0000-000000000008',
+   current_date - 45, current_date - 45,
+   '5kW', 'Demo Inverters Y', 'DY-5000', 'SN-DY5K-0107', null,
+   'Low output; the panels have not been cleaned for a year',
+   'Heavy bird droppings on the panels; one MC4 connector melted',
+   'Cleaned the panels and replaced the MC4 connector',
+   1200, 150, 0, 1350,
+   '00000000-0000-0000-0000-000000000001',
+   now() - interval '47 days', now() - interval '45 days', now() - interval '45 days'),
+  ('30000000-0000-0000-0000-000000000009', null, '40000000-0000-0000-0000-000000000002',
+   'BSS-2606-1009', 'adhoc', 'scheduled', '00000000-0000-0000-0000-000000000007',
+   current_date + 2, null,
+   null, null, null, null, null,
+   'Inverter shows "Grid fault" in the mornings',
+   null, null,
+   0, 0, 0, 0,
+   '00000000-0000-0000-0000-000000000009',
+   now() - interval '2 days', now() - interval '2 days', null),
+  -- Sathyan Nambiar (BSS, commissioned 60 days ago): two visits since.
+  ('30000000-0000-0000-0000-000000000010', '20000000-0000-0000-0000-000000000015', null,
+   'BSS-2606-1010', 'routine_6m', 'completed', '00000000-0000-0000-0000-000000000008',
+   current_date - 50, current_date - 50,
+   '3kW', 'Demo Inverters Y', 'DY-3000', 'SN-DY3K-0311', 'Demo Panels A',
+   'First check after commissioning',
+   'None',
+   'All readings normal; panels cleaned',
+   0, 0, 0, 0,
+   '00000000-0000-0000-0000-000000000001',
+   now() - interval '52 days', now() - interval '50 days', now() - interval '50 days'),
+  ('30000000-0000-0000-0000-000000000011', '20000000-0000-0000-0000-000000000015', null,
+   'BSS-2606-1011', 'adhoc', 'completed', '00000000-0000-0000-0000-000000000007',
+   current_date - 15, current_date - 15,
+   '3kW', 'Demo Inverters Y', 'DY-3000', 'SN-DY3K-0311', 'Demo Panels A',
+   'Export on the meter is lower than the generation',
+   'Loose AC terminal at the ACDB',
+   'Re-terminated and tightened the AC terminals',
+   500, 0, 0, 500,
+   '00000000-0000-0000-0000-000000000009',
+   now() - interval '17 days', now() - interval '15 days', now() - interval '15 days');
 
 -- ---------- Notifications (demo inbox) ----------
 insert into public.notifications (recipient_id, type, title, body, link, created_at) values

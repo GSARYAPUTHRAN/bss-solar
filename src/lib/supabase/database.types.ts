@@ -568,6 +568,72 @@ export type Database = {
           },
         ];
       };
+      service_plants: {
+        Row: {
+          address: string | null;
+          client_name: string;
+          client_phone: string | null;
+          consumer_number: string | null;
+          created_at: string;
+          created_by: string | null;
+          id: string;
+          installed_on: string | null;
+          installer: string | null;
+          inverter_brand: string | null;
+          kseb_section: string | null;
+          location_url: string | null;
+          notes: string | null;
+          panel_brand: string | null;
+          plant_capacity: string | null;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          address?: string | null;
+          client_name: string;
+          client_phone?: string | null;
+          consumer_number?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          installed_on?: string | null;
+          installer?: string | null;
+          inverter_brand?: string | null;
+          kseb_section?: string | null;
+          location_url?: string | null;
+          notes?: string | null;
+          panel_brand?: string | null;
+          plant_capacity?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          address?: string | null;
+          client_name?: string;
+          client_phone?: string | null;
+          consumer_number?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          installed_on?: string | null;
+          installer?: string | null;
+          inverter_brand?: string | null;
+          kseb_section?: string | null;
+          location_url?: string | null;
+          notes?: string | null;
+          panel_brand?: string | null;
+          plant_capacity?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "service_plants_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       service_tickets: {
         Row: {
           action_taken: string | null;
@@ -593,6 +659,7 @@ export type Database = {
           scheduled_date: string | null;
           service_charge: number | null;
           service_date: string | null;
+          service_plant_id: string | null;
           spv_make: string | null;
           spv_module_capacity: string | null;
           spv_no_of_strings: number | null;
@@ -636,6 +703,7 @@ export type Database = {
           scheduled_date?: string | null;
           service_charge?: number | null;
           service_date?: string | null;
+          service_plant_id?: string | null;
           spv_make?: string | null;
           spv_module_capacity?: string | null;
           spv_no_of_strings?: number | null;
@@ -678,6 +746,7 @@ export type Database = {
           scheduled_date?: string | null;
           service_charge?: number | null;
           service_date?: string | null;
+          service_plant_id?: string | null;
           spv_make?: string | null;
           spv_module_capacity?: string | null;
           spv_no_of_strings?: number | null;
@@ -738,6 +807,20 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: "work_orders_list";
             referencedColumns: ["project_id"];
+          },
+          {
+            foreignKeyName: "service_tickets_service_plant_id_fkey";
+            columns: ["service_plant_id"];
+            isOneToOne: false;
+            referencedRelation: "service_plants";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_tickets_service_plant_id_fkey";
+            columns: ["service_plant_id"];
+            isOneToOne: false;
+            referencedRelation: "service_plants_list";
+            referencedColumns: ["id"];
           },
         ];
       };
@@ -812,6 +895,7 @@ export type Database = {
           id: string;
           kseb_section: string | null;
           loan_bank_name: string | null;
+          location_url: string | null;
           notes: string | null;
           order_date: string;
           plan_type: Database["public"]["Enums"]["plan_type"];
@@ -838,6 +922,7 @@ export type Database = {
           id?: string;
           kseb_section?: string | null;
           loan_bank_name?: string | null;
+          location_url?: string | null;
           notes?: string | null;
           order_date?: string;
           plan_type?: Database["public"]["Enums"]["plan_type"];
@@ -863,6 +948,7 @@ export type Database = {
           id?: string;
           kseb_section?: string | null;
           loan_bank_name?: string | null;
+          location_url?: string | null;
           notes?: string | null;
           order_date?: string;
           plan_type?: Database["public"]["Enums"]["plan_type"];
@@ -897,7 +983,9 @@ export type Database = {
           cancelled_on: string | null;
           client_name: string | null;
           client_phone: string | null;
+          client_phone_digits: string | null;
           completed_at: string | null;
+          consumer_key: string | null;
           consumer_number: string | null;
           coordinator_id: string | null;
           coordinator_ids: string[] | null;
@@ -934,6 +1022,7 @@ export type Database = {
           kseb_section: string | null;
           last_payment_on: string | null;
           loan_bank_name: string | null;
+          location_url: string | null;
           milestones_done: number | null;
           milestones_total: number | null;
           panel_brand: string | null;
@@ -975,6 +1064,43 @@ export type Database = {
           },
         ];
       };
+      service_plants_list: {
+        Row: {
+          address: string | null;
+          client_name: string | null;
+          client_phone: string | null;
+          client_phone_digits: string | null;
+          consumer_key: string | null;
+          consumer_number: string | null;
+          created_at: string | null;
+          created_by: string | null;
+          id: string | null;
+          installed_on: string | null;
+          installer: string | null;
+          inverter_brand: string | null;
+          kseb_section: string | null;
+          last_ticket_at: string | null;
+          last_visit_on: string | null;
+          location_url: string | null;
+          notes: string | null;
+          open_ticket_no: string | null;
+          open_tickets: number | null;
+          panel_brand: string | null;
+          plant_capacity: string | null;
+          tickets_total: number | null;
+          updated_at: string | null;
+        };
+        ComputedFields: never;
+        Relationships: [
+          {
+            foreignKeyName: "service_plants_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       service_tickets_list: {
         Row: {
           address: string | null;
@@ -982,19 +1108,27 @@ export type Database = {
           assignee_name: string | null;
           client_name: string | null;
           client_phone: string | null;
+          client_phone_digits: string | null;
           closed_at: string | null;
+          commissioned_on: string | null;
+          consumer_key: string | null;
           consumer_number: string | null;
           created_at: string | null;
           created_by: string | null;
           created_by_name: string | null;
           id: string | null;
+          installer: string | null;
           inverter_brand: string | null;
           kseb_section: string | null;
+          location_url: string | null;
           panel_brand: string | null;
+          plan_type: Database["public"]["Enums"]["plan_type"] | null;
           plant_capacity: string | null;
           project_id: string | null;
           scheduled_date: string | null;
           service_date: string | null;
+          service_plant_id: string | null;
+          site_kind: string | null;
           status: Database["public"]["Enums"]["ticket_status"] | null;
           ticket_no: string | null;
           ticket_type: Database["public"]["Enums"]["ticket_type"] | null;
@@ -1045,6 +1179,20 @@ export type Database = {
             referencedRelation: "work_orders_list";
             referencedColumns: ["project_id"];
           },
+          {
+            foreignKeyName: "service_tickets_service_plant_id_fkey";
+            columns: ["service_plant_id"];
+            isOneToOne: false;
+            referencedRelation: "service_plants";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_tickets_service_plant_id_fkey";
+            columns: ["service_plant_id"];
+            isOneToOne: false;
+            referencedRelation: "service_plants_list";
+            referencedColumns: ["id"];
+          },
         ];
       };
       ticket_project_options: {
@@ -1062,6 +1210,28 @@ export type Database = {
         ComputedFields: never;
         Relationships: [];
       };
+      ticket_site_options: {
+        Row: {
+          address: string | null;
+          cancellation:
+            | Database["public"]["Enums"]["project_cancellation"]
+            | null;
+          client_name: string | null;
+          client_phone: string | null;
+          client_phone_digits: string | null;
+          consumer_key: string | null;
+          consumer_number: string | null;
+          id: string | null;
+          is_completed: boolean | null;
+          kind: string | null;
+          kseb_section: string | null;
+          open_ticket_no: string | null;
+          open_tickets: number | null;
+          plant_capacity: string | null;
+        };
+        ComputedFields: never;
+        Relationships: [];
+      };
       work_orders_list: {
         Row: {
           address: string | null;
@@ -1074,6 +1244,8 @@ export type Database = {
           cancelled_on: string | null;
           client_name: string | null;
           client_phone: string | null;
+          client_phone_digits: string | null;
+          consumer_key: string | null;
           consumer_number: string | null;
           coordinator_id: string | null;
           coordinator_ids: string[] | null;
@@ -1091,6 +1263,7 @@ export type Database = {
           kseb_section: string | null;
           last_payment_on: string | null;
           loan_bank_name: string | null;
+          location_url: string | null;
           notes: string | null;
           order_date: string | null;
           payment_count: number | null;
@@ -1136,6 +1309,7 @@ export type Database = {
         Args: { p_roles: Database["public"]["Enums"]["user_role"][] };
         Returns: Database["public"]["Enums"]["user_role"][];
       };
+      consumer_key: { Args: { p_number: string }; Returns: string };
       coordinator_directory: {
         Args: Record<PropertyKey, never>;
         Returns: {
@@ -1173,21 +1347,32 @@ export type Database = {
         Returns: undefined;
       };
       delete_work_orders: { Args: { p_ids: string[] }; Returns: string[] };
+      digits_only: { Args: { p_value: string }; Returns: string };
       engineer_tickets: {
         Args: Record<PropertyKey, never>;
         Returns: {
           address: string;
           client_name: string;
           client_phone: string;
+          client_phone_digits: string;
+          commissioned_on: string;
+          consumer_key: string;
           consumer_number: string;
           created_at: string;
           id: string;
+          installer: string;
+          inverter_brand: string;
           kseb_section: string;
+          location_url: string;
           nature_of_complaint: string;
+          panel_brand: string;
+          plan_type: Database["public"]["Enums"]["plan_type"];
           plant_capacity: string;
           project_id: string;
           scheduled_date: string;
           service_date: string;
+          service_plant_id: string;
+          site_kind: string;
           status: Database["public"]["Enums"]["ticket_status"];
           ticket_no: string;
           ticket_type: Database["public"]["Enums"]["ticket_type"];
@@ -1223,6 +1408,13 @@ export type Database = {
       feasibility_warning_days: {
         Args: Record<PropertyKey, never>;
         Returns: number;
+      };
+      fill_site_equipment: {
+        Args: { p_inverter?: string; p_panel?: string; p_ticket_id: string };
+        Returns: {
+          inverter_brand: string;
+          panel_brand: string;
+        }[];
       };
       first_coordinator: { Args: { p_work_order_id: string }; Returns: string };
       import_projects: {
@@ -1311,6 +1503,27 @@ export type Database = {
       switch_role: {
         Args: { p_role: Database["public"]["Enums"]["user_role"] };
         Returns: undefined;
+      };
+      ticket_site_history: {
+        Args: { p_ticket_id: string };
+        Returns: {
+          action_taken: string;
+          closed_at: string;
+          created_at: string;
+          defects_found: string;
+          engineer_name: string;
+          id: string;
+          nature_of_complaint: string;
+          scheduled_date: string;
+          service_date: string;
+          spv_make: string;
+          status: Database["public"]["Enums"]["ticket_status"];
+          sys_make: string;
+          sys_model: string;
+          sys_serial_no: string;
+          ticket_no: string;
+          ticket_type: Database["public"]["Enums"]["ticket_type"];
+        }[];
       };
       unregister_push_subscription: {
         Args: { p_endpoint: string };

@@ -32,6 +32,8 @@ const BUSINESS_TABLES = [
   "work_order_coordinators",
   "payments",
   "service_tickets",
+  // Service-only plants, after the tickets that name them (on delete restrict).
+  "service_plants",
   "project_milestones",
   "projects",
   "work_orders",
@@ -162,6 +164,8 @@ describe("reset-business-data.sql", () => {
       expect(before.work_order_coordinators).toBeGreaterThanOrEqual(before.work_orders);
       expect(before.coordinator_incentives).toBe(before.work_order_coordinators);
       expect(before.coordinator_incentive_payments).toBeGreaterThan(0);
+      // Service-only plants go after the tickets that name them.
+      expect(before.service_plants).toBeGreaterThan(0);
       await addPushSubscription(USERS.admin.id, "https://push.test/kept-admin-device");
       await addPushSubscription(USERS.rahul.id, "https://push.test/removed-coordinator-device");
 

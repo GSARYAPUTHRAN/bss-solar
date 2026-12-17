@@ -384,7 +384,29 @@ export interface EngineerTicketRow {
   plant_capacity: string | null;
   consumer_number: string | null;
   kseb_section: string | null;
+  // 2026-12-18 — the site is a BSS project or a service-only plant; the site
+  // columns above fall back to the plant's.
+  panel_brand: string | null;
+  inverter_brand: string | null;
+  /** A BSS project: the day it was commissioned (IST); a plant: when it was installed. */
+  commissioned_on: string | null;
+  /** A BSS project's plan; null for a service-only plant. */
+  plan_type: PlanType | null;
+  /** Null for a ticket with no site. */
+  site_kind: TicketSiteKind | null;
+  service_plant_id: string | null;
+  /** An optional Google Maps link to the site. */
+  location_url: string | null;
+  /** The consumer number as it is compared (`consumer_key()`). */
+  consumer_key: string | null;
+  /** Every digit of the phone field (`digits_only()`). */
+  client_phone_digits: string | null;
+  /** "BSS" for a BSS project (or a plant BSS installed before the app), else the installer's name. */
+  installer: string | null;
 }
+
+/** What a ticket's site is: a BSS project or a plant BSS services but did not install. */
+export type TicketSiteKind = "project" | "service_plant";
 
 export interface ProjectListRow extends LedgerAggregates {
   id: string;

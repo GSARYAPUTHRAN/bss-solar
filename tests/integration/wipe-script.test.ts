@@ -33,6 +33,8 @@ const BUSINESS_TABLES = [
   "work_order_coordinators",
   "payments",
   "service_tickets",
+  // Service-only plants, after the tickets that name them (on delete restrict).
+  "service_plants",
   "project_milestones",
   "projects",
   "work_orders",
@@ -200,6 +202,8 @@ describe("wipe-business-data.sql", () => {
       expect(before.coordinator_incentive_payments).toBeGreaterThan(0);
       expect(before.notification_dedupe).toBeGreaterThan(0);
       expect(before.push_subscriptions).toBeGreaterThanOrEqual(2);
+      // Service-only plants go after the tickets that name them.
+      expect(before.service_plants).toBeGreaterThan(0);
 
       const { rows: accountsBefore } = await client.query(
         `select u.id, u.email, p.role::text, p.full_name, p.phone

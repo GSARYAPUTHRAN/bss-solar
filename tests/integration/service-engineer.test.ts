@@ -46,6 +46,18 @@ const ENGINEER_TICKET_COLUMNS = Object.keys({
   plant_capacity: true,
   consumer_number: true,
   kseb_section: true,
+  // 2026-12-18: the site's brands, age, plan, kind, map pin, search keys and
+  // installer — a BSS project's or a service-only plant's.
+  panel_brand: true,
+  inverter_brand: true,
+  commissioned_on: true,
+  plan_type: true,
+  site_kind: true,
+  service_plant_id: true,
+  location_url: true,
+  consumer_key: true,
+  client_phone_digits: true,
+  installer: true,
 } satisfies Record<keyof EngineerTicketRow, true>).sort();
 
 /** Marks every row this run creates, so a regressed guard cannot leak one. */
@@ -143,6 +155,17 @@ describe("a service engineer reading their worklist", () => {
       plant_capacity: "3kW",
       consumer_number: "1156789012345",
       kseb_section: "Vytilla",
+      // 2026-12-18: a BSS project in progress, with its map pin.
+      site_kind: "project",
+      service_plant_id: null,
+      plan_type: "solar",
+      installer: "BSS",
+      commissioned_on: null,
+      panel_brand: null,
+      inverter_brand: null,
+      location_url: "https://maps.google.com/?q=9.9673,76.3183",
+      consumer_key: "1156789012345",
+      client_phone_digits: "919847011111",
     });
   });
 
@@ -162,8 +185,9 @@ describe("a service engineer reading their worklist", () => {
     expect(site).toMatchObject({
       client_name: `Custom Site ${RUN}`,
       plant_capacity: "Inverter + panel",
+      plan_type: "custom",
     });
-    // The shape is unchanged: no plan, kW or money rides along.
+    // The shape is the pinned one: no kW or money rides along.
     expect(Object.keys(site!).sort()).toEqual(ENGINEER_TICKET_COLUMNS);
   });
 
