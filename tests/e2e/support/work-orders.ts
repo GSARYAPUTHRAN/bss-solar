@@ -7,6 +7,22 @@ export function istDaysAgo(days: number): string {
   );
 }
 
+/** Whole days from one calendar date to another (both YYYY-MM-DD). */
+export function daysBetween(from: string, to: string): number {
+  return Math.round(
+    (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000,
+  );
+}
+
+/**
+ * Today's IST date as a page may show it (YYYY-MM-DD): the server works it out
+ * when it draws the page, so a page drawn just before midnight IST and read
+ * just after it still shows yesterday. Matches either.
+ */
+export function istTodayAsShown(): RegExp {
+  return new RegExp(`^(${istDaysAgo(0)}|${istDaysAgo(1)})$`);
+}
+
 /** An ISO date (YYYY-MM-DD) as the app prints it (formatDate: "09 Dec 2026", India time). */
 export function displayDate(isoDate: string): string {
   return new Intl.DateTimeFormat("en-IN", {
@@ -27,10 +43,16 @@ export function displayDate(isoDate: string): string {
  */
 export const DEFAULT_FEASIBILITY_DAYS_AGO = 5;
 
-/** Fill the work order form's "KSEB feasibility date" (a solar sale needs one). */
+/**
+ * Fill the work order form's "KSEB feasibility date" (a solar sale needs one):
+ * a number of days before today, or a fixed ISO date (YYYY-MM-DD) — a spec that
+ * asserts on the date later passes the one it worked out once, so a run across
+ * midnight IST does not log one date and expect another.
+ */
 export async function fillFeasibilityDate(
   page: Page,
-  daysAgo: number = DEFAULT_FEASIBILITY_DAYS_AGO,
+  daysAgoOrDate: number | string = DEFAULT_FEASIBILITY_DAYS_AGO,
 ): Promise<void> {
-  await page.getByLabel(/kseb feasibility date/i).fill(istDaysAgo(daysAgo));
+  const date = typeof daysAgoOrDate === "string" ? daysAgoOrDate : istDaysAgo(daysAgoOrDate);
+  await page.getByLabel(/kseb feasibility date/i).fill(date);
 }

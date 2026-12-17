@@ -1,7 +1,13 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { ACCOUNTS, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
-import { displayDate, fillFeasibilityDate, istDaysAgo } from "./support/work-orders";
+import {
+  daysBetween,
+  displayDate,
+  fillFeasibilityDate,
+  istDaysAgo,
+  istTodayAsShown,
+} from "./support/work-orders";
 
 /**
  * One solar sale from the work order to the customer's documents, the way the
@@ -17,7 +23,9 @@ import { displayDate, fillFeasibilityDate, istDaysAgo } from "./support/work-ord
  *     office is offered a ready-written WhatsApp message for the customer.
  *
  * The tests run in order on one sale the file logs itself (unique to the run),
- * so it needs no fresh database.
+ * so it needs no fresh database. Everything that counts days is worked out when
+ * it is checked, and allows for a page drawn just before midnight IST, so a run
+ * across midnight still passes.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -28,10 +36,21 @@ const PHONE = "+91 98470 12345";
 const WHATSAPP_NUMBER = "919847012345";
 const PANEL = `E2E Panels ${STAMP}`;
 const INVERTER = `E2E Inverters ${STAMP}`;
-/** Eight days ago: 22 of KSEB's 30 days left. */
-const FEASIBILITY_DAYS_AGO = 8;
-const FEASIBILITY_DATE = istDaysAgo(FEASIBILITY_DAYS_AGO);
-const VALID_BADGE = "Feasibility valid · 22 days left";
+/** Eight days before the run (fixed once): 22 of KSEB's 30 days left on the day. */
+const FEASIBILITY_DATE = istDaysAgo(8);
+
+/**
+ * The countdown badge as a page may show it now: the days left to the deadline
+ * today, or one more on a page drawn before midnight IST.
+ */
+function validBadge(): RegExp {
+  const left = 30 - daysBetween(FEASIBILITY_DATE, istDaysAgo(0));
+  return new RegExp(`Feasibility valid · (${left}|${left + 1}) days left`);
+}
+
+/** A project that entered its stage today — or yesterday, when midnight IST came between. */
+const STAGE_NOTE_TODAY = /In this stage (since today|for 1 day)/;
+const STAGE_CHIP_TODAY = /^(In stage since today|1 day in stage)$/;
 
 /** Shared between the steps: where the sale and its project live. */
 const sale = { workOrder: "", project: "" };
@@ -74,20 +93,20 @@ test("a solar sale needs its KSEB feasibility date, and the order counts down fr
   // Required for a solar plant, and never later than today.
   const date = rahul.getByLabel(/kseb feasibility date/i);
   await expect(date).toHaveAttribute("required", "");
-  await expect(date).toHaveAttribute("max", istDaysAgo(0));
+  await expect(date).toHaveAttribute("max", istTodayAsShown());
   await rahul.getByRole("button", { name: /create work order/i }).click();
   await expect(rahul).toHaveURL(/\/work-orders\/new$/);
   expect(await date.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
   await expect(rahul.getByLabel(/client name/i)).toHaveValue(CLIENT);
 
-  await fillFeasibilityDate(rahul, FEASIBILITY_DAYS_AGO);
+  await fillFeasibilityDate(rahul, FEASIBILITY_DATE);
   await rahul.getByRole("button", { name: /create work order/i }).click();
   await expectFlash(rahul, "Work order created.");
 
   // The clock runs from the sale, before the office has approved it.
   await rahul.goto(`/work-orders?q=${encodeURIComponent(CLIENT)}`);
   const row = rahul.getByRole("row").filter({ hasText: CLIENT });
-  await expect(row).toContainText(VALID_BADGE);
+  await expect(row).toContainText(validBadge());
   await row.click();
   await expect(rahul.getByRole("heading", { name: CLIENT })).toBeVisible();
   const feasibility = rahul
@@ -95,7 +114,7 @@ test("a solar sale needs its KSEB feasibility date, and the order counts down fr
     .locator("xpath=following-sibling::dd");
   await expect(feasibility).toContainText(displayDate(FEASIBILITY_DATE));
   await expect(feasibility).toContainText(`deadline ${displayDate(plusDays(FEASIBILITY_DATE, 30))}`);
-  await expect(feasibility).toContainText(VALID_BADGE);
+  await expect(feasibility).toContainText(validBadge());
   sale.workOrder = new URL(rahul.url()).pathname;
   await rahul.context().close();
 });
@@ -124,9 +143,9 @@ test("approval starts the project at Material Dispatch with the feasibility step
   ]) {
     await expect(milestone(admin, step)).toContainText(`Completed ${displayDate(FEASIBILITY_DATE)}`);
   }
-  await expect(milestone(admin, "Material Dispatch")).toContainText("In this stage since today");
+  await expect(milestone(admin, "Material Dispatch")).toContainText(STAGE_NOTE_TODAY);
   // The deadline carries over from the work order.
-  await expect(admin.getByText(VALID_BADGE).first()).toBeVisible();
+  await expect(admin.getByText(validBadge()).first()).toBeVisible();
 
   // The board: a chip with the days in the stage on every live card.
   await admin.goto("/projects");
@@ -134,7 +153,7 @@ test("approval starts the project at Material Dispatch with the feasibility step
     .getByRole("region", { name: "Material Dispatch (Panels & Structure)" })
     .getByRole("link")
     .filter({ hasText: CLIENT });
-  await expect(boardCard).toContainText("In stage since today");
+  await expect(boardCard.getByText(STAGE_CHIP_TODAY)).toBeVisible();
   // A seeded plant that has sat in Structure Fabrication for days says how many.
   await expect(
     admin
@@ -253,13 +272,15 @@ test("paid in full, the invoices and certificates are handed over and the custom
 
   await documents.getByRole("button", { name: "Mark as handed over" }).click();
   const dialog = admin.getByRole("dialog", { name: /invoices & certificates handed over/i });
-  await expect(dialog.getByLabel(/handed over on/i)).toHaveValue(istDaysAgo(0));
+  const handedOverOn = dialog.getByLabel(/handed over on/i);
+  await expect(handedOverOn).toHaveValue(istTodayAsShown());
+  const handedOverDate = await handedOverOn.inputValue();
   await dialog.getByLabel(/note/i).fill("Invoices, warranty cards and the KSEB certificate");
   await dialog.getByRole("button", { name: "Mark handed over" }).click();
   await expectFlash(admin, "Documents marked handed over.");
   await expect(dialog).toBeHidden();
   await expect(documents).toContainText(
-    `Handed over on ${displayDate(istDaysAgo(0))} by ${ACCOUNTS.admin.fullName}`,
+    `Handed over on ${displayDate(handedOverDate)} by ${ACCOUNTS.admin.fullName}`,
   );
   await expect(documents).toContainText("Invoices, warranty cards and the KSEB certificate");
   await expect(documents.getByRole("button", { name: /undo/i })).toBeVisible();
