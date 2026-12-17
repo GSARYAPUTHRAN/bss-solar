@@ -26,7 +26,8 @@ import {
   parseNotificationRecord,
   prependNotification,
 } from "@/lib/domain/notification-feed";
-import type { AppNotification } from "@/lib/types";
+import { switchedElsewhereMessage } from "@/lib/domain/role-switch";
+import type { AppNotification, UserRole } from "@/lib/types";
 import { reconcilePush } from "./push-device";
 import { SERVER_UNREACHABLE_MESSAGE } from "@/lib/constants";
 
@@ -79,11 +80,18 @@ let channelSequence = 0;
  */
 export function NotificationsProvider({
   userId,
+  role,
   initialUnread,
   pushPublicKey,
   children,
 }: {
   userId: string;
+  /**
+   * The role the page was rendered for. The active role belongs to the
+   * account, so another device can switch it (or the office change it); each
+   * focus re-sync compares and, on a difference, refreshes this page.
+   */
+  role: UserRole;
   initialUnread: number;
   pushPublicKey: string | null;
   children: ReactNode;
@@ -103,6 +111,14 @@ export function NotificationsProvider({
   // count requested before one of them is stale when it lands, so it is dropped
   // rather than undoing the change.
   const changeRef = useRef(0);
+  // The role this page was rendered for, and the role a refresh was last
+  // asked for (so a slow refresh is not asked for, and toasted, twice).
+  const roleRef = useRef(role);
+  const refreshedForRef = useRef<UserRole | null>(null);
+  useEffect(() => {
+    roleRef.current = role;
+    refreshedForRef.current = null;
+  }, [role]);
 
   // The layout re-renders with a fresh server count after router.refresh() or
   // a server action that revalidates it; adopt it when it changes.
@@ -124,12 +140,22 @@ export function NotificationsProvider({
     const started = changeRef.current;
     try {
       const result = await getUnreadCount();
-      if (result.ok && changeRef.current === started) setUnreadCount(result.data);
+      if (!result.ok) return;
+      if (changeRef.current === started) setUnreadCount(result.data.count);
+      const working = result.data.role;
+      if (working !== roleRef.current && working !== refreshedForRef.current) {
+        // Switched on another device: this page's menu and data are the old
+        // role's. Re-render it as the new one (its guard redirects if the page
+        // is not for that role).
+        refreshedForRef.current = working;
+        toast(switchedElsewhereMessage(working));
+        router.refresh();
+      }
     } catch (error) {
       unstable_rethrow(error);
       // Only a refresh of the badge: the next focus or live event tries again.
     }
-  }, []);
+  }, [router]);
 
   const refreshRecent = useCallback(async () => {
     setRecentStatus("loading");

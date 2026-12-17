@@ -2,7 +2,10 @@ import { describe, it, expect } from "vitest";
 import type { UserRole } from "@/lib/types";
 import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
 import {
+  ADMIN_HELD_ALONE,
   ADMIN_LOGIN_RESERVED,
+  ROLES_UNREAD,
+  SUPERADMIN_IMMUTABLE,
   TEAM_PASSWORD_MAX_LENGTH,
   TEAM_PHONE_MAX_LENGTH,
   canEditMember,
@@ -11,8 +14,11 @@ import {
   planTeamEdit,
   roleChangeAuthority,
   roleChangeBlocker,
+  parseHeldRoles,
+  sameRoles,
   teamDeleteAuthority,
   teamEditAuthority,
+  toggleHeldRole,
   type OwnedWork,
   type TeamEditAccount,
   type TeamEditAuthority,
@@ -57,96 +63,170 @@ describe("roleChangeBlocker", () => {
   const change = (overrides: Partial<Parameters<typeof roleChangeBlocker>[0]>) =>
     roleChangeBlocker({
       name: "Vineeth",
-      from: "coordinator",
-      to: "admin",
+      from: ["coordinator"],
+      to: ["admin"],
       adminCount: 2,
       owned: NOTHING,
       ...overrides,
     });
+  const SALES: OwnedWork = { ...NOTHING, workOrders: 1, projects: 1 };
+  const TICKETS: OwnedWork = { ...NOTHING, activeTickets: 2 };
 
   it("allows an ordinary change", () => {
     expect(change({})).toBeNull();
-    expect(change({ from: "coordinator", to: "service_engineer" })).toBeNull();
-    expect(change({ from: "service_engineer", to: "coordinator" })).toBeNull();
+    expect(change({ from: ["coordinator"], to: ["service_engineer"] })).toBeNull();
+    expect(change({ from: ["service_engineer"], to: ["coordinator"] })).toBeNull();
+    expect(change({ from: ["coordinator"], to: ["coordinator", "supervisor"] })).toBeNull();
+  });
+
+  it("is a no-op when the roles held do not change, in whatever order they come", () => {
+    expect(
+      change({
+        from: ["service_engineer", "coordinator"],
+        to: ["coordinator", "service_engineer"],
+        owned: { ...SALES, activeTickets: 3 },
+      }),
+    ).toBeNull();
+    expect(change({ from: ["admin"], to: ["admin"], adminCount: 1, owned: SALES })).toBeNull();
   });
 
   it("never removes the last administrator, whatever they become", () => {
-    for (const to of ["coordinator", "service_engineer"] as const) {
-      expect(change({ from: "admin", to, adminCount: 1 })).toBe(
+    for (const to of [["coordinator"], ["service_engineer"], ["coordinator", "supervisor"]] as const) {
+      expect(change({ from: ["admin"], to: [...to], adminCount: 1 })).toBe(
         "At least one administrator is required.",
       );
     }
-    expect(change({ from: "admin", to: "coordinator", adminCount: 2 })).toBeNull();
+    expect(change({ from: ["admin"], to: ["coordinator"], adminCount: 2 })).toBeNull();
   });
 
-  it("does not count non-office moves against the last administrator", () => {
+  it("does not count non-office changes against the last administrator", () => {
     expect(
-      change({ from: "service_engineer", to: "coordinator", adminCount: 1 }),
+      change({ from: ["service_engineer"], to: ["coordinator", "service_engineer"], adminCount: 1 }),
     ).toBeNull();
   });
 
-  it("refuses to make a coordinator who owns business an engineer", () => {
+  it("lets a coordinator with sales also become an engineer or a supervisor (the roles are added)", () => {
+    expect(change({ from: ["coordinator"], to: ["coordinator", "service_engineer"], owned: SALES })).toBeNull();
+    expect(change({ from: ["coordinator"], to: ["coordinator", "supervisor"], owned: SALES })).toBeNull();
     expect(
-      change({
-        from: "coordinator",
-        to: "service_engineer",
-        owned: { ...NOTHING, workOrders: 1 },
-      }),
-    ).toBe(
-      "Vineeth owns or shares 1 work order. Service engineers cannot own sales work — take them off those sales first.",
-    );
-  });
-
-  it("refuses to make a member of a shared sale an engineer, even a partner who owns nothing else", () => {
-    expect(
-      change({
-        from: "coordinator",
-        to: "service_engineer",
-        owned: { ...NOTHING, workOrders: 1, projects: 1 },
-      }),
-    ).toBe(
-      "Vineeth owns or shares 1 work order and 1 project. Service engineers cannot own sales work — take them off those sales first.",
-    );
-  });
-
-  it("refuses to make a member who owns or shares business a supervisor", () => {
-    expect(
-      change({
-        from: "coordinator",
-        to: "supervisor",
-        owned: { ...NOTHING, workOrders: 2, projects: 1 },
-      }),
-    ).toBe(
-      "Vineeth owns or shares 2 work orders and 1 project. Supervisors cannot own sales work — take them off those sales first.",
-    );
-    expect(change({ from: "coordinator", to: "supervisor" })).toBeNull();
-    expect(change({ from: "supervisor", to: "coordinator" })).toBeNull();
-  });
-
-  it("refuses to make an engineer with open tickets a supervisor — supervisors hold none", () => {
-    expect(
-      change({
-        from: "service_engineer",
-        to: "supervisor",
-        owned: { ...NOTHING, activeTickets: 1 },
-      }),
-    ).toMatch(/still has 1 open service ticket\./);
-  });
-
-  it("refuses to move an engineer off the role while they hold open tickets", () => {
-    expect(
-      change({
-        from: "service_engineer",
-        to: "admin",
-        owned: { ...NOTHING, activeTickets: 2 },
-      }),
-    ).toMatch(/still has 2 open service tickets/);
-  });
-
-  it("is a no-op when the role does not change", () => {
-    expect(
-      change({ from: "admin", to: "admin", adminCount: 1, owned: { ...NOTHING, workOrders: 4 } }),
+      change({ from: ["coordinator"], to: ["coordinator", "supervisor", "service_engineer"], owned: SALES }),
     ).toBeNull();
+    // …or move between the roles that may own one.
+    expect(change({ from: ["coordinator"], to: ["admin"], owned: SALES })).toBeNull();
+  });
+
+  it("refuses to take the last role that can own a sale from someone who owns or shares one", () => {
+    expect(change({ from: ["coordinator"], to: ["service_engineer"], owned: { ...NOTHING, workOrders: 1 } })).toBe(
+      "Vineeth owns or shares 1 work order. Only coordinators and admins can own sales work — keep Coordinator, or take them off those sales first.",
+    );
+    expect(
+      change({ from: ["coordinator", "service_engineer"], to: ["service_engineer"], owned: SALES }),
+    ).toBe(
+      "Vineeth owns or shares 1 work order and 1 project. Only coordinators and admins can own sales work — keep Coordinator, or take them off those sales first.",
+    );
+    expect(
+      change({ from: ["coordinator"], to: ["supervisor"], owned: { ...NOTHING, workOrders: 2, projects: 1 } }),
+    ).toMatch(/^Vineeth owns or shares 2 work orders and 1 project\. Only coordinators and admins/);
+    // A partner who owns nothing else is on a sale all the same.
+    expect(change({ from: ["coordinator"], to: ["supervisor"], owned: { ...NOTHING, projects: 3 } })).toMatch(
+      /owns or shares 3 projects/,
+    );
+  });
+
+  it("refuses to take Service Engineer from someone who still holds open tickets", () => {
+    expect(change({ from: ["service_engineer"], to: ["supervisor"], owned: { ...NOTHING, activeTickets: 1 } })).toBe(
+      "Vineeth still has 1 open service ticket. Only service engineers can hold tickets — keep Service Engineer, or reassign them first.",
+    );
+    expect(change({ from: ["coordinator", "service_engineer"], to: ["coordinator"], owned: TICKETS })).toMatch(
+      /still has 2 open service tickets/,
+    );
+    expect(change({ from: ["service_engineer"], to: ["admin"], owned: TICKETS })).toMatch(
+      /still has 2 open service tickets/,
+    );
+  });
+
+  it("lets an engineer with open tickets take on another role, keeping Service Engineer", () => {
+    expect(change({ from: ["service_engineer"], to: ["coordinator", "service_engineer"], owned: TICKETS })).toBeNull();
+    expect(change({ from: ["service_engineer"], to: ["supervisor", "service_engineer"], owned: TICKETS })).toBeNull();
+  });
+
+  it("checks the sales before the tickets, as the database does", () => {
+    expect(
+      change({ from: ["coordinator", "service_engineer"], to: ["supervisor"], owned: { ...SALES, activeTickets: 1 } }),
+    ).toMatch(/Only coordinators and admins can own sales work/);
+  });
+});
+
+describe("sameRoles", () => {
+  it("compares the roles held, not their order or repeats", () => {
+    expect(sameRoles(["coordinator", "service_engineer"], ["service_engineer", "coordinator"])).toBe(true);
+    expect(sameRoles(["coordinator"], ["coordinator", "coordinator"])).toBe(true);
+    expect(sameRoles(["coordinator"], ["coordinator", "supervisor"])).toBe(false);
+    expect(sameRoles([], [])).toBe(true);
+  });
+});
+
+describe("parseHeldRoles", () => {
+  it("accepts any combination of the field roles, in rank order", () => {
+    expect(parseHeldRoles(["service_engineer", "coordinator"])).toEqual({
+      ok: true,
+      data: ["coordinator", "service_engineer"],
+    });
+    expect(parseHeldRoles(["supervisor", "service_engineer", "coordinator", "supervisor"])).toEqual({
+      ok: true,
+      data: ["coordinator", "supervisor", "service_engineer"],
+    });
+    expect(parseHeldRoles(["supervisor"])).toEqual({ ok: true, data: ["supervisor"] });
+  });
+
+  it("accepts Admin on its own", () => {
+    expect(parseHeldRoles(["admin"])).toEqual({ ok: true, data: ["admin"] });
+  });
+
+  it("refuses Admin with any other role", () => {
+    expect(parseHeldRoles(["admin", "coordinator"])).toEqual({ ok: false, error: ADMIN_HELD_ALONE });
+    expect(parseHeldRoles(["service_engineer", "admin"])).toEqual({ ok: false, error: ADMIN_HELD_ALONE });
+  });
+
+  it("asks for at least one role", () => {
+    expect(parseHeldRoles([])).toEqual({ ok: false, error: "Choose at least one role." });
+  });
+
+  it("never gives the Super Admin seat, alone or with others", () => {
+    const seat = { ok: false, error: SUPERADMIN_IMMUTABLE };
+    expect(parseHeldRoles(["superadmin"])).toEqual(seat);
+    expect(parseHeldRoles(["coordinator", "superadmin"])).toEqual(seat);
+  });
+
+  it.each([
+    ["not a list", "coordinator"],
+    ["a list with something that is not text", ["coordinator", 7]],
+    ["an unknown role", ["owner"]],
+    ["a role in the wrong case", ["Coordinator"]],
+    ["nothing at all", undefined],
+  ])("refuses %s, as a server action may be sent anything", (_what, posted) => {
+    expect(parseHeldRoles(posted)).toEqual({ ok: false, error: "Invalid role." });
+  });
+});
+
+describe("toggleHeldRole", () => {
+  it("adds and removes field roles, in rank order", () => {
+    expect(toggleHeldRole(["coordinator"], "service_engineer", true)).toEqual(["coordinator", "service_engineer"]);
+    expect(toggleHeldRole(["service_engineer"], "coordinator", true)).toEqual(["coordinator", "service_engineer"]);
+    expect(toggleHeldRole(["coordinator", "service_engineer"], "coordinator", false)).toEqual(["service_engineer"]);
+  });
+
+  it("makes Admin exclusive: ticking it leaves it alone, ticking a field role unticks it", () => {
+    expect(toggleHeldRole(["coordinator", "supervisor"], "admin", true)).toEqual(["admin"]);
+    expect(toggleHeldRole(["admin"], "coordinator", true)).toEqual(["coordinator"]);
+  });
+
+  it("can leave nothing ticked (the form then asks for a role)", () => {
+    expect(toggleHeldRole(["admin"], "admin", false)).toEqual([]);
+  });
+
+  it("never ticks the Super Admin seat", () => {
+    expect(toggleHeldRole(["coordinator"], "superadmin", true)).toEqual(["coordinator"]);
   });
 });
 
@@ -156,14 +236,18 @@ const ALL: TeamEditAuthority = { name: true, phone: true, email: true, password:
 const NONE: TeamEditAuthority = { name: false, phone: false, email: false, password: false };
 const PROFILE_ONLY: TeamEditAuthority = { name: true, phone: true, email: false, password: false };
 
-const SUPER = { id: "super-1", role: "superadmin" as const };
-const ADMIN = { id: "admin-1", role: "admin" as const };
-const OTHER_ADMIN = { id: "admin-2", role: "admin" as const };
-const COORDINATOR = { id: "coord-1", role: "coordinator" as const };
-const ENGINEER = { id: "eng-1", role: "service_engineer" as const };
-const SUPERVISOR = { id: "sup-1", role: "supervisor" as const };
+/** A person as both sides need them: the role worked in, and the roles held. */
+type Who = { id: string; role: UserRole; roles: UserRole[] };
+const who = (id: string, role: UserRole, roles: UserRole[] = [role]): Who => ({ id, role, roles });
 
-type Who = { id: string; role: UserRole };
+const SUPER = who("super-1", "superadmin");
+const ADMIN = who("admin-1", "admin");
+const OTHER_ADMIN = who("admin-2", "admin");
+const COORDINATOR = who("coord-1", "coordinator");
+const ENGINEER = who("eng-1", "service_engineer");
+const SUPERVISOR = who("sup-1", "supervisor");
+/** Coordinator and service engineer, out on a ticket. */
+const FAISAL_ON_A_TICKET = who("faisal-1", "service_engineer", ["coordinator", "service_engineer"]);
 
 describe("teamEditAuthority", () => {
   // Every viewer against every kind of target. The Super Admin is exactly one
@@ -239,7 +323,7 @@ describe("teamEditAuthority", () => {
 
 describe("roleChangeAuthority", () => {
   const YES = { allowed: true };
-  const SELF = { allowed: false, reason: "You cannot change your own role." };
+  const SELF = { allowed: false, reason: "You cannot change your own roles." };
   const SEAT = {
     allowed: false,
     reason: "The Super Admin role cannot be changed here. It is set directly on the database.",
@@ -249,8 +333,8 @@ describe("roleChangeAuthority", () => {
     reason: "Only the Super Admin can change an admin's role.",
   };
   const NOT_OFFICE = { allowed: false, reason: "Only office staff can change roles." };
-  const OTHER_COORDINATOR = { id: "coord-2", role: "coordinator" as const };
-  const OTHER_ENGINEER = { id: "eng-2", role: "service_engineer" as const };
+  const OTHER_COORDINATOR = who("coord-2", "coordinator");
+  const OTHER_ENGINEER = who("eng-2", "service_engineer");
 
   type Case = { viewer: string; by: Who; target: string; of: Who; expected: object };
   const MATRIX: Case[] = [
@@ -302,7 +386,7 @@ describe("roleChangeAuthority", () => {
   });
 
   it("goes by the id for 'yourself', whatever the role", () => {
-    expect(roleChangeAuthority(SUPER, { id: SUPER.id, role: "coordinator" })).toEqual(SELF);
+    expect(roleChangeAuthority(SUPER, { id: SUPER.id, roles: ["coordinator"] })).toEqual(SELF);
   });
 });
 
@@ -315,8 +399,8 @@ describe("teamDeleteAuthority", () => {
     reason: "Only Admin or Super Admin can delete team members.",
   };
   const ADMINS_RESERVED = { allowed: false, reason: "Only the Super Admin can delete an admin." };
-  const OTHER_COORDINATOR = { id: "coord-2", role: "coordinator" as const };
-  const OTHER_ENGINEER = { id: "eng-2", role: "service_engineer" as const };
+  const OTHER_COORDINATOR = who("coord-2", "coordinator");
+  const OTHER_ENGINEER = who("eng-2", "service_engineer");
 
   type Case = { viewer: string; by: Who; target: string; of: Who; expected: object };
   // Every viewer against every kind of target; matches the `profiles_delete` policy.
@@ -373,11 +457,78 @@ describe("teamDeleteAuthority", () => {
       expect(teamDeleteAuthority(by, SUPER).allowed).toBe(false);
     }
     // A second Super Admin row (impossible by the unique index) is refused too.
-    expect(teamDeleteAuthority(SUPER, { id: "super-2", role: "superadmin" }).allowed).toBe(false);
+    expect(teamDeleteAuthority(SUPER, { id: "super-2", roles: ["superadmin"] }).allowed).toBe(false);
   });
 
   it("goes by the id for 'yourself', whatever the role", () => {
-    expect(teamDeleteAuthority(ADMIN, { id: ADMIN.id, role: "coordinator" })).toEqual(SELF);
+    expect(teamDeleteAuthority(ADMIN, { id: ADMIN.id, roles: ["coordinator"] })).toEqual(SELF);
+  });
+});
+
+describe("members who hold several roles", () => {
+  // Impossible today (an office role is held alone, by a database CHECK), but
+  // the rules must not depend on that: whatever role such a member works in,
+  // they keep an admin's protection.
+  const ADMIN_AS_COORDINATOR = who("admin-3", "coordinator", ["admin", "coordinator"]);
+
+  it("judges a member by every role held, never by the one they work in", () => {
+    // Faisal works as an engineer just now; he holds only field roles.
+    expect(teamEditAuthority(ADMIN, FAISAL_ON_A_TICKET)).toEqual(ALL);
+    expect(roleChangeAuthority(ADMIN, FAISAL_ON_A_TICKET)).toEqual({ allowed: true });
+    expect(teamDeleteAuthority(ADMIN, FAISAL_ON_A_TICKET)).toEqual({ allowed: true });
+  });
+
+  it("keeps an admin's protection while they work in a field role", () => {
+    expect(teamEditAuthority(ADMIN, ADMIN_AS_COORDINATOR)).toEqual(PROFILE_ONLY);
+    expect(roleChangeAuthority(ADMIN, ADMIN_AS_COORDINATOR)).toEqual({
+      allowed: false,
+      reason: "Only the Super Admin can change an admin's role.",
+    });
+    expect(teamDeleteAuthority(ADMIN, ADMIN_AS_COORDINATOR)).toEqual({
+      allowed: false,
+      reason: "Only the Super Admin can delete an admin.",
+    });
+    // …and the Super Admin keeps theirs over them.
+    expect(teamEditAuthority(SUPER, ADMIN_AS_COORDINATOR)).toEqual(ALL);
+    expect(roleChangeAuthority(SUPER, ADMIN_AS_COORDINATOR)).toEqual({ allowed: true });
+    expect(teamDeleteAuthority(SUPER, ADMIN_AS_COORDINATOR)).toEqual({ allowed: true });
+  });
+
+  it("protects the Super Admin seat by the roles held, whatever role is reported", () => {
+    const seat = { id: "super-9", roles: ["superadmin"] as UserRole[] };
+    expect(teamEditAuthority(ADMIN, seat)).toEqual(NONE);
+    expect(roleChangeAuthority(SUPER, seat).allowed).toBe(false);
+    expect(teamDeleteAuthority(SUPER, seat).allowed).toBe(false);
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["empty", []],
+  ])("offers nothing for a member whose roles are %s — never guesses a field member", (_what, roles) => {
+    const unknown = { id: "who-1", roles: roles as unknown as UserRole[] };
+    expect(teamEditAuthority(ADMIN, unknown)).toEqual(NONE);
+    expect(roleChangeAuthority(ADMIN, unknown)).toEqual({ allowed: false, reason: ROLES_UNREAD });
+    expect(roleChangeAuthority(SUPER, unknown)).toEqual({ allowed: false, reason: ROLES_UNREAD });
+    expect(teamDeleteAuthority(ADMIN, unknown)).toEqual({ allowed: false, reason: ROLES_UNREAD });
+    expect(teamDeleteAuthority(SUPER, unknown)).toEqual({ allowed: false, reason: ROLES_UNREAD });
+    // The Super Admin edits anyone's details, so there is nothing to protect there.
+    expect(teamEditAuthority(SUPER, unknown)).toEqual(ALL);
+  });
+
+  it("refuses an admin's edit of a member whose roles could not be read, saying so", () => {
+    const result = planTeamEdit({
+      viewer: ADMIN,
+      target: {
+        id: "who-1",
+        roles: [],
+        full_name: "Nobody Known",
+        phone: null,
+        email: "nobody@bsssolar.test",
+      },
+      posted: { fullName: "Somebody Known" },
+      accounts: [],
+    });
+    expect(result).toEqual({ ok: false, error: ROLES_UNREAD });
   });
 });
 
@@ -411,7 +562,7 @@ describe("hasPlaceholderEmail", () => {
 describe("planTeamEdit", () => {
   const RAVEE: TeamEditTarget = {
     id: COORDINATOR.id,
-    role: "coordinator",
+    roles: ["coordinator"],
     full_name: "Ravee Kumar",
     phone: "9048001332",
     email: "ravi@bsssolar.invalid",
@@ -541,7 +692,7 @@ describe("planTeamEdit", () => {
     it("lets the Super Admin change an admin's e-mail and password", () => {
       const meera: TeamEditTarget = {
         id: OTHER_ADMIN.id,
-        role: "admin",
+        roles: ["admin"],
         full_name: "Meera Pillai",
         phone: null,
         email: "meera@bsssolar.test",
@@ -560,7 +711,7 @@ describe("planTeamEdit", () => {
     describe("an admin editing another admin", () => {
       const meera: TeamEditTarget = {
         id: OTHER_ADMIN.id,
-        role: "admin",
+        roles: ["admin"],
         full_name: "Meera Pillai",
         phone: null,
         email: "meera@bsssolar.test",
@@ -602,7 +753,7 @@ describe("planTeamEdit", () => {
     it("lets an admin change their own e-mail and password", () => {
       const self: TeamEditTarget = {
         id: ADMIN.id,
-        role: "admin",
+        roles: ["admin"],
         full_name: "BSS Admin",
         phone: null,
         email: "admin@bsssolar.test",
@@ -615,7 +766,7 @@ describe("planTeamEdit", () => {
     describe("the Super Admin's own details", () => {
       const boss: TeamEditTarget = {
         id: SUPER.id,
-        role: "superadmin",
+        roles: ["superadmin"],
         full_name: "BSS SuperAdmin",
         phone: null,
         email: "super@bsssolar.test",
@@ -757,7 +908,7 @@ describe("planTeamEdit", () => {
     it("answers a forbidden change before a duplicate, so a refusal reveals nothing about the team", () => {
       const meera: TeamEditTarget = {
         id: OTHER_ADMIN.id,
-        role: "admin",
+        roles: ["admin"],
         full_name: "Meera Pillai",
         phone: null,
         email: "meera@bsssolar.test",

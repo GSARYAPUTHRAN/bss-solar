@@ -13,7 +13,7 @@ import { TICKET_ALREADY_DELETED } from "@/server/data/tickets.repository";
 import { notify } from "@/server/notifications";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
 import { ticketTotal } from "@/lib/domain/ticket";
-import { canManageTickets, isServiceEngineerRole } from "@/lib/domain/role";
+import { canManageTickets, holdsRole, isServiceEngineerRole } from "@/lib/domain/role";
 import {
   assignmentEvents,
   initialTicketStatus,
@@ -53,7 +53,9 @@ function backWithError(path: string, message: string): never {
 }
 
 /**
- * Tickets may only be held by service engineers. The database enforces this
+ * Tickets may only be held by someone who holds the service engineer role —
+ * whichever role they are working in now (a coordinator who is also an
+ * engineer can be given a job while out selling). The database enforces this
  * too; checking first turns a constraint error into a message the office can
  * act on. On success, the engineer's name (for the notifications).
  */
@@ -61,7 +63,7 @@ async function checkAssignee(
   engineerId: string,
 ): Promise<{ name: string; error: null } | { name: null; error: string }> {
   const engineer = await profilesRepository.byId(engineerId);
-  if (engineer && isServiceEngineerRole(engineer.role)) {
+  if (engineer && holdsRole(engineer.roles, "service_engineer")) {
     return { name: engineer.full_name, error: null };
   }
   return { name: null, error: "Tickets can only be assigned to a service engineer." };

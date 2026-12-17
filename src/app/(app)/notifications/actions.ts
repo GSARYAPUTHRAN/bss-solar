@@ -9,7 +9,7 @@ import {
   parsePushSubscription,
 } from "@/lib/domain/notification-input";
 import { fail, ok, type ActionResult } from "@/lib/result";
-import type { AppNotification } from "@/lib/types";
+import type { AppNotification, UserRole } from "@/lib/types";
 
 /**
  * The signed-in user's own inbox and push devices. Every action re-checks the
@@ -41,9 +41,20 @@ export async function getRecentNotifications(): Promise<ActionResult<RecentNotif
   }
 }
 
-export async function getUnreadCount(): Promise<ActionResult<number>> {
-  await requireProfile();
-  return ok(await notificationsRepository.unreadCount());
+/** The bell's count, and the role the person works in now. */
+export interface UnreadState {
+  count: number;
+  /**
+   * The role worked in, read fresh: the active role belongs to the account, so
+   * a switch on another device (or the office changing their roles) shows
+   * here first — the provider compares it with the page's and refreshes.
+   */
+  role: UserRole;
+}
+
+export async function getUnreadCount(): Promise<ActionResult<UnreadState>> {
+  const me = await requireProfile();
+  return ok({ count: await notificationsRepository.unreadCount(), role: me.role });
 }
 
 /** Mark the given notifications (or, with null, all of them) read. */

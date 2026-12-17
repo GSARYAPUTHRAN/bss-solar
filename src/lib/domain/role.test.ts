@@ -16,6 +16,7 @@ import {
   canonicalRoles,
   canUseWorkOrders,
   deleteRolesLabel,
+  heldRolesLabel,
   holdsAnyRole,
   holdsOfficeRole,
   holdsOnlyRoles,
@@ -289,5 +290,21 @@ describe("held roles", () => {
     expect(rankedRole(["service_engineer", "supervisor"])).toBe("supervisor");
     expect(rankedRole(["service_engineer"])).toBe("service_engineer");
     expect(rankedRole(["superadmin"])).toBe("superadmin");
+  });
+});
+
+describe("heldRolesLabel", () => {
+  it("names the roles held in rank order, joined for a sentence", () => {
+    expect(heldRolesLabel(["coordinator"])).toBe("Coordinator");
+    expect(heldRolesLabel(["service_engineer", "coordinator"])).toBe("Coordinator and Service Engineer");
+    expect(heldRolesLabel(["service_engineer", "supervisor", "coordinator"])).toBe(
+      "Coordinator, Supervisor and Service Engineer",
+    );
+    expect(heldRolesLabel(["superadmin"])).toBe("Super Admin");
+  });
+
+  it("is empty for no roles at all", () => {
+    expect(heldRolesLabel([])).toBe("");
+    expect(heldRolesLabel(undefined)).toBe("");
   });
 });

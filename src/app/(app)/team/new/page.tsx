@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { createTeamMember } from "../actions";
-import { roleOptions } from "@/lib/domain/role";
 import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
 import {
   Page,
@@ -15,7 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { SubmitButton } from "@/components/submit-button";
 import { Input } from "@/components/ui/input";
-import { FormSelect } from "@/components/form-select";
+import { RolesInput } from "@/components/roles-field";
 
 export default async function NewTeamMemberPage({
   searchParams,
@@ -29,7 +28,7 @@ export default async function NewTeamMemberPage({
     <Page size="tight">
       <PageHeader
         title="Add Team Member"
-        description="Create a coordinator, service engineer or admin account for your staff."
+        description="Create a staff account and choose the roles they work in."
         backHref="/team"
       />
 
@@ -50,34 +49,22 @@ export default async function NewTeamMemberPage({
             </FormField>
           </FormGrid>
 
-          <FormGrid>
-            <FormField
-              label="Password"
-              htmlFor="password"
+          <FormField
+            label="Password"
+            htmlFor="password"
+            required
+            hint={`Minimum ${MIN_PASSWORD_LENGTH} characters. Share securely with the new member.`}
+          >
+            <Input
+              id="password"
+              name="password"
+              type="password"
+              minLength={MIN_PASSWORD_LENGTH}
               required
-              hint={`Minimum ${MIN_PASSWORD_LENGTH} characters. Share securely with the new member.`}
-            >
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                minLength={MIN_PASSWORD_LENGTH}
-                required
-              />
-            </FormField>
-            <FormField
-              label="Role"
-              htmlFor="role"
-              hint="Coordinators log sales; service engineers work their assigned tickets; supervisors run the service desk; admins run the office. Super Admin is not assignable here — it is set on the database."
-            >
-              <FormSelect
-                id="role"
-                name="role"
-                defaultValue="coordinator"
-                options={roleOptions()}
-              />
-            </FormField>
-          </FormGrid>
+            />
+          </FormField>
+
+          <RolesInput name="roles" defaultValue={["coordinator"]} />
 
           <FormActions>
             <Button variant="outline" asChild>

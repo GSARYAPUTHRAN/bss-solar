@@ -205,6 +205,17 @@ export function rankedRole(roles: HeldRoles): UserRole | null {
   return canonicalRoles(roles)[0] ?? null;
 }
 
+/**
+ * The roles held, for a sentence or a badge title, in rank order:
+ * "Coordinator", "Coordinator and Service Engineer",
+ * "Coordinator, Supervisor and Service Engineer". Empty for none.
+ */
+export function heldRolesLabel(roles: HeldRoles): string {
+  const labels = canonicalRoles(roles).map((role) => ROLE_LABELS[role]);
+  if (labels.length <= 1) return labels.join("");
+  return `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
+}
+
 /** Type guard for values arriving from a form/URL. */
 export function isUserRole(value: string): value is UserRole {
   return (

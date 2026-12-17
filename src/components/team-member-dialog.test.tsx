@@ -94,6 +94,20 @@ describe("TeamMemberDialog — the fields", () => {
     expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
   });
 
+  it("names every role held, and the one worked in, for a member with several", async () => {
+    const faisal: TeamMember = {
+      ...RAVEE,
+      role: "service_engineer",
+      roles: ["coordinator", "service_engineer"],
+    };
+    const { dialog } = await openDialog(faisal);
+    expect(dialog).toHaveTextContent(
+      /Roles: Coordinator and Service Engineer \(working as Service Engineer\)\./,
+    );
+    expect(dialog).toHaveTextContent(/Roles are changed from the Roles column of the list, not here\./);
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
   it("says the Super Admin seat cannot be changed here", async () => {
     const { dialog } = await openDialog(BOSS, SUPER);
     expect(dialog).toHaveTextContent(/Role: Super Admin\./);
