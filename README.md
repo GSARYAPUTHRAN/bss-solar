@@ -169,7 +169,8 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   the app is added to the Home Screen (Safari → Share → *Add to Home Screen*, iOS 16.4+).
 - **PDF Export** — one click generates a PDF matching the official BSS Solar service form layout.
 - **Team Management** — admins can add staff accounts (coordinators, service engineers,
-  supervisors, admins), assign roles, search/filter the team list, and **edit** a member's name, phone,
+  supervisors, admins — one person may hold several of the first three and switch between them
+  from the header), assign roles, search/filter the team list, and **edit** a member's name, phone,
   e-mail and password (to fix a misspelt name, or to replace a placeholder e-mail with a real
   one). An admin cannot change another admin's or the Super Admin's e-mail or password — the
   login is an account takeover — only the Super Admin can; names must stay unique because
@@ -302,13 +303,33 @@ feasibility reminders are sent. `.env.local.example` documents each variable.
 ### Users & roles
 
 - **Admin adds members** at `/team/new` — create staff accounts with name, email, password,
-  phone, and role (coordinator, service engineer or admin).
+  phone, and the roles they work in: tick any of Coordinator, Service Engineer and Supervisor,
+  or tick Admin on its own. The account is created with the service role (only Auth's admin API
+  can create one); its roles are then written with the admin's own session, so the database's
+  guard rules on them exactly as on any later change.
 - A person may **hold more than one role** (`profiles.roles`): coordinator, supervisor and service
   engineer combine; admin is held alone. They work in one of them at a time (`profiles.role`,
   which every permission reads) and switch between them themselves (`switch_role()`).
+- **Switching** — someone with several roles sees **Working as …** in the header; picking another
+  role from it switches at once and opens that role's home page with a toast. Opening a page that
+  belongs to a role they hold but are not working in (a link from a notification, say) shows a
+  `/switch` page that asks first — *Switch to Coordinator?* — and comes back to the page once
+  switched; a page for a role they do not hold sends them home as before. A switch made on one
+  device is picked up by the others the next time they come back to the app (the bell's re-sync
+  reports the role, the page refreshes and says *Now working as … (switched on another device)*).
+- **Changing roles** — on the Team page, the **Roles** column shows a badge for every role held
+  (the one being worked in is filled in) and the pencil beside it opens the same checkbox group.
+  Nobody changes their own roles, only the Super Admin changes an admin's, and the Super Admin seat
+  is never offered. If the role someone is working in is taken away, they move to the first role
+  left (coordinator, then supervisor, then service engineer). Every "who can do this" list — the
+  coordinator and sale-owner pickers, the engineer pickers, who is notified, the Team page's role
+  filter — goes by the roles held, not by the one being worked in.
 - Someone who owns or shares sales keeps a role that can own them (coordinator or admin), and an
   engineer with open tickets keeps the engineer role until those tickets are reassigned — the
   database refuses both. Adding a role is always allowed.
+- **The dual-role demo account** — `faisal@bsssolar.test` / `Faisal@12345` (Faisal Hameed) holds
+  Coordinator and Service Engineer and starts out working as a coordinator: switch to see his
+  ticket, switch back to see his sale.
 - **Promote to admin** — update the `profiles` table directly (this replaces every other role
   the person held), or use the Team page:
 
