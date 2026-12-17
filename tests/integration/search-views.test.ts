@@ -1,6 +1,10 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import type pg from "pg";
 import { describe, it, expect, afterAll } from "vitest";
 import {
   anonClient,
+  rolledBack,
   serviceClient,
   signedInAs,
   USERS,
@@ -17,7 +21,9 @@ import { normaliseConsumerNumber } from "@/lib/domain/duplicate-sales";
  *   - consumer_key() is normaliseConsumerNumber() in SQL, digits_only() every
  *     digit of a field;
  *   - the sales lists stay SECURITY INVOKER (a coordinator still sees only
- *     their own) and carry the two search keys and the map pin;
+ *     their own), keep the deployed build's columns in their places (the
+ *     documents-before-tracking flag of 20261217130000 included) and carry the
+ *     two search keys and the map pin;
  *   - service_tickets_list and engineer_tickets() take a ticket's site from its
  *     BSS project or its service-only plant;
  *   - service_plants_list, ticket_site_options and ticket_site_history() show
@@ -40,6 +46,35 @@ const DEEPA_PROJECT = "20000000-0000-0000-0000-000000000006";
 const FAISAL_TICKET = "30000000-0000-0000-0000-000000000005";
 
 const DESK: readonly SeedUser[] = [USERS.admin, USERS.superadmin, USERS.supervisor];
+
+const MIGRATIONS_DIR = fileURLToPath(new URL("../../supabase/migrations/", import.meta.url));
+
+/**
+ * A list view as migration `prefix` defined it, as the temporary view
+ * deployed_<view> — the columns production reads before this release.
+ */
+function deployedView(view: string, prefix: string): string {
+  const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.startsWith(prefix));
+  expect(files).toHaveLength(1);
+  const lines = readFileSync(`${MIGRATIONS_DIR}${files[0]}`, "utf8").replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((l) => new RegExp(`^create (or replace )?view public\\.${view}$`).test(l));
+  expect(start, `${view} in ${prefix}`).toBeGreaterThanOrEqual(0);
+  const end = lines.findIndex((l, i) => i > start && !/^\s*--/.test(l) && /;\s*$/.test(l));
+  const header = lines.findIndex((l, i) => i > start && /\bas$/.test(l));
+  return [`create temp view deployed_${view} as`, ...lines.slice(header + 1, end + 1)].join("\n");
+}
+
+/** name, type and position of a view's columns. */
+async function viewColumns(db: pg.Client, view: string) {
+  const { rows } = await db.query<{ name: string; type: string; pos: number }>(
+    `select a.attname as name, format_type(a.atttypid, a.atttypmod) as type, a.attnum::int as pos
+       from pg_attribute a
+      where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped
+      order by a.attnum`,
+    [view],
+  );
+  return rows;
+}
 
 describe("the search keys", () => {
   const CONSUMER_NUMBERS = [
@@ -126,6 +161,31 @@ describe("the sales lists", () => {
       ticket_project_options: ["security_invoker=false"],
       ticket_site_options: ["security_invoker=false"],
       work_orders_list: ["security_invoker=true"],
+    });
+  });
+
+  it("keep the deployed build's columns, in their order, and only append", async () => {
+    // As production has them: 20261217120200's work_orders_list and
+    // service_tickets_list, and 20261217130000's projects_list, whose last
+    // column, documents_handed_over_before_tracking, stays before the search
+    // keys appended here.
+    const deployed = [
+      ["work_orders_list", "20261217120200"],
+      ["service_tickets_list", "20261217120200"],
+      ["projects_list", "20261217130000"],
+    ] as const;
+    await rolledBack(async (db) => {
+      for (const [view, prefix] of deployed) {
+        await db.query(deployedView(view, prefix));
+        const before = await viewColumns(db, `pg_temp.deployed_${view}`);
+        const after = await viewColumns(db, `public.${view}`);
+        expect(after.length, view).toBeGreaterThan(before.length);
+        expect(after.slice(0, before.length), view).toEqual(before);
+      }
+      const projects = await viewColumns(db, "public.projects_list");
+      const at = (name: string) => projects.findIndex((c) => c.name === name);
+      expect(at("documents_handed_over_before_tracking")).toBe(at("feasibility_expired") + 1);
+      expect(at("consumer_key")).toBe(at("documents_handed_over_before_tracking") + 1);
     });
   });
 
