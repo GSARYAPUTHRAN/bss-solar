@@ -72,7 +72,12 @@ export default async function NewTicketPage({
           <ProjectField
             projects={projects}
             projectId={project_id}
-            emptyHint="No projects yet. Approve a work order first."
+            emptyHint={
+              // A supervisor cannot approve work orders: only the office can.
+              isOfficeRole(profile.role)
+                ? "No projects yet. Approve a work order first."
+                : "No projects yet. They appear here once the office approves a sale."
+            }
           />
 
           <FormGrid>

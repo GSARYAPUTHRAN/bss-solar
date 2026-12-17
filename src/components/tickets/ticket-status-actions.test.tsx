@@ -92,6 +92,21 @@ describe("TicketStatusActions", () => {
     expect(ErrorPage.caught).toBeNull();
   });
 
+  it("asks before completing, saying the service desk is told and can reopen it", async () => {
+    const user = userEvent.setup();
+    render(<TicketStatusActions ticketId="t1" ticketNo="BSS-2610-1001" status="in_progress" />);
+
+    await user.click(screen.getByRole("button", { name: "Mark completed: BSS-2610-1001" }));
+
+    const dialog = await screen.findByRole("dialog");
+    // The office and supervisors run the desk: either may reopen it.
+    expect(dialog).toHaveTextContent(
+      "The service desk will be notified that the service is done. Only the service desk can reopen a completed ticket.",
+    );
+    expect(dialog).not.toHaveTextContent(/office/i);
+    expect(actions.setTicketStatus).not.toHaveBeenCalled();
+  });
+
   it("still hands a redirect (session expired) to Next instead of toasting it", async () => {
     const user = userEvent.setup();
     let redirectError: unknown;
