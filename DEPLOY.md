@@ -810,11 +810,12 @@ insert into work_orders (
   id, coordinator_id, client_name, client_phone, address, plant_capacity, plan_type,
   advance_amount, advance_method, advance_paid_on, advance_reference, total_cost,
   order_date, status, consumer_number, notes, kseb_section, financing_type,
-  loan_bank_name, feasibility_date, created_at, updated_at)
+  loan_bank_name, feasibility_date, location_url, created_at, updated_at)
 select w.id, w.coordinator_id, w.client_name, w.client_phone, w.address, w.plant_capacity,
   w.plan_type, w.advance_amount, w.advance_method, w.advance_paid_on, w.advance_reference,
   w.total_cost, w.order_date, w.status, w.consumer_number, w.notes, w.kseb_section,
-  w.financing_type, w.loan_bank_name, w.feasibility_date, w.created_at, w.updated_at
+  w.financing_type, w.loan_bank_name, w.feasibility_date, w.location_url, w.created_at,
+  w.updated_at
 from restore r, jsonb_populate_record(null::work_orders, r.snapshot) w
 where r.table_name = 'work_orders';
 
@@ -870,13 +871,14 @@ where r.table_name = 'coordinator_incentive_payments';
 
 -- g) Service tickets were kept but lost their project link; the project's snapshot lists
 --    them (service_ticket_ids). Link back those that are still unlinked (one linked to
---    another project since, or deleted, is left alone).
+--    another project or to a service-only plant since, or deleted, is left alone).
 update service_tickets t
    set project_id = (r.snapshot->>'id')::uuid
   from restore r, jsonb_array_elements_text(r.snapshot->'service_ticket_ids') linked(id)
  where r.table_name = 'projects'
    and t.id = linked.id::uuid
-   and t.project_id is null;
+   and t.project_id is null
+   and t.service_plant_id is null;
 
 -- Check the sale, then:
 commit;   -- or rollback;
@@ -908,8 +910,8 @@ Smaller deletes, each in its own transaction:
   `insert into payments select (jsonb_populate_record(null::payments, snapshot)).* from deleted_records where id = <log row id>;`
 - **A deleted incentive** (*Delete …'s incentive*; the person is still on the sale):
   build `restore` from that delete's `tx` (without the id filter) and run e) and f).
-- **A service ticket** (keeps its ticket number; its project, if it had one, and its
-  engineer must still exist):
+- **A service ticket** (keeps its ticket number; its project or service-only plant, if it
+  had one, and its engineer must still exist — restore a deleted plant first):
   `insert into service_tickets select (jsonb_populate_record(null::service_tickets, snapshot)).* from deleted_records where id = <log row id>;`
   A completed or cancelled ticket keeps its `closed_at`; one deleted before 2026-12-17 has
   none in its snapshot and is dated by its last change, so its *Closed in* runs to then.
@@ -921,7 +923,12 @@ Smaller deletes, each in its own transaction:
   brands and the documents handover: the log has the old milestones (`project_milestones`
   rows in that delete's `tx`), and the project's snapshot has the rest and lists the
   tickets it had; link them to the new project:
-  `update service_tickets set project_id = '<new project id>' where project_id is null and id in (select jsonb_array_elements_text(snapshot->'service_ticket_ids')::uuid from deleted_records where tx = <tx> and table_name = 'projects');`
+  `update service_tickets set project_id = '<new project id>' where project_id is null and service_plant_id is null and id in (select jsonb_array_elements_text(snapshot->'service_ticket_ids')::uuid from deleted_records where tx = <tx> and table_name = 'projects');`
+- **A service-only plant** (only a plant with no tickets can be deleted, so nothing needs
+  relinking; refused if another plant or a live BSS project has taken its consumer number
+  since — then use that one):
+  `insert into service_plants select (jsonb_populate_record(null::service_plants, snapshot)).* from deleted_records where id = <log row id>;`
+  Who recorded it comes back while that team member's account still exists.
 - **A team member** cannot be restored with SQL (their sign-in is gone): add them again on
   Team, then put them back on their sales.
 

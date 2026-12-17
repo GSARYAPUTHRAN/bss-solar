@@ -258,6 +258,27 @@ begin
 end;
 $$;
 
+-- A KSEB consumer number as it is compared: spaces, "-", "/" and "." taken
+-- out, lower-cased; NULL unless a digit 1-9 is left ("NA", "Nil", "0"
+-- are what a sheet says when there is no number). Mirrored in
+-- normaliseConsumerNumber() — change both together. IMMUTABLE: it backs the
+-- unique index on service_plants.
+create or replace function consumer_key(p_number text)
+returns text language sql immutable strict parallel safe as $$
+  select case when k ~ '[1-9]' then k end
+  from (select lower(regexp_replace(p_number, '[\s/.-]+', '', 'g')) as k) s;
+$$;
+comment on function consumer_key(text) is
+  'A consumer number as it is compared: spaces, "-", "/" and "." removed, lower-cased; NULL unless a digit 1-9 is left (placeholders such as NA, Nil, 0). Twin of normaliseConsumerNumber() in src/lib/domain/duplicate-sales.ts.';
+
+-- Every digit of a field, run together; NULL when there is none. A phone
+-- field may hold two numbers, so a phone search matches a run of digits
+-- anywhere in it.
+create or replace function digits_only(p_value text)
+returns text language sql immutable strict parallel safe as $$
+  select nullif(regexp_replace(p_value, '[^0-9]', '', 'g'), '');
+$$;
+
 -- KSEB feasibility is valid for 30 days from its date and is never renewed:
 -- the plant must be commissioned by date + 30. The last
 -- feasibility_warning_days() before that deadline count as "expiring".
@@ -336,16 +357,24 @@ create table work_orders (
   -- The KSEB feasibility date (solar only), captured with the sale; kept equal
   -- to projects.feasibility_date by trigger. Valid 30 days, never renewed.
   feasibility_date date,
+  -- An optional Google Maps link to the site (https only), for the engineer.
+  location_url text,
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
 
   -- A custom plan has no KSEB process.
   constraint work_orders_feasibility_solar_only
-    check (plan_type = 'solar' or feasibility_date is null)
+    check (plan_type = 'solar' or feasibility_date is null),
+  constraint work_orders_location_url_https
+    check (location_url is null
+           or (location_url ~ '^https://[^[:space:]]+$' and char_length(location_url) <= 2000))
 );
 comment on column work_orders.feasibility_date is
   'The KSEB feasibility date (solar only), captured with the sale. Kept equal to projects.feasibility_date — the clock''s column — by trigger. Valid 30 days, never renewed.';
+
+comment on column work_orders.location_url is
+  'An optional Google Maps link to the site (https only), for the service engineer.';
 
 create index idx_work_orders_coordinator on work_orders(coordinator_id);
 create index idx_work_orders_status on work_orders(status);
@@ -656,9 +685,83 @@ comment on column coordinator_incentives.amount is
 comment on column coordinator_incentives.paid_on is
   'DERIVED by trigger from coordinator_incentive_payments: the date the incentive was settled in full, NULL while any of it is unpaid.';
 
+-- ============ SERVICE-ONLY PLANTS ============
+-- Plants BSS services but did not install (or installed before the app): the
+-- site of their service tickets, as a BSS project is for its own. A client
+-- name plus a consumer number or a phone; one plant per consumer number;
+-- never the consumer number of a live BSS project (guard_service_plant()).
+-- The office and supervisors read, record and edit them; can_delete() deletes
+-- one with no tickets (logged). Engineers see a plant only through their
+-- tickets, coordinators never.
+-- installer: 'BSS' for a plant BSS installed before the app, else the
+-- installer's name (NULL when not known). Brands as on projects.
+create table service_plants (
+  id uuid primary key default gen_random_uuid(),
+  client_name text not null,
+  client_phone text,
+  address text,
+  location_url text,
+  consumer_number text,
+  kseb_section text,
+  plant_capacity text,
+  panel_brand text,
+  inverter_brand text,
+  installer text,
+  installed_on date,
+  notes text,
+  created_by uuid references profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint service_plants_client_name_valid
+    check (client_name = btrim(client_name) and char_length(client_name) between 1 and 200),
+  -- Someone to find it by: a consumer number or a phone.
+  constraint service_plants_reachable
+    check (consumer_key(consumer_number) is not null
+           or digits_only(client_phone) is not null),
+  constraint service_plants_client_phone_length
+    check (client_phone is null or char_length(client_phone) <= 100),
+  constraint service_plants_address_length
+    check (address is null or char_length(address) <= 1000),
+  constraint service_plants_location_url_https
+    check (location_url is null
+           or (location_url ~ '^https://[^[:space:]]+$' and char_length(location_url) <= 2000)),
+  constraint service_plants_consumer_number_length
+    check (consumer_number is null or char_length(consumer_number) <= 50),
+  constraint service_plants_kseb_section_length
+    check (kseb_section is null or char_length(kseb_section) <= 100),
+  constraint service_plants_plant_capacity_length
+    check (plant_capacity is null or char_length(plant_capacity) <= 100),
+  constraint service_plants_panel_brand_valid
+    check (panel_brand is null
+           or (panel_brand = btrim(panel_brand) and char_length(panel_brand) between 1 and 80)),
+  constraint service_plants_inverter_brand_valid
+    check (inverter_brand is null
+           or (inverter_brand = btrim(inverter_brand) and char_length(inverter_brand) between 1 and 80)),
+  constraint service_plants_installer_valid
+    check (installer is null
+           or (installer = btrim(installer) and char_length(installer) between 1 and 200)),
+  constraint service_plants_notes_length
+    check (notes is null or char_length(notes) <= 1000)
+);
+comment on table service_plants is
+  'Plants BSS services but did not install (or installed before the app): the site of their service tickets. The office and supervisors record and edit them; can_delete() deletes one with no tickets.';
+comment on column service_plants.installer is
+  'Who installed the plant: ''BSS'' for a plant BSS installed before the app, else the installer''s name; NULL when not known.';
+comment on column service_plants.location_url is
+  'An optional Google Maps link to the site (https only).';
+
+-- One plant per consumer number, whatever spaces or dashes it was typed with.
+create unique index uniq_service_plants_consumer_key
+  on service_plants (consumer_key(consumer_number))
+  where consumer_key(consumer_number) is not null;
+revoke all on service_plants from anon;
+
 -- ============ SERVICE TICKETS (BSS Service Sheet) ============
 create table service_tickets (
   id uuid primary key default uuid_generate_v4(),
+  -- The site: a BSS project, or a service-only plant (service_plant_id, at
+  -- the end) — never both; an old ticket, or one whose project was deleted,
+  -- may have neither.
   project_id uuid references projects(id) on delete set null,
   ticket_no text unique,                       -- human-friendly ref for PDF
   ticket_type ticket_type not null default 'routine_6m',
@@ -712,11 +815,22 @@ create table service_tickets (
   created_by uuid references profiles(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  closed_at timestamptz                        -- completed / cancelled (by trigger)
+  closed_at timestamptz,                       -- completed / cancelled (by trigger)
+  -- A service-only plant's ticket (2026-12-18; listed last so its column
+  -- comment follows closed_at's, as in the migrations).
+  service_plant_id uuid references service_plants(id) on delete restrict,
+
+  constraint service_tickets_one_site
+    check (project_id is null or service_plant_id is null)
 );
 comment on column service_tickets.closed_at is
   'When the ticket was completed or cancelled (stamped by guard_service_ticket); NULL while it is open.';
+comment on column service_tickets.service_plant_id is
+  'The service-only plant the ticket is for (a ticket is for a BSS project or a plant, never both). Set and changed by the service desk only.';
 create index idx_tickets_project on service_tickets(project_id);
+create index idx_tickets_service_plant
+  on service_tickets (service_plant_id)
+  where service_plant_id is not null;
 create index idx_tickets_status on service_tickets(status);
 create index idx_tickets_type on service_tickets(ticket_type);
 create index idx_tickets_created_at on service_tickets (created_at desc);
@@ -851,7 +965,7 @@ grant select, insert, update, delete on push_subscriptions to service_role;
 create table deleted_records (
   id bigint generated always as identity primary key,
   -- work_orders | projects | project_milestones | payments | service_tickets
-  -- | work_order_coordinators | coordinator_incentives
+  -- | service_plants | work_order_coordinators | coordinator_incentives
   -- | coordinator_incentive_payments | profiles
   table_name text not null,
   -- The row's id; work_order_coordinators and coordinator_incentives (no id)
@@ -870,7 +984,7 @@ create table deleted_records (
 create index idx_deleted_records_deleted_at on deleted_records (deleted_at desc);
 create index idx_deleted_records_tx on deleted_records (tx);
 comment on table deleted_records is
-  'Every delete made by a signed-in user, with a full snapshot of the row (written by log_deletion()): work orders, projects (with service_ticket_ids, the tickets linked at the time), milestones, payments, service tickets, who shared a deleted sale, incentives, instalments and profiles. Rows of one delete share its tx. Restore with SQL from the snapshot (DEPLOY.md, "Restoring a deleted sale").';
+  'Every delete made by a signed-in user, with a full snapshot of the row (written by log_deletion()): work orders, projects (with service_ticket_ids, the tickets linked at the time), milestones, payments, service tickets, service-only plants, who shared a deleted sale, incentives, instalments and profiles. Rows of one delete share its tx. Restore with SQL from the snapshot (DEPLOY.md, "Restoring a deleted sale").';
 
 revoke all on deleted_records from anon, authenticated;
 revoke all on sequence deleted_records_id_seq from anon, authenticated;
@@ -939,6 +1053,10 @@ create trigger t_payments_log_delete after delete on payments
   for each row execute function log_deletion();
 create trigger t_service_tickets_log_delete after delete on service_tickets
   for each row execute function log_deletion();
+-- A plant with tickets cannot be deleted (service_tickets.service_plant_id is
+-- ON DELETE RESTRICT).
+create trigger t_service_plants_log_delete after delete on service_plants
+  for each row execute function log_deletion();
 -- An incentive row goes with its membership; one without an amount is noise.
 create trigger t_coordinator_incentives_log_delete after delete on coordinator_incentives
   for each row when (old.amount is not null) execute function log_deletion();
@@ -961,6 +1079,8 @@ create trigger t_proj_updated before update on projects
   for each row execute function touch_updated_at();
 create trigger t_ticket_updated before update on service_tickets
   for each row execute function touch_updated_at();
+create trigger t_service_plants_updated before update on service_plants
+  for each row execute function touch_updated_at();
 create trigger t_payment_updated before update on payments
   for each row execute function touch_updated_at();
 create trigger t_cip_updated before update on coordinator_incentive_payments
@@ -979,6 +1099,7 @@ alter table push_subscriptions enable row level security;
 alter table work_order_coordinators enable row level security;
 alter table coordinator_incentives enable row level security;
 alter table deleted_records enable row level security;
+alter table service_plants enable row level security;
 
 -- PROFILES: user reads own; admin reads all; user updates own (never their
 -- roles, only which held role they work in — see guard_profile_role, which
@@ -1084,6 +1205,20 @@ create policy ticket_coordinator_insert on service_tickets for insert
     and assigned_to is null
     and status = 'open'
   );
+
+-- SERVICE-ONLY PLANTS: the office and supervisors (the service desk) read,
+-- record and edit them; deleting is the one delete switch's. Engineers read a
+-- plant only through their tickets (definer views and RPCs), coordinators
+-- never.
+create policy service_plants_select on service_plants for select
+  using ((select can_manage_tickets()));
+create policy service_plants_insert on service_plants for insert
+  with check ((select can_manage_tickets()));
+create policy service_plants_update on service_plants for update
+  using ((select can_manage_tickets()))
+  with check ((select can_manage_tickets()));
+create policy service_plants_delete on service_plants for delete
+  using ((select can_delete()));
 
 -- PAYMENTS: the office records and corrects; a deleter (can_delete()) deletes;
 -- a coordinator reads the payments on their work orders (every coordinator of
@@ -1954,13 +2089,62 @@ create trigger t_proj_stamp_documents
     documents_handed_over_before_tracking on projects
   for each row execute function stamp_project_documents();
 
+-- Who recorded a plant, and when, come from the session and never change; a
+-- server context (the seed, a restore from the deletion log) keeps what it
+-- brings while that member still exists, and the FK's ON DELETE SET NULL (a
+-- profile deleted) passes untouched. In every context a consumer number of a
+-- live BSS project (not cancelled or refunded) is refused when it is given or
+-- changed: that plant's tickets are raised on its project.
+create or replace function guard_service_plant()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_key text := consumer_key(new.consumer_number);
+begin
+  if tg_op = 'INSERT' then
+    if auth.uid() is not null then
+      new.created_by := auth.uid();
+      new.created_at := now();
+      new.updated_at := now();
+    elsif new.created_by is not null
+          and not exists (select 1 from profiles where id = new.created_by) then
+      new.created_by := null;
+    end if;
+  else
+    if new.created_by is not null and new.created_by is distinct from old.created_by then
+      new.created_by := old.created_by;
+    end if;
+    if auth.uid() is not null then
+      new.created_at := old.created_at;
+    end if;
+  end if;
+
+  if v_key is not null
+     and (tg_op = 'INSERT' or v_key is distinct from consumer_key(old.consumer_number))
+     and exists (
+       select 1
+       from projects p
+       join work_orders w on w.id = p.work_order_id
+       where p.cancellation is null
+         and consumer_key(w.consumer_number) = v_key
+     ) then
+    raise exception 'This consumer number belongs to a BSS project: raise the ticket on that project'
+      using errcode = '23505',
+            hint = 'Search for the consumer number when raising the ticket and pick the project.';
+  end if;
+  return new;
+end;
+$$;
+create trigger t_service_plants_guard before insert or update on service_plants
+  for each row execute function guard_service_plant();
+
 -- Service tickets: (a) only someone who HOLDS the service engineer role can
 -- hold one, whichever role they are working in; (b) field staff
 -- may change ONLY the status, and only to in_progress / completed — the trigger
--- diffs the whole row, so new columns are protected automatically; (c) a
--- request raised by someone who does not manage tickets starts with an empty
--- sheet; (d) completing a ticket without a service date stamps today (IST);
--- (e) closed_at follows the status.
+-- diffs the whole row, so new columns (the site among them) are protected
+-- automatically; (c) a request raised by someone who does not manage tickets
+-- is for a BSS project (only the desk raises one for a service-only plant)
+-- and starts with an empty sheet; (d) completing a ticket without a service
+-- date stamps today (IST); (e) closed_at follows the status.
 create or replace function guard_service_ticket()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -1976,9 +2160,10 @@ begin
       using errcode = '23514';
   end if;
 
-  -- (b) Field staff move the status; the rest of the sheet belongs to those who
-  --     manage tickets (the office and supervisors). Server-side contexts
-  --     (auth.uid() IS NULL) are exempt too.
+  -- (b) Field staff move the status; the rest of the sheet — and which site
+  --     the ticket is for — belongs to those who manage tickets (the office
+  --     and supervisors). Server-side contexts (auth.uid() IS NULL) are exempt
+  --     too.
   if tg_op = 'UPDATE' and auth.uid() is not null and not can_manage_tickets() then
     if (to_jsonb(new) - array['status', 'updated_at'])
        is distinct from (to_jsonb(old) - array['status', 'updated_at']) then
@@ -1999,10 +2184,15 @@ begin
   end if;
 
   -- (c) A request raised by someone who does not manage tickets (a coordinator,
-  --     for a client of theirs) carries only the project, the type and the
-  --     complaint: the service sheet, the charges and every date start empty.
-  --     Whether they may raise it at all is ticket_coordinator_insert's.
+  --     for a client of theirs) is for a BSS project and carries only the
+  --     project, the type and the complaint: the service sheet, the charges
+  --     and every date start empty. Whether they may raise it at all is
+  --     ticket_coordinator_insert's.
   if tg_op = 'INSERT' and auth.uid() is not null and not can_manage_tickets() then
+    if new.service_plant_id is not null then
+      raise exception 'Only the service desk can raise a ticket for a service-only plant'
+        using errcode = '42501';
+    end if;
     new.scheduled_date := null;
     new.service_date := null;
     new.sys_capacity := null;
@@ -2108,7 +2298,11 @@ create trigger t_ticket_assign_no before insert on service_tickets
 -- caller's (RLS on coordinator_incentives: the office sees everyone's, a
 -- coordinator only their own). coordinator_id, coordinator_incentive and
 -- incentive_paid_on are DEPRECATED compat columns for the previous build.
--- Columns are only ever appended (the previous build reads them by name).
+-- consumer_key (consumer_key()) and client_phone_digits (digits_only()) are
+-- what a search by consumer number or phone matches, however it was typed.
+-- Columns are only ever appended (the previous build reads them by name), and
+-- a CREATE OR REPLACE restates security_invoker — left out, the view would
+-- turn into a definer view and bypass RLS.
 create view work_orders_list
 with (security_invoker = true) as
 select
@@ -2149,7 +2343,12 @@ select
              or (w.status = 'approved' and pr.id is not null
                  and not pr.is_completed and pr.cancellation is null))
        then (w.feasibility_date + feasibility_validity_days()) - ist_today()
-  end as feasibility_days_left
+  end as feasibility_days_left,
+  -- 2026-12-18: the search keys (consumer number and phone as they are
+  -- compared) and the site's map pin.
+  consumer_key(w.consumer_number) as consumer_key,
+  digits_only(w.client_phone) as client_phone_digits,
+  w.location_url
 from work_orders w
 left join projects pr on pr.work_order_id = w.id
 left join lateral (
@@ -2259,7 +2458,12 @@ select
   (not pr.is_completed and pr.cancellation is null and pr.feasibility_date is not null
     and pr.feasibility_date + feasibility_validity_days() < ist_today()) as feasibility_expired,
   -- 2026-12-17 (later). Handed over before the app tracked handovers.
-  pr.documents_handed_over_before_tracking
+  pr.documents_handed_over_before_tracking,
+  -- 2026-12-18: the search keys (consumer number and phone as they are
+  -- compared) and the site's map pin.
+  consumer_key(wo.consumer_number) as consumer_key,
+  digits_only(wo.client_phone) as client_phone_digits,
+  wo.location_url
 from projects pr
 left join work_orders wo on wo.id = pr.work_order_id
 left join lateral (
@@ -2310,13 +2514,16 @@ left join lateral (
 
 -- A DEFINER view: it reads the base tables as its owner, so the WHERE clause
 -- is the access rule (ticket_select's, plus the supervisor) — keep the two in
--- step. Signed-in users only.
+-- step. Signed-in users only. A ticket's site is its BSS project or its
+-- service-only plant (never both): the site columns fall back to the plant;
+-- project_id stays a BSS project's only. A plant's tickets reach the office,
+-- supervisors and the engineer assigned, never a coordinator.
 create view service_tickets_list
 with (security_invoker = false) as
 select
   t.id, t.ticket_no, t.ticket_type, t.status, t.scheduled_date, t.service_date,
   t.total, t.created_at, t.project_id,
-  wo.client_name,
+  coalesce(wo.client_name, sp.client_name) as client_name,
   t.assigned_to,
   eng.full_name as assignee_name,
   -- 2026-12-17
@@ -2324,16 +2531,31 @@ select
   t.closed_at,
   t.created_by,
   creator.full_name as created_by_name,
-  wo.client_phone,
-  wo.address,
-  wo.plant_capacity,
-  wo.consumer_number,
-  wo.kseb_section,
-  pr.panel_brand,
-  pr.inverter_brand
+  coalesce(wo.client_phone, sp.client_phone) as client_phone,
+  coalesce(wo.address, sp.address) as address,
+  coalesce(wo.plant_capacity, sp.plant_capacity) as plant_capacity,
+  coalesce(wo.consumer_number, sp.consumer_number) as consumer_number,
+  coalesce(wo.kseb_section, sp.kseb_section) as kseb_section,
+  coalesce(pr.panel_brand, sp.panel_brand) as panel_brand,
+  coalesce(pr.inverter_brand, sp.inverter_brand) as inverter_brand,
+  -- 2026-12-18
+  t.service_plant_id,
+  case when t.project_id is not null then 'project'
+       when t.service_plant_id is not null then 'service_plant'
+  end as site_kind,
+  wo.plan_type,
+  case when t.project_id is not null then 'BSS' else sp.installer end as installer,
+  case when t.project_id is not null
+       then case when pr.is_completed then (pr.completed_at at time zone 'Asia/Kolkata')::date end
+       else sp.installed_on
+  end as commissioned_on,
+  coalesce(wo.location_url, sp.location_url) as location_url,
+  consumer_key(coalesce(wo.consumer_number, sp.consumer_number)) as consumer_key,
+  digits_only(coalesce(wo.client_phone, sp.client_phone)) as client_phone_digits
 from service_tickets t
 left join projects pr on pr.id = t.project_id
 left join work_orders wo on wo.id = pr.work_order_id
+left join service_plants sp on sp.id = t.service_plant_id
 left join profiles eng on eng.id = t.assigned_to
 left join profiles creator on creator.id = t.created_by
 where (select is_admin())
@@ -2360,6 +2582,107 @@ where (select can_manage_tickets())
 
 revoke all on ticket_project_options from anon, authenticated, service_role;
 grant select on ticket_project_options to authenticated;
+
+-- The service-only plants list (/projects/service-plants). SECURITY INVOKER:
+-- the caller's RLS decides — the office and supervisors see every plant and
+-- ticket, anyone else nothing. A last visit is a completed ticket's service
+-- date.
+create view service_plants_list
+with (security_invoker = true) as
+select
+  sp.id, sp.client_name, sp.client_phone, sp.address, sp.location_url,
+  sp.consumer_number, sp.kseb_section, sp.plant_capacity,
+  sp.panel_brand, sp.inverter_brand, sp.installer, sp.installed_on, sp.notes,
+  sp.created_by, sp.created_at, sp.updated_at,
+  consumer_key(sp.consumer_number) as consumer_key,
+  digits_only(sp.client_phone) as client_phone_digits,
+  coalesce(tk.total_count, 0)::integer as tickets_total,
+  coalesce(tk.open_count, 0)::integer as open_tickets,
+  tk.open_ticket_no,
+  tk.last_visit_on,
+  tk.last_ticket_at
+from service_plants sp
+left join lateral (
+  select
+    count(*) as total_count,
+    count(*) filter (where t.status in ('open', 'scheduled', 'in_progress')) as open_count,
+    (array_agg(t.ticket_no order by t.created_at desc, t.id desc)
+       filter (where t.status in ('open', 'scheduled', 'in_progress')))[1] as open_ticket_no,
+    max(t.service_date) filter (where t.status = 'completed') as last_visit_on,
+    max(t.created_at) as last_ticket_at
+  from service_tickets t
+  where t.service_plant_id = sp.id
+) tk on true;
+
+revoke all on service_plants_list from anon;
+grant select on service_plants_list to authenticated, service_role;
+
+-- Every site a ticket may be raised for (the ticket form's picker): BSS
+-- projects — all of them for the office and supervisors, a coordinator's own
+-- (shared sales included) — and service-only plants for the office and
+-- supervisors. A DEFINER view with its own access filter, so a supervisor gets
+-- the client's name and consumer number without reading the sales tables —
+-- and no money. A plant is installed, so it reads as completed. open_tickets
+-- counts the site's open, scheduled and in-progress tickets; open_ticket_no is
+-- the newest of them.
+create view ticket_site_options
+with (security_invoker = false) as
+select
+  'project'::text as kind,
+  pr.id,
+  wo.client_name,
+  wo.client_phone,
+  wo.address,
+  wo.consumer_number,
+  consumer_key(wo.consumer_number) as consumer_key,
+  digits_only(wo.client_phone) as client_phone_digits,
+  wo.kseb_section,
+  wo.plant_capacity,
+  pr.cancellation,
+  pr.is_completed,
+  coalesce(o.open_tickets, 0)::integer as open_tickets,
+  o.open_ticket_no
+from projects pr
+join work_orders wo on wo.id = pr.work_order_id
+left join lateral (
+  select
+    count(*) as open_tickets,
+    (array_agg(t.ticket_no order by t.created_at desc, t.id desc))[1] as open_ticket_no
+  from service_tickets t
+  where t.project_id = pr.id
+    and t.status in ('open', 'scheduled', 'in_progress')
+) o on true
+where (select can_manage_tickets())
+   or pr.id in (select my_project_ids())
+union all
+select
+  'service_plant'::text,
+  sp.id,
+  sp.client_name,
+  sp.client_phone,
+  sp.address,
+  sp.consumer_number,
+  consumer_key(sp.consumer_number),
+  digits_only(sp.client_phone),
+  sp.kseb_section,
+  sp.plant_capacity,
+  null::project_cancellation,
+  true,
+  coalesce(o.open_tickets, 0)::integer,
+  o.open_ticket_no
+from service_plants sp
+left join lateral (
+  select
+    count(*) as open_tickets,
+    (array_agg(t.ticket_no order by t.created_at desc, t.id desc))[1] as open_ticket_no
+  from service_tickets t
+  where t.service_plant_id = sp.id
+    and t.status in ('open', 'scheduled', 'in_progress')
+) o on true
+where (select can_manage_tickets());
+
+revoke all on ticket_site_options from anon, authenticated, service_role;
+grant select on ticket_site_options to authenticated;
 
 -- ============ AGGREGATES (scalability) ============
 -- Single aggregate queries instead of loading every row to count in the app.
@@ -2457,10 +2780,11 @@ $$;
 -- SECURITY DEFINER entry points with exactly the reach their callers need.
 -- EXECUTE is revoked from PUBLIC/anon on each: they are for signed-in users.
 
--- A service engineer's worklist, with just enough site detail to do the job.
--- Engineers get NO table access to work_orders / projects, so contract values,
--- payments and coordinator incentives never reach them. Filterable, orderable
--- and paginated by PostgREST like a view.
+-- A service engineer's worklist, with just enough site detail to do the job:
+-- the BSS project's or the service-only plant's. Engineers get NO table access
+-- to work_orders / projects / service_plants, so contract values, payments and
+-- coordinator incentives never reach them. Filterable, orderable and paginated
+-- by PostgREST like a view. Columns are only ever appended.
 create or replace function engineer_tickets()
 returns table (
   id uuid,
@@ -2477,21 +2801,107 @@ returns table (
   address text,
   plant_capacity text,
   consumer_number text,
-  kseb_section text
+  kseb_section text,
+  -- 2026-12-18
+  panel_brand text,
+  inverter_brand text,
+  commissioned_on date,
+  plan_type plan_type,
+  site_kind text,
+  service_plant_id uuid,
+  location_url text,
+  consumer_key text,
+  client_phone_digits text,
+  installer text
 )
 language sql stable security definer set search_path = public as $$
   select
     t.id, t.ticket_no, t.ticket_type, t.status, t.scheduled_date,
     t.service_date, t.nature_of_complaint, t.created_at, t.project_id,
-    wo.client_name, wo.client_phone, wo.address, wo.plant_capacity,
-    wo.consumer_number, wo.kseb_section
+    coalesce(wo.client_name, sp.client_name),
+    coalesce(wo.client_phone, sp.client_phone),
+    coalesce(wo.address, sp.address),
+    coalesce(wo.plant_capacity, sp.plant_capacity),
+    coalesce(wo.consumer_number, sp.consumer_number),
+    coalesce(wo.kseb_section, sp.kseb_section),
+    coalesce(p.panel_brand, sp.panel_brand),
+    coalesce(p.inverter_brand, sp.inverter_brand),
+    case when t.project_id is not null
+         then case when p.is_completed then (p.completed_at at time zone 'Asia/Kolkata')::date end
+         else sp.installed_on
+    end,
+    wo.plan_type,
+    case when t.project_id is not null then 'project'
+         when t.service_plant_id is not null then 'service_plant'
+    end,
+    t.service_plant_id,
+    coalesce(wo.location_url, sp.location_url),
+    consumer_key(coalesce(wo.consumer_number, sp.consumer_number)),
+    digits_only(coalesce(wo.client_phone, sp.client_phone)),
+    case when t.project_id is not null then 'BSS' else sp.installer end
   from service_tickets t
   left join projects p on p.id = t.project_id
   left join work_orders wo on wo.id = p.work_order_id
+  left join service_plants sp on sp.id = t.service_plant_id
   where t.assigned_to = auth.uid();
 $$;
 revoke execute on function engineer_tickets() from public, anon;
 grant execute on function engineer_tickets() to authenticated, service_role;
+
+-- The other tickets of a ticket's site (its BSS project or its service-only
+-- plant), newest visit first, the last 10: what was found and done, by whom,
+-- and the equipment the sheet recorded — never the charges. Keyed by a ticket
+-- the caller may read (ticket_select's rule: the office and supervisors, the
+-- engineer assigned while working as one, a coordinator of the project; and
+-- server contexts), so nobody can list an arbitrary site; anything else reads
+-- as no history. A ticket with no site has none.
+create or replace function ticket_site_history(p_ticket_id uuid)
+returns table (
+  id uuid,
+  ticket_no text,
+  ticket_type ticket_type,
+  status ticket_status,
+  created_at timestamptz,
+  scheduled_date date,
+  service_date date,
+  closed_at timestamptz,
+  nature_of_complaint text,
+  defects_found text,
+  action_taken text,
+  engineer_name text,
+  sys_make text,
+  sys_model text,
+  sys_serial_no text,
+  spv_make text
+)
+language sql stable security definer set search_path = public as $$
+  with anchor as (
+    select a.id, a.project_id, a.service_plant_id
+    from service_tickets a
+    where a.id = p_ticket_id
+      and (auth.uid() is null
+           or (select can_manage_tickets())
+           or (a.assigned_to = auth.uid() and (select is_service_engineer()))
+           or a.project_id in (select my_project_ids()))
+  )
+  select
+    t.id, t.ticket_no, t.ticket_type, t.status, t.created_at, t.scheduled_date,
+    t.service_date, t.closed_at, t.nature_of_complaint, t.defects_found,
+    t.action_taken, e.full_name, t.sys_make, t.sys_model, t.sys_serial_no,
+    t.spv_make
+  from anchor a
+  join service_tickets t
+    on t.id <> a.id
+   and ((a.project_id is not null and t.project_id = a.project_id)
+        or (a.service_plant_id is not null and t.service_plant_id = a.service_plant_id))
+  left join profiles e on e.id = t.assigned_to
+  order by coalesce(t.service_date, (t.created_at at time zone 'Asia/Kolkata')::date) desc,
+           t.created_at desc,
+           t.id
+  limit 10;
+$$;
+revoke execute on function ticket_site_history(uuid) from public, anon;
+grant execute on function ticket_site_history(uuid) to authenticated, service_role;
 
 -- Live commissioned plants per panel and inverter brand: the ticket filters,
 -- the services report's "Complaints by brand" and the brand suggestions. One
@@ -2521,10 +2931,10 @@ $$;
 revoke execute on function equipment_brand_stats() from public, anon;
 grant execute on function equipment_brand_stats() to authenticated, service_role;
 
--- Every brand on record, whatever the plant's status (in progress, cancelled
--- or commissioned): what a typed brand is matched against, so one brand keeps
--- one spelling from its first plant on. The office and supervisors (and server
--- contexts); nobody else.
+-- Every brand on record, on BSS projects (whatever their status) and on
+-- service-only plants: what a typed brand is matched against, so one brand
+-- keeps one spelling from its first plant on. The office and supervisors (and
+-- server contexts); nobody else.
 create or replace function equipment_brands()
 returns table (kind text, brand text)
 language plpgsql stable security definer set search_path = public as $$
@@ -2536,12 +2946,109 @@ begin
   return query
     select 'panel'::text, p.panel_brand from projects p where p.panel_brand is not null
     union
+    select 'panel'::text, s.panel_brand from service_plants s where s.panel_brand is not null
+    union
     select 'inverter'::text, p.inverter_brand from projects p where p.inverter_brand is not null
+    union
+    select 'inverter'::text, s.inverter_brand from service_plants s where s.inverter_brand is not null
     order by 1, 2;
 end;
 $$;
 revoke execute on function equipment_brands() from public, anon;
 grant execute on function equipment_brands() to authenticated, service_role;
+
+-- Records a panel and/or inverter brand missing on a ticket's site (its BSS
+-- project or service-only plant) and returns the site's brands. A brand on
+-- record is never overwritten; a typed brand is tidied (spaces) and takes the
+-- spelling of a brand on record that matches it whatever its case (the one
+-- with capitals and small letters first, then in capitals, then in small
+-- letters, as recordedBrandsOf() orders them). The office and supervisors,
+-- and the engineer the ticket is assigned to while working as one (and server
+-- contexts); a ticket the caller may not work on reads as refused.
+create or replace function fill_site_equipment(
+  p_ticket_id uuid,
+  p_panel text default null,
+  p_inverter text default null
+)
+returns table (panel_brand text, inverter_brand text)
+language plpgsql security definer set search_path = public as $$
+#variable_conflict use_column
+declare
+  v_project uuid;
+  v_plant uuid;
+  v_panel text := nullif(btrim(regexp_replace(coalesce(p_panel, ''), '\s+', ' ', 'g')), '');
+  v_inverter text := nullif(btrim(regexp_replace(coalesce(p_inverter, ''), '\s+', ' ', 'g')), '');
+begin
+  select t.project_id, t.service_plant_id
+    into v_project, v_plant
+  from service_tickets t
+  where t.id = p_ticket_id
+    and (auth.uid() is null
+         or can_manage_tickets()
+         or (t.assigned_to = auth.uid() and is_service_engineer()));
+  if not found then
+    raise exception 'Only the service desk or the engineer on this ticket can record the plant''s brands'
+      using errcode = '42501';
+  end if;
+  if v_project is null and v_plant is null then
+    raise exception 'This ticket is not linked to a plant' using errcode = '22023';
+  end if;
+  if char_length(v_panel) > 80 or char_length(v_inverter) > 80 then
+    raise exception 'A brand can be at most 80 characters' using errcode = '23514';
+  end if;
+
+  select coalesce((
+    select k.brand
+    from (
+      select p.panel_brand as brand from projects p where p.panel_brand is not null
+      union
+      select s.panel_brand from service_plants s where s.panel_brand is not null
+    ) k
+    where lower(regexp_replace(k.brand, '\s+', ' ', 'g')) = lower(v_panel)
+    order by case when k.brand <> lower(k.brand) and k.brand <> upper(k.brand) then 0
+                  when k.brand <> lower(k.brand) then 1
+                  else 2 end,
+             k.brand
+    limit 1), v_panel)
+    into v_panel;
+  select coalesce((
+    select k.brand
+    from (
+      select p.inverter_brand as brand from projects p where p.inverter_brand is not null
+      union
+      select s.inverter_brand from service_plants s where s.inverter_brand is not null
+    ) k
+    where lower(regexp_replace(k.brand, '\s+', ' ', 'g')) = lower(v_inverter)
+    order by case when k.brand <> lower(k.brand) and k.brand <> upper(k.brand) then 0
+                  when k.brand <> lower(k.brand) then 1
+                  else 2 end,
+             k.brand
+    limit 1), v_inverter)
+    into v_inverter;
+
+  if v_project is not null then
+    update projects p
+       set panel_brand = coalesce(p.panel_brand, v_panel),
+           inverter_brand = coalesce(p.inverter_brand, v_inverter)
+     where p.id = v_project
+       and ((p.panel_brand is null and v_panel is not null)
+            or (p.inverter_brand is null and v_inverter is not null));
+    return query
+      select p.panel_brand, p.inverter_brand from projects p where p.id = v_project;
+  else
+    update service_plants s
+       set panel_brand = coalesce(s.panel_brand, v_panel),
+           inverter_brand = coalesce(s.inverter_brand, v_inverter)
+     where s.id = v_plant
+       and ((s.panel_brand is null and v_panel is not null)
+            or (s.inverter_brand is null and v_inverter is not null));
+    return query
+      select s.panel_brand, s.inverter_brand from service_plants s where s.id = v_plant;
+  end if;
+end;
+$$;
+revoke execute on function fill_site_equipment(uuid, text, text) from public, anon;
+grant execute on function fill_site_equipment(uuid, text, text) to authenticated, service_role;
 
 -- The only write path for who shares a sale. Office (or a server context): any
 -- list. The first coordinator of a PENDING work order: add partners only

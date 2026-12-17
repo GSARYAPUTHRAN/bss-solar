@@ -24,8 +24,8 @@ declare
   business_tables constant text[] := array[
     'notification_dedupe', 'notifications', 'coordinator_incentive_payments',
     'coordinator_incentives', 'work_order_coordinators', 'payments',
-    'service_tickets', 'project_milestones', 'projects', 'work_orders',
-    'deleted_records'
+    'service_tickets', 'service_plants', 'project_milestones', 'projects',
+    'work_orders', 'deleted_records'
   ];
 
   wanted text[];
@@ -89,7 +89,7 @@ begin
   lock table public.work_orders, public.work_order_coordinators,
     public.coordinator_incentives, public.coordinator_incentive_payments,
     public.projects, public.project_milestones,
-    public.service_tickets, public.payments, public.notifications,
+    public.service_tickets, public.service_plants, public.payments, public.notifications,
     public.notification_dedupe, public.push_subscriptions, public.profiles,
     public.deleted_records
     in exclusive mode;
@@ -159,6 +159,7 @@ from (values
   ('project_milestones', (select count(*) from public.project_milestones)),
   ('projects', (select count(*) from public.projects)),
   ('push_subscriptions', (select count(*) from public.push_subscriptions)),
+  ('service_plants', (select count(*) from public.service_plants)),
   ('service_tickets', (select count(*) from public.service_tickets)),
   ('work_order_coordinators', (select count(*) from public.work_order_coordinators)),
   ('work_orders', (select count(*) from public.work_orders))

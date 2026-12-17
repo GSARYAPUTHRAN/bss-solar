@@ -7,10 +7,10 @@ import { createFixtures, uniqueTag } from "./fixtures";
 
 /**
  * The 2026-11-04 migrations, the three 2026-12-17 team-feedback ones and the
- * 2026-12-18 multi-role one are idempotent and keep their promises when
- * replayed over a database that already has them (CI re-applies migrations; a
- * hand-run must be safe too). Each is replayed twice inside a transaction that
- * is rolled back, so the stored database is never touched.
+ * 2026-12-18 multi-role and service ones are idempotent and keep their
+ * promises when replayed over a database that already has them (CI re-applies
+ * migrations; a hand-run must be safe too). Each is replayed twice inside a
+ * transaction that is rolled back, so the stored database is never touched.
  *
  * Only the latest migration that defines an object can be replayed over the
  * current database unchanged: 20261104120100 (the list views and the KPIs) and
@@ -19,10 +19,15 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * still replayed on its own. A migration that a later one partly supersedes is
  * replayed followed by the later ones, in migration order, which must bring
  * the database back exactly: 20261104120200 (import_projects) by
- * 20261218120000; 20261217120100/120200 by 20261217130000 (documents handed
- * over before the app tracked handovers: stamp_project_documents and
- * projects_list) and 20261218120000 (the role guard, the engineers' and delete
- * policies, the ticket guard and policy, service_tickets_list).
+ * 20261218120000; 20261217120100/120200 (the role guard, the engineers' and
+ * delete policies, the ticket guard and policy, stamp_project_documents, the
+ * list views) by 20261217130000 (documents handed over before the app tracked
+ * handovers: stamp_project_documents and projects_list), 20261218120000 and
+ * the 2026-12-18 service ones (the ticket guard, equipment_brands(), the list
+ * views, engineer_tickets()). 20261217130000 and 20261218120000 can no longer
+ * run on their own: their projects_list / service_tickets_list have fewer
+ * columns than today's, which CREATE OR REPLACE VIEW refuses —
+ * 20261217120200, which drops and recreates the list views, goes first.
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -110,16 +115,31 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
   };
 }
 
+/**
+ * The migrations after 20261217120200, in order: each supersedes parts of it
+ * and of the ones before.
+ */
+const AFTER_TEAM_FEEDBACK_VIEWS =
+  "20261217130000+20261218120000+20261218120100+20261218120200";
+
 describe.each([
   ["20261104120000", "the purposes migration"],
-  ["20261104120200+20261218120000", "the import v4 migration, then the multi-role one"],
+  [
+    `20261104120200+20261217120200+${AFTER_TEAM_FEEDBACK_VIEWS}`,
+    "the import v4 migration, then the team-feedback views, documents-before-tracking, multi-role and service ones",
+  ],
   ["20261217120000", "the supervisor enum migration"],
   [
-    "20261217120100+20261217120200+20261217130000+20261218120000",
-    "the team-feedback schema and views migrations, then the documents-before-tracking and multi-role ones",
+    `20261217120100+20261217120200+${AFTER_TEAM_FEEDBACK_VIEWS}`,
+    "the team-feedback schema and views migrations, then the documents-before-tracking, multi-role and service ones",
   ],
-  ["20261217130000", "the documents-before-tracking migration"],
-  ["20261218120000", "the multi-role migration"],
+  [
+    `20261217120200+${AFTER_TEAM_FEEDBACK_VIEWS}`,
+    "the team-feedback views migration, then the documents-before-tracking, multi-role and service ones",
+  ],
+  ["20261218120100", "the service-only plants migration"],
+  ["20261218120200", "the service views migration"],
+  ["20261218120100+20261218120200", "the two service migrations"],
 ])("re-running %s", (prefixes, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({
