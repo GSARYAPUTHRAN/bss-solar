@@ -51,6 +51,7 @@ const TEAM: TeamMember[] = [
   member({ id: "admin-2", full_name: "Meera Pillai", role: "admin" }),
   member({ id: "ravee-1", full_name: "Ravee Kumar", email: "ravi@bsssolar.invalid" }),
   member({ id: "eng-1", full_name: "Anil Kumar", role: "service_engineer" }),
+  member({ id: "sup-1", full_name: "Shyam Prakash", role: "supervisor" }),
 ];
 
 function renderTable(viewer: { id: string; role: "admin" | "superadmin" }, profiles = TEAM) {
@@ -103,6 +104,14 @@ describe("TeamTable — the Edit control", () => {
     expect(within(rowOf("BSS SuperAdmin")).queryByRole("combobox")).toBeNull();
     expect(within(rowOf("Ravee Kumar")).getByRole("combobox")).toBeInTheDocument();
     expect(within(rowOf("Anil Kumar")).getByRole("combobox")).toBeInTheDocument();
+    expect(within(rowOf("Shyam Prakash")).getByRole("combobox")).toHaveTextContent("Supervisor");
+  });
+
+  it("filters by every role, the supervisor included", async () => {
+    const user = userEvent.setup();
+    renderTable(ADMIN);
+    await user.click(screen.getByRole("combobox", { name: /role/i }));
+    expect(await screen.findByRole("option", { name: "Supervisor" })).toBeInTheDocument();
   });
 });
 
@@ -155,10 +164,11 @@ describe("TeamTable — the Delete control", () => {
   const deleteIn = (name: string) =>
     within(rowOf(name)).queryByRole("button", { name: /^delete /i });
 
-  it("lets an admin delete coordinators and engineers — never another admin, themself or the Super Admin", () => {
+  it("lets an admin delete coordinators, engineers and supervisors — never another admin, themself or the Super Admin", () => {
     renderTable(ADMIN);
     expect(deleteIn("Ravee Kumar")).toHaveAccessibleName("Delete Ravee Kumar");
     expect(deleteIn("Anil Kumar")).toHaveAccessibleName("Delete Anil Kumar");
+    expect(deleteIn("Shyam Prakash")).toHaveAccessibleName("Delete Shyam Prakash");
     expect(deleteIn("Meera Pillai")).toBeNull();
     expect(deleteIn("BSS Admin")).toBeNull();
     expect(deleteIn("BSS SuperAdmin")).toBeNull();

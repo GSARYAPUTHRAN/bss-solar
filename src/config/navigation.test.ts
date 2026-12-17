@@ -2,12 +2,14 @@ import { describe, it, expect } from "vitest";
 import type { UserRole } from "@/lib/types";
 import { navForRole, homeForRole, MODULES } from "./navigation";
 
-const ALL_ROLES: UserRole[] = ["coordinator", "service_engineer", "admin", "superadmin"];
+const ALL_ROLES: UserRole[] = ["coordinator", "service_engineer", "supervisor", "admin", "superadmin"];
 const hrefsFor = (role: UserRole) => navForRole(role).map((m) => m.href);
 
 describe("navForRole", () => {
-  it("gives admins every module", () => {
-    expect(hrefsFor("admin")).toEqual(MODULES.map((m) => m.href));
+  it("gives admins every module but the supervisor's own way into the services report", () => {
+    expect(hrefsFor("admin")).toEqual(
+      MODULES.filter((m) => m.href !== "/reports/services").map((m) => m.href),
+    );
     expect(hrefsFor("admin")).toEqual([
       "/",
       "/reports",
@@ -30,8 +32,16 @@ describe("navForRole", () => {
     expect(hrefsFor("superadmin")).toContain("/reports");
   });
 
-  it("restricts coordinators to the sales pipeline", () => {
-    expect(hrefsFor("coordinator")).toEqual(["/work-orders", "/projects"]);
+  it("gives coordinators the sales pipeline and their clients' service tickets", () => {
+    expect(hrefsFor("coordinator")).toEqual(["/work-orders", "/projects", "/tickets"]);
+  });
+
+  it("gives supervisors the service tickets and the services report — nothing else", () => {
+    expect(hrefsFor("supervisor")).toEqual(["/tickets", "/reports/services"]);
+    expect(navForRole("supervisor").map((m) => m.label)).toEqual([
+      "Service Tickets",
+      "Service report",
+    ]);
   });
 
   it("restricts service engineers to their service tickets", () => {
@@ -45,12 +55,16 @@ describe("navForRole", () => {
   });
 
   it("does not leak office modules to field roles", () => {
-    for (const role of ["coordinator", "service_engineer"] as const) {
+    for (const role of ["coordinator", "service_engineer", "supervisor"] as const) {
       expect(hrefsFor(role)).not.toContain("/");
       expect(hrefsFor(role)).not.toContain("/reports");
       expect(hrefsFor(role)).not.toContain("/team");
       expect(hrefsFor(role)).not.toContain("/onboarding");
     }
+    // The monthly management report and the money in the pipeline stay the
+    // office's; a supervisor sees neither.
+    expect(hrefsFor("supervisor")).not.toContain("/work-orders");
+    expect(hrefsFor("supervisor")).not.toContain("/projects");
   });
 
   it("lists only real roles, and never the SuperAdmin by name (it inherits)", () => {
@@ -74,6 +88,7 @@ describe("homeForRole", () => {
     ["superadmin", "/"],
     ["coordinator", "/work-orders"],
     ["service_engineer", "/tickets"],
+    ["supervisor", "/tickets"],
   ])("lands %s on %s", (role, home) => {
     expect(homeForRole(role)).toBe(home);
   });

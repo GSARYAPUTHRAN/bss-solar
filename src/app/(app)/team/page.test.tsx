@@ -69,7 +69,7 @@ describe("the Team page", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Admins can delete coordinators and service engineers; only the Super Admin can delete an admin\./,
+        /Admins can delete coordinators, service engineers and supervisors; only the Super Admin can delete an admin\./,
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(/Nobody can delete the Super Admin/)).toBeInTheDocument();
