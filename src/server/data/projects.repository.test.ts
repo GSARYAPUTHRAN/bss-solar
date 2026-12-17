@@ -1148,22 +1148,6 @@ describe("projectsRepository deletes", () => {
   });
 });
 
-describe("projectsRepository.options", () => {
-  it("says which projects were cancelled or refunded, so a picker can", async () => {
-    response = {
-      data: [
-        { id: "p1", cancellation: null, work_order: { client_name: "A", plant_capacity: "3kW" } },
-        { id: "p2", cancellation: "refunded", work_order: { client_name: "B", plant_capacity: "Inverter + panel" } },
-      ],
-      error: null,
-    };
-    expect(await projectsRepository.options()).toEqual([
-      { id: "p1", client_name: "A", plant_capacity: "3kW", cancellation: null },
-      { id: "p2", client_name: "B", plant_capacity: "Inverter + panel", cancellation: "refunded" },
-    ]);
-  });
-});
-
 describe("projectsRepository.incentiveSummary", () => {
   it("reads agreed, paid and pending as numbers (the RPC returns numerics as strings)", async () => {
     response = {

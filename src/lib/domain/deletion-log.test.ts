@@ -65,6 +65,12 @@ const instalment = (over: Record<string, unknown> = {}, meta: Partial<DeletedRec
   );
 const ticket = (over: Record<string, unknown> = {}, meta: Partial<DeletedRecord> = {}) =>
   row("service_tickets", { id: "t-1", ticket_no: "BSS-2606-1001", project_id: null, ...over }, meta);
+const plant = (over: Record<string, unknown> = {}, meta: Partial<DeletedRecord> = {}) =>
+  row(
+    "service_plants",
+    { id: "sp-1", client_name: "Babu Raj", consumer_number: "11456 7890-1234", ...over },
+    meta,
+  );
 const member = (over: Record<string, unknown> = {}, meta: Partial<DeletedRecord> = {}) =>
   row("profiles", { id: RAHUL, full_name: "Rahul Menon", role: "coordinator", ...over }, meta);
 /** Who shared the sale (`work_order_coordinators`): no id of its own. */
@@ -108,6 +114,21 @@ describe("describeDeletion", () => {
     expect(describeDeletion(sale({ order_date: null, total_cost: null }))).toBe("Sale — Anil Kumar");
     expect(describeDeletion(sale({ client_name: "  " }))).toBe("Sale — 12 Feb 2025, ₹2,35,000");
     expect(describeDeletion(row("work_orders", {}))).toBe("Sale");
+  });
+
+  it("describes a service-only plant by its client and consumer number", () => {
+    expect(describeDeletion(plant())).toBe(
+      "Service-only plant — Babu Raj, cons. no. 11456 7890-1234",
+    );
+    expect(describeDeletion(plant({ consumer_number: null }))).toBe("Service-only plant — Babu Raj");
+    expect(describeDeletion(row("service_plants", {}))).toBe("Service-only plant");
+  });
+
+  it("counts plants deleted along with something bigger as service-only plants", () => {
+    const [group] = groupDeletions([plant(), plant({ id: "sp-2" }), sale()]);
+    expect(group.alsoRemoved).toEqual([
+      { kind: "service_plants", count: 2, label: "2 service-only plants" },
+    ]);
   });
 
   it("names a project after its sale deleted in the same transaction", () => {
@@ -353,11 +374,12 @@ describe("groupDeletions", () => {
     expect(group.headline).toEqual(["Incentive — ₹15,000 (Rahul Menon)"]);
   });
 
-  it("ranks the kinds: sale, team member, project, ticket, ledger entry, incentive, instalment, coordinator, milestone", () => {
+  it("ranks the kinds: sale, team member, project, plant, ticket, ledger entry, incentive, instalment, coordinator, milestone", () => {
     expect(DELETED_TABLES).toEqual([
       "work_orders",
       "profiles",
       "projects",
+      "service_plants",
       "service_tickets",
       "payments",
       "coordinator_incentives",
@@ -372,6 +394,7 @@ describe("groupDeletions", () => {
       incentive(),
       payment(),
       ticket(),
+      plant(),
       project(),
       member(),
       sale(),

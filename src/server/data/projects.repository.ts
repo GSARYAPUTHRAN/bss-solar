@@ -1,9 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import {
-  LIST_QUERY_LIMIT,
-  PROJECT_PICKER_LIMIT,
-  STAGE_LABELS,
-} from "@/lib/constants";
+import { LIST_QUERY_LIMIT, STAGE_LABELS } from "@/lib/constants";
 import {
   fetchCountedPage,
   rangeFor,
@@ -170,14 +166,6 @@ export interface ProjectBrief
   total_cost: number;
   advance_amount: number | null;
   coordinators: SaleCoordinator[];
-}
-
-export interface ProjectOption {
-  id: string;
-  client_name: string;
-  plant_capacity: string;
-  /** Set when the project was cancelled or refunded (so a picker can say so). */
-  cancellation: ProjectCancellation | null;
 }
 
 export type MilestoneSlice = Pick<
@@ -561,25 +549,6 @@ export const projectsRepository = {
         work_order.advance_amount === null ? null : amount(work_order.advance_amount),
       coordinators: mapCoordinators(work_order.coordinators),
     };
-  },
-
-  async options(): Promise<ProjectOption[]> {
-    const supabase = await createClient();
-    const { data } = await supabase
-      .from("projects")
-      .select(
-        `id, cancellation,
-         work_order:work_orders!projects_work_order_id_fkey(client_name, plant_capacity)`,
-      )
-      .order("created_at", { ascending: false })
-      .limit(PROJECT_PICKER_LIMIT);
-
-    return (data ?? []).map((p) => ({
-      id: p.id,
-      client_name: p.work_order?.client_name ?? "Project",
-      plant_capacity: p.work_order?.plant_capacity ?? "",
-      cancellation: p.cancellation ?? null,
-    }));
   },
 
   async existsForWorkOrder(workOrderId: string): Promise<boolean> {

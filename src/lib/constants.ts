@@ -59,9 +59,6 @@ export const SERVER_UNREACHABLE_MESSAGE =
 /** Rows shown in the dashboard's "recent activity" tables. */
 export const DASHBOARD_RECENT = 25;
 
-/** Cap on options loaded into the project picker on the ticket form. */
-export const PROJECT_PICKER_LIMIT = 200;
-
 export const COMPANY = {
   name: "BSS Solar",
   fullName: "BSS Solar Solutions",
