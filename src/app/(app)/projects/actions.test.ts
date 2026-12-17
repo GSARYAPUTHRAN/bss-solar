@@ -462,7 +462,7 @@ describe("commissioning needs the panel and inverter brands", () => {
   it("an earlier step, a note on a commissioned plant or a custom plan needs none", async () => {
     // An earlier step: m3 is still open after m2.
     await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1$/,
+      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
     );
     expect(projects.updateMilestone).toHaveBeenCalledTimes(1);
 
@@ -486,7 +486,7 @@ describe("documents ready when a milestone commissions a fully-paid plant", () =
   it("tells the office and the whole sale once it is commissioned and settled", async () => {
     ledger.listForWorkOrder.mockResolvedValue(PAID_UP);
     await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1$/,
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
     );
     expect(ledger.listForWorkOrder).toHaveBeenCalledWith("wo1");
     expect(notify).toHaveBeenCalledWith({
@@ -501,7 +501,7 @@ describe("documents ready when a milestone commissions a fully-paid plant", () =
 
   it("says nothing while money is still due", async () => {
     await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1$/,
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
     );
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({ type: "project.commissioned" }),
@@ -522,13 +522,75 @@ describe("documents ready when a milestone commissions a fully-paid plant", () =
     projects.milestones.mockResolvedValueOnce([...LAST_STEP_DONE]);
     ledger.listForWorkOrder.mockRejectedValue(new Error("down"));
     await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1$/,
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
     );
     error.mockRestore();
 
     expect(notify).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "project.documents_ready" }),
     );
+  });
+});
+
+describe("the WhatsApp update the redirect offers (?wa=)", () => {
+  it("a step newly completed: that step's news", async () => {
+    await expect(updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+    );
+    vi.mocked(notify).mockClear();
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+    );
+  });
+
+  it("the plant commissioned (a custom plan handed over): the commissioning", async () => {
+    projects.brief.mockResolvedValue(brief(BRANDS));
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_OPEN]);
+    projects.milestones.mockResolvedValueOnce([...LAST_STEP_DONE]);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1\?wa=commissioned$/);
+
+    projects.brief.mockResolvedValue(brief({ plan_type: "custom", feasibility_date: null }));
+    projects.milestones.mockResolvedValueOnce([
+      { id: "h1", stage: "plant_commissioning", sort_order: 9, status: "in_progress", completed_at: null },
+    ]);
+    projects.milestones.mockResolvedValueOnce([
+      { id: "h1", stage: "plant_commissioning", sort_order: 9, status: "completed", completed_at: "2026-10-10T05:00:00Z" },
+    ]);
+    await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
+      /^REDIRECT:\/projects\/p1\?wa=commissioned$/,
+    );
+  });
+
+  it("no news: a step started or reopened, a note re-saved on a step already done", async () => {
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m3", status: "in_progress" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1$/);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m1", status: "pending" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1$/);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m1", status: "completed", notes: "x" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1$/);
+  });
+
+  it("the last step completed out of order is not the commissioning: no news", async () => {
+    // m2 and m3 still open; the last step (plant commissioning) completed first.
+    projects.milestones.mockResolvedValue([
+      ...MILESTONES,
+      { id: "m9", stage: "plant_commissioning", sort_order: 9, status: "pending", completed_at: null },
+    ]);
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m9", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1$/);
+  });
+
+  it("a change that fails after the step was saved reports the error, without the news", async () => {
+    projects.setProgress.mockResolvedValue({ error: "permission denied" });
+    await expect(
+      updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" })),
+    ).rejects.toThrow(/^REDIRECT:\/projects\/p1\?error=permission%20denied$/);
   });
 });
 
@@ -553,7 +615,11 @@ describe("commissionProject", () => {
       inverter_brand: "Growatt Max",
     });
 
-    expect(result).toEqual({ ok: true, data: { message: "Plant commissioned." } });
+    // The dialog then has the page offer the news to the customer on WhatsApp.
+    expect(result).toEqual({
+      ok: true,
+      data: { message: "Plant commissioned.", clientUpdate: "commissioned" },
+    });
     expect(projects.setEquipment).toHaveBeenCalledWith("p1", {
       panel_brand: "Demo Panels A",
       inverter_brand: "Growatt Max",
@@ -601,7 +667,10 @@ describe("commissionProject", () => {
 
   it("hands a custom plan over with or without brands", async () => {
     projects.brief.mockResolvedValue(brief({ plan_type: "custom", feasibility_date: null }));
-    expect(await commission({})).toEqual({ ok: true, data: { message: "Handed over." } });
+    expect(await commission({})).toEqual({
+      ok: true,
+      data: { message: "Handed over.", clientUpdate: "commissioned" },
+    });
     expect(projects.setEquipment).not.toHaveBeenCalled();
     expect(projects.updateMilestone).toHaveBeenCalledTimes(1);
   });
@@ -747,7 +816,7 @@ describe("markDocumentsHandedOver", () => {
   it("records the day and the note, and tells the sale and the office", async () => {
     expect(await mark({ documents_note: "  Invoice, warranty cards  " })).toEqual({
       ok: true,
-      data: { message: "Documents marked handed over." },
+      data: { message: "Documents marked handed over.", clientUpdate: "documents" },
     });
     expect(projects.setDocumentsHandover).toHaveBeenCalledWith("p1", {
       documents_handed_over_on: "2026-10-08",

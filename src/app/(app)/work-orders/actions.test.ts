@@ -1438,6 +1438,37 @@ describe("approve / reject", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it("offers to tell the customer on WhatsApp that the work has started (?wa= after the flash)", async () => {
+    workOrders.byId
+      .mockResolvedValueOnce(pendingOrder())
+      .mockResolvedValueOnce(pendingOrder({ status: "approved", project: liveProject() }));
+    const error = await approveWorkOrder(form({ id: "wo-1" })).catch((e) => e);
+    expect(String(error.message)).toBe(
+      `REDIRECT:/work-orders/wo-1?flash=${encodeURIComponent(
+        "Work order approved — project created.",
+      )}&flashType=success&wa=started`,
+    );
+  });
+
+  it("offers nothing on a repeated press, without a project, or on a rejection", async () => {
+    workOrders.byId.mockResolvedValue(pendingOrder({ status: "approved", project: liveProject() }));
+    projects.existsForWorkOrder.mockResolvedValue(true);
+    expect(String((await approveWorkOrder(form({ id: "wo-1" })).catch((e) => e)).message)).not.toMatch(
+      /wa=/,
+    );
+
+    // The project could not be read back: nothing to announce.
+    workOrders.byId.mockReset();
+    workOrders.byId.mockResolvedValue(pendingOrder());
+    projects.existsForWorkOrder.mockResolvedValue(false);
+    const noProject = await approveWorkOrder(form({ id: "wo-1" })).catch((e) => e);
+    expect(String(noProject.message)).toMatch(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+    expect(String(noProject.message)).not.toMatch(/wa=/);
+
+    const rejected = await rejectWorkOrder(form({ id: "wo-1" })).catch((e) => e);
+    expect(String(rejected.message)).not.toMatch(/wa=/);
+  });
+
   it("rejecting tells everyone on the sale", async () => {
     workOrders.byId.mockResolvedValue(
       pendingOrder({ coordinators: [RAHUL_ON_SALE, PRIYA_ON_SALE] }),

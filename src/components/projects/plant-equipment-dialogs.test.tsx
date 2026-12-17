@@ -11,6 +11,11 @@ vi.mock("@/app/(app)/projects/actions", () => actions);
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
+const router = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => router,
+}));
 
 import { CommissionDialog, EquipmentDialog } from "./plant-equipment-dialogs";
 import { PlantEquipmentSection } from "./plant-equipment-section";
@@ -80,7 +85,10 @@ describe("EquipmentDialog", () => {
 describe("CommissionDialog", () => {
   it("asks for both brands, prefilled when on record, and commissions in one go", async () => {
     const user = userEvent.setup();
-    actions.commissionProject.mockResolvedValue({ ok: true, data: { message: "Plant commissioned." } });
+    actions.commissionProject.mockResolvedValue({
+      ok: true,
+      data: { message: "Plant commissioned.", clientUpdate: "commissioned" },
+    });
     render(
       <CommissionDialog
         projectId="p1"
@@ -109,6 +117,32 @@ describe("CommissionDialog", () => {
     expect(formData.get("inverter_brand")).toBe("Demo Inverters X");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(toast.success).toHaveBeenCalledWith("Plant commissioned.");
+    // Then the page offers to tell the customer on WhatsApp.
+    expect(router.replace).toHaveBeenCalledWith("/projects/p1?wa=commissioned");
+  });
+
+  it("stays open with the refusal, offering nothing to the customer", async () => {
+    const user = userEvent.setup();
+    actions.commissionProject.mockResolvedValue({
+      ok: false,
+      error: "Enter the inverter brand.",
+    });
+    render(
+      <CommissionDialog
+        projectId="p1"
+        stepLabel="Plant Commissioning"
+        equipment={{ panel_brand: "Demo Panels A", inverter_brand: null }}
+        suggestions={SUGGESTIONS}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /complete next milestone/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Commission the plant" });
+    await user.type(within(dialog).getByLabelText(/^inverter brand/i), " ");
+    await user.click(within(dialog).getByRole("button", { name: "Commission plant" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Enter the inverter brand.");
+    expect(router.replace).not.toHaveBeenCalled();
   });
 });
 

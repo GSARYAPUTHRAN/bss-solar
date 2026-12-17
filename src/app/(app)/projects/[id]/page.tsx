@@ -35,7 +35,16 @@ import {
   type SummaryIncentive,
 } from "@/components/projects/project-summary-card";
 import { ProjectTicketsSection } from "@/components/projects/project-tickets-section";
+import { ClientUpdateCallout } from "@/components/whatsapp/whatsapp-buttons";
+import { WhatsAppClientMenu } from "@/components/whatsapp/whatsapp-client-menu";
 import { DeleteSaleButton } from "@/components/work-orders/delete-sale-button";
+import {
+  clientUpdate,
+  clientUpdateLinks,
+  clientUpdates,
+  isClientUpdateKey,
+  type ClientUpdateFacts,
+} from "@/lib/domain/client-updates";
 import { isSaleCoordinator } from "@/lib/domain/coordinators";
 import { documentsHandover } from "@/lib/domain/documents-handover";
 import {
@@ -65,11 +74,11 @@ export default async function ProjectDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; wa?: string | string[] }>;
 }) {
   const profile = await requireWorkOrderRole();
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, wa } = await searchParams;
   const isOffice = isOfficeRole(profile.role);
   // Deleters (DELETE_ROLES): the project, the whole sale, ledger entries, incentives.
   const canDelete = canDeleteRole(profile.role);
@@ -162,6 +171,29 @@ export default async function ProjectDetailPage({
       ? { view: "own", amount: own?.amount ?? null, paid: own?.paid ?? 0 }
       : undefined;
 
+  // WhatsApp updates for the customer (free click-to-chat): the office and the
+  // sale's coordinators. The menu offers what fits the project now; after the
+  // office records news (`?wa=`), a callout offers that message.
+  const updateFacts: ClientUpdateFacts = {
+    clientName: wo?.client_name ?? "",
+    plan,
+    capacity: wo?.plant_capacity ?? null,
+    startedAt: project.started_at,
+    isCompleted: project.is_completed,
+    completedAt: project.completed_at,
+    cancellation: project.cancellation,
+    documentsHandedOverOn: project.documents_handed_over_on,
+    milestones,
+  };
+  const canMessageClient = isOffice || isMember;
+  const whatsapp = clientUpdateLinks(
+    wo?.client_phone,
+    canMessageClient ? clientUpdates(updateFacts) : [],
+  );
+  const nudge =
+    canMessageClient && isClientUpdateKey(wa) ? clientUpdate(updateFacts, wa) : null;
+  const nudgeLink = nudge ? clientUpdateLinks(wo?.client_phone, [nudge]).links[0] : undefined;
+
   const clockImpact =
     cancelled && !custom
       ? reinstateClockImpact({
@@ -184,6 +216,7 @@ export default async function ProjectDetailPage({
         <CancellationBadge cancellation={project.cancellation} />
         {/* A custom plan has no feasibility clock to be "not set". */}
         {!custom && <FeasibilityBadge status={feasibility} />}
+        <WhatsAppClientMenu links={whatsapp.links} unavailable={whatsapp.unavailable} />
         {canEditWorkOrder && (
           <Button variant="outline" className="h-10 md:h-8" asChild>
             <Link href={`/work-orders/${project.work_order_id}/edit`}>
@@ -194,6 +227,14 @@ export default async function ProjectDetailPage({
       </PageHeader>
 
       <FormError message={error} />
+
+      {nudgeLink && (
+        <ClientUpdateCallout
+          clientName={wo?.client_name ?? "the client"}
+          link={nudgeLink}
+          dismissHref={`/projects/${project.id}`}
+        />
+      )}
 
       {!isOffice && <ClosedProjectBanner project={project} />}
 

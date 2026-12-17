@@ -12,6 +12,7 @@ vi.mock("next/navigation", () => ({
   }),
   redirect: vi.fn(),
   unstable_rethrow: vi.fn(),
+  useRouter: () => ({ replace: vi.fn() }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/auth", () => ({ requireWorkOrderRole: vi.fn() }));
@@ -245,12 +246,16 @@ function customPlan(over: Partial<ProjectDetail> = {}): ProjectDetail {
   return base;
 }
 
-async function renderPage(profile: Profile, p: ProjectDetail | null) {
+async function renderPage(
+  profile: Profile,
+  p: ProjectDetail | null,
+  search: { error?: string; wa?: string | string[] } = {},
+) {
   vi.mocked(requireWorkOrderRole).mockResolvedValue(profile);
   projects.byId.mockResolvedValue(p);
   const ui = await ProjectDetailPage({
     params: Promise.resolve({ id: "p1" }),
-    searchParams: Promise.resolve({}),
+    searchParams: Promise.resolve(search),
   });
   return render(ui);
 }
@@ -860,5 +865,119 @@ describe("invoices & certificates", () => {
   it("are not due on a cancelled project", async () => {
     await renderPage(ADMIN, project({ is_completed: true, ...REFUNDED }));
     expect(section().getByText("Not due — this project was refunded.")).toBeInTheDocument();
+  });
+});
+
+describe("WhatsApp updates for the client", () => {
+  /** The project with the client's phone set to `phone`. */
+  const withPhone = (phone: string | null, over: Partial<ProjectDetail> = {}) => {
+    const p = project(over);
+    p.work_order = { ...p.work_order!, client_phone: phone };
+    return p;
+  };
+  const menuButton = () => screen.getByRole("button", { name: /whatsapp client/i });
+  const callout = () => screen.queryByRole("status", { name: "WhatsApp update" });
+
+  async function openMenu() {
+    const user = userEvent.setup();
+    const trigger = menuButton();
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    return screen.findByRole("menu");
+  }
+
+  it("the office picks the update that fits the project, each a link to the client's chat", async () => {
+    await renderPage(ADMIN, project());
+    const menu = await openMenu();
+    const items = within(menu).getAllByRole("menuitem");
+    // The survey was done after the project started: that news first.
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Site Feasibility Survey complete",
+      "Work started",
+    ]);
+    for (const item of items) {
+      expect(item).toHaveAttribute("target", "_blank");
+      expect(item).toHaveAttribute("rel", "noopener noreferrer");
+      expect(item.getAttribute("href")).toMatch(/^https:\/\/wa\.me\/919876543210\?text=Dear%20Anand%20Kumar/);
+    }
+    expect(decodeURIComponent(items[0].getAttribute("href")!.split("text=")[1])).toContain(
+      "Site Feasibility Survey is complete.\nNext: KSEB Portal Registration / PM Surya Ghar.",
+    );
+  });
+
+  it("the sale's coordinator has it too", async () => {
+    await renderPage(RAVI_PROFILE, asSeenByRavi(project()));
+    expect(menuButton()).toBeEnabled();
+  });
+
+  it("is disabled with the reason when the client has no mobile number", async () => {
+    await renderPage(ADMIN, withPhone("0471-2439322"));
+    expect(menuButton()).toBeDisabled();
+    expect(menuButton()).toHaveAccessibleDescription(
+      "The client's phone number on file is not a mobile number, so WhatsApp cannot reach it.",
+    );
+    cleanupRender();
+
+    await renderPage(ADMIN, withPhone(null));
+    expect(menuButton()).toHaveAccessibleDescription("No client phone number on file.");
+  });
+
+  it("offers nothing on a cancelled or refunded project", async () => {
+    await renderPage(ADMIN, project(REFUNDED));
+    expect(screen.queryByRole("button", { name: /whatsapp client/i })).not.toBeInTheDocument();
+  });
+
+  it("after the office records news (?wa=), a callout offers that message in one tap", async () => {
+    await renderPage(ADMIN, project(), { wa: "done.site_feasibility_survey" });
+    const box = callout();
+    expect(box).toHaveTextContent("Let Anand Kumar know on WhatsApp");
+    expect(box).toHaveTextContent("Site Feasibility Survey complete");
+    const send = within(box!).getByRole("link", { name: /send on whatsapp/i });
+    expect(send).toHaveAttribute("target", "_blank");
+    expect(send).toHaveAttribute("rel", "noopener noreferrer");
+    expect(decodeURIComponent(send.getAttribute("href")!)).toContain(
+      "https://wa.me/919876543210?text=Dear Anand Kumar,",
+    );
+    // Dismissing is the same page without ?wa=.
+    expect(within(box!).getByRole("link", { name: /dismiss/i })).toHaveAttribute("href", "/projects/p1");
+  });
+
+  it("the commissioning and the documents handed over, once they are true", async () => {
+    const commissioned = project({
+      is_completed: true,
+      completed_at: "2026-12-12T09:00:00Z",
+      documents_handed_over_on: "2026-12-14",
+    });
+    await renderPage(ADMIN, commissioned, { wa: "commissioned" });
+    expect(callout()).toHaveTextContent("Plant commissioned");
+    cleanupRender();
+
+    await renderPage(ADMIN, commissioned, { wa: "documents" });
+    expect(callout()).toHaveTextContent("Documents handed over");
+    const menu = await openMenu();
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Documents handed over",
+      "Plant commissioned",
+    ]);
+  });
+
+  it("no callout for news that is not true of the project, an unknown key, or no mobile number", async () => {
+    await renderPage(ADMIN, project(), { wa: "commissioned" });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, project(), { wa: "done.panel_installation" });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, project(), { wa: "anything" });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, project(), { wa: ["started", "started"] });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, withPhone("0471-2439322"), { wa: "started" });
+    expect(callout()).toBeNull();
+    cleanupRender();
+    await renderPage(ADMIN, project(REFUNDED), { wa: "started" });
+    expect(callout()).toBeNull();
   });
 });

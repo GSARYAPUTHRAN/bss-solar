@@ -101,6 +101,21 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   `?documents=pending`). The office marks the day it was done (never a future day) with an
   optional note; everyone on the sale is told, and a mistaken record can be undone. Nothing
   is due on a cancelled or refunded project.
+- **WhatsApp updates** — the project page has a *WhatsApp client* menu (the office and
+  everyone on the sale) with ready-written messages for the customer: the work has started,
+  a step is done and what is next, the plant is commissioned (a custom plan handed over), the
+  invoices and certificates were handed over — only the ones that are true of the project
+  now, the newest first, written from what the project records (no dates or promises made
+  up) and signed "— BSS Solar" (the wording is in `lib/domain/client-updates.ts`). After the
+  office approves a work order, completes a step, commissions a plant or marks the documents
+  handed over, the page shows a *Let {client} know on WhatsApp* callout with that message one
+  tap away; the approved work order offers "work started" too. This is WhatsApp's **free click-to-chat** (`wa.me` links): it opens the
+  staff member's own WhatsApp in a chat with the client, the message typed, and they press
+  **Send** — nothing goes out on its own. Sending automatically would need Meta's paid
+  **WhatsApp Business API** (a verified business number, approved message templates and a
+  charge per message). The client's phone must be a mobile number: landlines are skipped,
+  and a field holding several numbers uses the first mobile one (`0471-2439322, 98470 11111`
+  → 98470 11111); without one the button is disabled and says why.
 - **Payments ledger** — the booking advance (with its own method, date and reference), then
   **any number of dated entries** against a project, each with its method (cash, UPI, bank
   transfer, cheque, loan disbursement…) and reference. An entry is one of: a **contract
