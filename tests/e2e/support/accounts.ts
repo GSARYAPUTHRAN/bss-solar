@@ -7,7 +7,7 @@ import { expect, type Browser, type Page } from "@playwright/test";
  *
  * `landing` is where the app sends the role after sign-in (`homeForRole`): the
  * office to the dashboard, a coordinator to work orders, an engineer to their
- * tickets. Waiting for it means the session is established before the test goes
+ * tickets, a supervisor to every ticket. Waiting for it means the session is established before the test goes
  * anywhere else.
  */
 export interface Account {
@@ -21,6 +21,7 @@ export interface Account {
 const OFFICE_LANDING = /\/$|\/\?/;
 const COORDINATOR_LANDING = /\/work-orders/;
 const ENGINEER_LANDING = /\/tickets/;
+const SUPERVISOR_LANDING = /\/tickets/;
 
 export const ACCOUNTS = {
   /** Office staff. */
@@ -75,6 +76,13 @@ export const ACCOUNTS = {
     password: "Engineer@12345",
     fullName: "Vineeth Nair",
     landing: ENGINEER_LANDING,
+  },
+  /** The service desk's supervisor: every ticket, lands on the tickets list. */
+  supervisor: {
+    email: "supervisor@bsssolar.test",
+    password: "Supervisor@12345",
+    fullName: "Shyam Prakash",
+    landing: SUPERVISOR_LANDING,
   },
 } as const satisfies Record<string, Account>;
 

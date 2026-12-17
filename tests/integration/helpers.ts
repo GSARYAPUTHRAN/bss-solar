@@ -182,6 +182,12 @@ export const USERS = {
     password: "Engineer@12345",
     id: "00000000-0000-0000-0000-000000000008",
   },
+  /** Supervisor — the service desk: every ticket, no sales, money or deletes. */
+  supervisor: {
+    email: "supervisor@bsssolar.test",
+    password: "Supervisor@12345",
+    id: "00000000-0000-0000-0000-000000000009",
+  },
 } as const;
 
 export type SeedUser = (typeof USERS)[keyof typeof USERS];

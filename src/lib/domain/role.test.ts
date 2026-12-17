@@ -19,12 +19,19 @@ import {
   roleOptions,
 } from "./role";
 
-const ALL_ROLES: UserRole[] = ["coordinator", "service_engineer", "admin", "superadmin"];
+const ALL_ROLES: UserRole[] = [
+  "coordinator",
+  "service_engineer",
+  "admin",
+  "superadmin",
+  "supervisor",
+];
 
 describe("ROLE_LABELS", () => {
   it("labels every role", () => {
     expect(Object.keys(ROLE_LABELS).sort()).toEqual([...ALL_ROLES].sort());
     expect(ROLE_LABELS.service_engineer).toBe("Service Engineer");
+    expect(ROLE_LABELS.supervisor).toBe("Supervisor");
     for (const role of ALL_ROLES) expect(ROLE_LABELS[role].trim()).not.toBe("");
   });
 });

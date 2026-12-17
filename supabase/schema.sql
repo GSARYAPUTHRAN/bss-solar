@@ -22,8 +22,9 @@ create extension if not exists "uuid-ossp";
 -- immutable from the app and only it may delete an admin or change an admin's
 -- role. Who may delete records at all is can_delete() (the Super Admin and,
 -- for now, the Admin). A 'service_engineer' works only the service tickets
--- assigned to them.
-create type user_role as enum ('admin', 'coordinator', 'superadmin', 'service_engineer');
+-- assigned to them. A 'supervisor' runs the service desk: every ticket, with
+-- the office's powers inside the ticket module only (can_manage_tickets()).
+create type user_role as enum ('admin', 'coordinator', 'superadmin', 'service_engineer', 'supervisor');
 create type work_order_status as enum ('pending', 'approved', 'rejected');
 create type milestone_status as enum ('pending', 'in_progress', 'completed');
 create type ticket_type as enum ('routine_6m', 'adhoc');
@@ -148,6 +149,27 @@ returns boolean language sql security definer stable set search_path = public as
   );
 $$;
 
+-- Is the caller a supervisor (the service desk)? Compared as text, like
+-- is_admin().
+create or replace function is_supervisor()
+returns boolean language sql security definer stable set search_path = public as $$
+  select exists (
+    select 1 from profiles
+    where id = auth.uid() and role::text = 'supervisor'
+  );
+$$;
+
+-- May the caller run the ticket module — every ticket, raise, assign,
+-- schedule, edit? The office and supervisors. App twin: TICKET_MANAGER_ROLES /
+-- canManageTickets() in src/lib/domain/role.ts. Deleting a ticket stays the
+-- office's.
+create or replace function can_manage_tickets()
+returns boolean language sql security definer stable set search_path = public as $$
+  select public.is_admin() or public.is_supervisor();
+$$;
+grant execute on function is_supervisor() to anon, authenticated, service_role;
+grant execute on function can_manage_tickets() to anon, authenticated, service_role;
+
 -- ============ CALENDAR, CAPACITY & KSEB HELPERS ============
 -- Mirrored in lib/domain/{capacity,kseb}.ts — change both together.
 
@@ -189,19 +211,30 @@ begin
 end;
 $$;
 
--- KSEB feasibility is valid for 30 days. The customer pays the first ₹1,000;
--- every further 30-day period until commissioning costs BSS another ₹1,000.
---   periods  = max(1, ceil(max(as_of − started, 0) / 30))
---   renewals = periods − 1
+-- KSEB feasibility is valid for 30 days from its date and is never renewed:
+-- the plant must be commissioned by date + 30. The last
+-- feasibility_warning_days() before that deadline count as "expiring".
 create or replace function feasibility_validity_days()
 returns integer language sql immutable as $$
   select 30;
 $$;
 
+create or replace function feasibility_warning_days()
+returns integer language sql immutable as $$
+  select 10;
+$$;
+grant execute on function feasibility_warning_days() to anon, authenticated, service_role;
+
+-- DEPRECATED (the renewal model, until 2026-12-17): kept for the previous
+-- build; the app no longer calls them.
+--   periods  = max(1, ceil(max(as_of − started, 0) / 30))
+--   renewals = periods − 1
 create or replace function feasibility_renewal_fee()
 returns numeric language sql immutable as $$
   select 1000::numeric;
 $$;
+comment on function feasibility_renewal_fee() is
+  'DEPRECATED (2026-12-17): KSEB no longer renews a feasibility, so there is no renewal fee. Kept for the previous build; drop in a later release.';
 
 create or replace function feasibility_periods(p_started date, p_as_of date)
 returns integer language sql immutable as $$
@@ -216,6 +249,8 @@ returns integer language sql immutable as $$
     )
   end;
 $$;
+comment on function feasibility_periods(date, date) is
+  'DEPRECATED (2026-12-17): KSEB no longer renews a feasibility (valid 30 days from its date, never renewed). Kept for the previous build; drop in a later release.';
 
 -- ============ WORK ORDERS ============
 create table work_orders (
@@ -251,10 +286,19 @@ create table work_orders (
   kseb_section text,                      -- KSEB section office
   financing_type financing_type not null default 'self',
   loan_bank_name text,
+  -- The KSEB feasibility date (solar only), captured with the sale; kept equal
+  -- to projects.feasibility_date by trigger. Valid 30 days, never renewed.
+  feasibility_date date,
 
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+
+  -- A custom plan has no KSEB process.
+  constraint work_orders_feasibility_solar_only
+    check (plan_type = 'solar' or feasibility_date is null)
 );
+comment on column work_orders.feasibility_date is
+  'The KSEB feasibility date (solar only), captured with the sale. Kept equal to projects.feasibility_date — the clock''s column — by trigger. Valid 30 days, never renewed.';
 
 create index idx_work_orders_coordinator on work_orders(coordinator_id);
 create index idx_work_orders_status on work_orders(status);
@@ -270,12 +314,33 @@ create table projects (
   -- trigger; dropped in the contract release).
   coordinator_id uuid not null references profiles(id) on delete restrict,
   current_stage project_stage not null default 'site_feasibility_survey',
+  -- When it entered current_stage (restamped by trigger; "days in stage").
+  stage_entered_at timestamptz not null default now(),
   is_completed boolean not null default false,
   started_at timestamptz not null default now(),
   completed_at timestamptz,               -- commissioning; stops the feasibility clock
 
-  -- KSEB feasibility clock start (see feasibility_periods above)
+  -- KSEB feasibility date: the clock's column (deadline = date + 30 days),
+  -- kept equal to work_orders.feasibility_date by trigger.
   feasibility_date date,
+
+  -- The plant's equipment; both are required to commission a solar plant.
+  panel_brand text
+    constraint projects_panel_brand_valid
+    check (panel_brand is null
+           or (panel_brand = btrim(panel_brand) and char_length(panel_brand) between 1 and 80)),
+  inverter_brand text
+    constraint projects_inverter_brand_valid
+    check (inverter_brand is null
+           or (inverter_brand = btrim(inverter_brand) and char_length(inverter_brand) between 1 and 80)),
+
+  -- Invoices & certificates handed to the customer (after commissioning and
+  -- full payment). Who marked it is stamped from the session.
+  documents_handed_over_on date,
+  documents_handed_over_by uuid references profiles(id) on delete set null,
+  documents_note text
+    constraint projects_documents_note_length
+    check (documents_note is null or char_length(documents_note) <= 500),
 
   -- DEPRECATED (dropped in the contract release): the single per-project
   -- incentive of the previous build. Incentives now live per person in
@@ -313,6 +378,16 @@ create index idx_projects_feasibility_date
   where feasibility_date is not null;
 create index idx_projects_cancellation
   on projects (cancellation) where cancellation is not null;
+comment on column projects.stage_entered_at is
+  'When the project entered its current stage (restamped by trigger whenever current_stage changes).';
+comment on column projects.panel_brand is
+  'The plant''s solar panel brand. A solar plant is commissioned with both brands on record (guard_project_commissioning).';
+comment on column projects.inverter_brand is
+  'The plant''s inverter brand. A solar plant is commissioned with both brands on record (guard_project_commissioning).';
+comment on column projects.documents_handed_over_on is
+  'The day every invoice and certificate was handed to the customer (after commissioning and full payment).';
+comment on column projects.documents_handed_over_by is
+  'Who marked the documents handed over (stamped from the session by stamp_project_documents).';
 
 -- ============ PROJECT MILESTONES (Kanban) ============
 create table project_milestones (
@@ -584,8 +659,11 @@ create table service_tickets (
 
   created_by uuid references profiles(id) on delete set null,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  closed_at timestamptz                        -- completed / cancelled (by trigger)
 );
+comment on column service_tickets.closed_at is
+  'When the ticket was completed or cancelled (stamped by guard_service_ticket); NULL while it is open.';
 create index idx_tickets_project on service_tickets(project_id);
 create index idx_tickets_status on service_tickets(status);
 create index idx_tickets_type on service_tickets(ticket_type);
@@ -854,9 +932,9 @@ alter table deleted_records enable row level security;
 -- guard_profile_role, which also leaves an Admin's role to the Super Admin, so
 -- an Admin cannot demote another Admin to delete them). DELETE: a deleter
 -- (can_delete()), never the Super Admin's seat, never yourself, and an Admin
--- deletes coordinators and engineers only (never another Admin). The team page
--- deletes through the auth admin API (service role), where the app's
--- teamDeleteAuthority applies the same rules.
+-- deletes the field roles only (coordinators, engineers, supervisors — never
+-- another Admin). The team page deletes through the auth admin API (service
+-- role), where the app's teamDeleteAuthority applies the same rules.
 create policy profiles_select_self on profiles for select using (id = auth.uid() or is_admin());
 create policy profiles_update_self on profiles for update using (id = auth.uid()) with check (id = auth.uid());
 create policy profiles_admin_insert on profiles for insert with check (is_admin());
@@ -865,12 +943,19 @@ create policy profiles_delete on profiles for delete using (
   can_delete()
   and role::text <> 'superadmin'
   and id <> auth.uid()
-  and (is_superadmin() or role::text in ('coordinator', 'service_engineer'))
+  and (is_superadmin() or role::text in ('coordinator', 'service_engineer', 'supervisor'))
 );
 -- Partners (people who share a sale) see each other's profile row — name, role,
 -- phone, created_at — nobody else's.
 create policy profiles_select_partners on profiles for select using (
   id in (select my_partner_ids())
+);
+-- Supervisors assign engineers and coordinators see who services their
+-- clients: both read the service engineers' profile rows (name, role, phone),
+-- nobody else's.
+create policy profiles_select_engineers on profiles for select using (
+  role::text = 'service_engineer'
+  and (select current_user_role())::text in ('supervisor', 'coordinator')
 );
 
 -- WORK ORDERS: every coordinator of the sale (work_order_coordinators) reads and
@@ -915,11 +1000,14 @@ create policy ms_select on project_milestones for select using (
 );
 create policy ms_admin_write on project_milestones for all using (is_admin());
 
--- SERVICE TICKETS: admin all; the assigned engineer reads theirs and may move
--- its status (guard_service_ticket limits WHAT they change); a coordinator
--- reads tickets on their projects (every coordinator of the sale).
+-- SERVICE TICKETS: admin all; a supervisor reads, raises and edits every
+-- ticket (never deletes); the assigned engineer reads theirs and may move its
+-- status (guard_service_ticket limits WHAT they change); a coordinator reads
+-- tickets on their projects (every coordinator of the sale) and raises one for
+-- a client of theirs — own project, own name, open, unassigned (the request
+-- carries only the project, the type and the complaint).
 create policy ticket_select on service_tickets for select using (
-  (select is_admin())
+  (select can_manage_tickets())
   or assigned_to = (select auth.uid())
   or project_id in (select my_project_ids())
 );
@@ -927,6 +1015,19 @@ create policy ticket_admin_write on service_tickets for all using (is_admin());
 create policy ticket_engineer_update on service_tickets for update
   using (assigned_to = auth.uid() and is_service_engineer())
   with check (assigned_to = auth.uid() and is_service_engineer());
+create policy ticket_manager_insert on service_tickets for insert
+  with check ((select can_manage_tickets()));
+create policy ticket_manager_update on service_tickets for update
+  using ((select can_manage_tickets()))
+  with check ((select can_manage_tickets()));
+create policy ticket_coordinator_insert on service_tickets for insert
+  with check (
+    (select current_user_role())::text = 'coordinator'
+    and project_id in (select my_project_ids())
+    and created_by = (select auth.uid())
+    and assigned_to is null
+    and status = 'open'
+  );
 
 -- PAYMENTS: the office records and corrects; a deleter (can_delete()) deletes;
 -- a coordinator reads the payments on their work orders (every coordinator of
@@ -992,8 +1093,8 @@ create policy deleted_records_select on deleted_records for select using (can_de
 -- their own role either (the app refuses it too): an Admin is caught by that
 -- rule, the Super Admin by the seat rule, everyone else by the first check.
 -- Two integrity rules apply in EVERY context, the service role included: a
--- coordinator who owns or shares work orders never becomes a service engineer,
--- and an engineer hands over open tickets before changing role.
+-- coordinator who owns or shares work orders never becomes a service engineer
+-- or a supervisor, and an engineer hands over open tickets before changing role.
 create or replace function guard_profile_role()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -1015,12 +1116,13 @@ begin
   end if;
 
   if new.role is distinct from old.role then
-    if new.role::text = 'service_engineer' and (
+    if new.role::text in ('service_engineer', 'supervisor') and (
          exists (select 1 from work_order_coordinators where coordinator_id = new.id)
       or exists (select 1 from work_orders where coordinator_id = new.id)
       or exists (select 1 from projects where coordinator_id = new.id)
     ) then
-      raise exception 'This member still owns or shares work orders or projects — take them off those sales before making them a service engineer'
+      raise exception 'This member still owns or shares work orders or projects — take them off those sales before making them a %',
+        replace(new.role::text, '_', ' ')
         using errcode = '23514';
     end if;
     if old.role::text = 'service_engineer' and exists (
@@ -1044,8 +1146,9 @@ create trigger t_profiles_guard_role before update on profiles
 -- get its project — t_wo_create_project fires on UPDATE only), may never change
 -- its status or owner, and may not change its advance (amount, method, date or
 -- reference) or total cost once it has left 'pending' (they feed the money
--- received and the balance). In EVERY context the plan is fixed once the work
--- order has a project.
+-- received and the balance), nor its KSEB feasibility date once one is set (a
+-- missing one may still be added). In EVERY context the plan is fixed once the
+-- work order has a project.
 create or replace function guard_work_order_update()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -1079,6 +1182,12 @@ begin
             or new.advance_paid_on is distinct from old.advance_paid_on
             or new.advance_reference is distinct from old.advance_reference) then
       raise exception 'Only the office can change the amounts of an approved or rejected work order'
+        using errcode = '42501';
+    end if;
+    if old.status <> 'pending'
+       and old.feasibility_date is not null
+       and new.feasibility_date is distinct from old.feasibility_date then
+      raise exception 'Only the office can change the KSEB feasibility date of an approved or rejected work order'
         using errcode = '42501';
     end if;
   end if;
@@ -1118,19 +1227,91 @@ create trigger t_wo_guard_owner
   for each row execute function guard_work_order_owner();
 
 -- Atomically create the project when a work order is approved (un-bypassable).
+-- A solar sale approved with its KSEB feasibility already has the steps before
+-- it done: they are completed (dated the feasibility day, 00:00 IST) and the
+-- plant starts at material dispatch. The project took the date from its work
+-- order (t_proj_feasibility_inherit).
 create or replace function create_project_on_approval()
 returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_project uuid;
 begin
   if new.status = 'approved' and old.status is distinct from 'approved' then
     insert into public.projects (work_order_id, coordinator_id)
     values (new.id, new.coordinator_id)
-    on conflict (work_order_id) do nothing;
+    on conflict (work_order_id) do nothing
+    returning id into v_project;
+
+    if v_project is not null and new.plan_type = 'solar' and new.feasibility_date is not null then
+      update public.project_milestones
+         set status = 'completed',
+             completed_at = new.feasibility_date::timestamp at time zone 'Asia/Kolkata'
+       where project_id = v_project
+         and stage in ('site_feasibility_survey', 'kseb_portal_registration', 'kseb_feasibility_clearance');
+      update public.projects
+         set current_stage = 'material_dispatch'
+       where id = v_project;
+    end if;
   end if;
   return new;
 end;
 $$;
 create trigger t_wo_create_project after update on work_orders
   for each row execute function create_project_on_approval();
+
+-- ---- KSEB feasibility: the work order's and the project's stay equal -------
+-- projects.feasibility_date is the clock's column; the work order captures it
+-- with the sale. Copies are guarded with IS DISTINCT FROM, so they never loop.
+-- (a) A new project takes its work order's feasibility date (approval, the
+--     app's fallback insert) unless it brings its own (the import, the seed).
+create or replace function inherit_work_order_feasibility()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.feasibility_date := coalesce(
+    new.feasibility_date,
+    (select w.feasibility_date from work_orders w where w.id = new.work_order_id)
+  );
+  return new;
+end;
+$$;
+-- Named to run before t_proj_plan (BEFORE triggers fire in name order), which
+-- refuses a date on a custom plan.
+create trigger t_proj_feasibility_inherit
+  before insert on projects
+  for each row execute function inherit_work_order_feasibility();
+
+-- (b) A change on the work order (a coordinator's form, the office's) moves
+--     its project's clock too — past the office-only project policies.
+create or replace function sync_work_order_feasibility()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update projects
+     set feasibility_date = new.feasibility_date
+   where work_order_id = new.id
+     and feasibility_date is distinct from new.feasibility_date;
+  return null;
+end;
+$$;
+create trigger t_wo_sync_feasibility
+  after update of feasibility_date on work_orders
+  for each row when (old.feasibility_date is distinct from new.feasibility_date)
+  execute function sync_work_order_feasibility();
+
+-- (c) A project's date (the import, the office's correction, the date KSEB
+--     clearance captures) is the work order's too.
+create or replace function sync_project_feasibility()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update work_orders
+     set feasibility_date = new.feasibility_date
+   where id = new.work_order_id
+     and feasibility_date is distinct from new.feasibility_date;
+  return null;
+end;
+$$;
+create trigger t_proj_sync_feasibility
+  after insert or update of feasibility_date on projects
+  for each row execute function sync_project_feasibility();
 
 -- ---- Sale teams: membership, first coordinator, projects in step ----------
 -- Every context: a sale belongs to coordinators or office staff, never an
@@ -1490,10 +1671,76 @@ create trigger t_proj_stamp_cancellation
   before insert or update of cancellation, cancelled_by on projects
   for each row execute function stamp_project_cancellation();
 
+-- ---- The stage clock, plant brands, documents handover ----------------------
+-- A new project keeps the stage_entered_at it is given (a restore from the
+-- deletion log; otherwise the default, now()) — a snapshot from before this
+-- column falls back to started_at. Every change of stage restamps it.
+create or replace function stamp_project_stage_entered()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    new.stage_entered_at := coalesce(new.stage_entered_at, new.started_at, now());
+  elsif new.current_stage is distinct from old.current_stage then
+    new.stage_entered_at := now();
+  end if;
+  return new;
+end;
+$$;
+create trigger t_proj_stage_entered
+  before insert or update of current_stage on projects
+  for each row execute function stamp_project_stage_entered();
+
+-- A solar plant is commissioned with its panel and inverter brands on record.
+-- Custom plans are exempt; so is a project set up in the transaction that
+-- created it (the onboarding import inserts the row, then moves it to its
+-- stage), and inserts never pass here.
+create or replace function guard_project_commissioning()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if (new.panel_brand is null or new.inverter_brand is null)
+     and old.created_at <> now()
+     and (select w.plan_type from work_orders w where w.id = new.work_order_id) = 'solar' then
+    raise exception 'Record the panel and inverter brands before commissioning'
+      using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+create trigger t_proj_guard_commissioning
+  before update on projects
+  for each row when (new.is_completed and not old.is_completed)
+  execute function guard_project_commissioning();
+
+-- Who marked the documents handed over comes from the session, never from the
+-- request: stamped when the date changes (cleared with it); otherwise a forged
+-- value is put back, while the FK's ON DELETE SET NULL (a profile deleted)
+-- passes untouched.
+create or replace function stamp_project_documents()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'INSERT'
+     or new.documents_handed_over_on is distinct from old.documents_handed_over_on then
+    new.documents_handed_over_by := case
+      when new.documents_handed_over_on is null then null
+      else auth.uid()
+    end;
+  elsif new.documents_handed_over_by is not null
+        and new.documents_handed_over_by is distinct from old.documents_handed_over_by then
+    new.documents_handed_over_by := old.documents_handed_over_by;
+  end if;
+  return new;
+end;
+$$;
+create trigger t_proj_stamp_documents
+  before insert or update of documents_handed_over_on, documents_handed_over_by on projects
+  for each row execute function stamp_project_documents();
+
 -- Service tickets: (a) only a service engineer can hold one; (b) field staff
 -- may change ONLY the status, and only to in_progress / completed — the trigger
--- diffs the whole row, so new columns are protected automatically; (c)
--- completing a ticket without a service date stamps today (IST).
+-- diffs the whole row, so new columns are protected automatically; (c) a
+-- request raised by someone who does not manage tickets starts with an empty
+-- sheet; (d) completing a ticket without a service date stamps today (IST);
+-- (e) closed_at follows the status.
 create or replace function guard_service_ticket()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -1508,16 +1755,17 @@ begin
       using errcode = '23514';
   end if;
 
-  -- (b) Field staff move the status; the rest of the sheet is the office's.
-  --     Server-side contexts (auth.uid() IS NULL) and office staff are exempt.
-  if tg_op = 'UPDATE' and auth.uid() is not null and not is_admin() then
+  -- (b) Field staff move the status; the rest of the sheet belongs to those who
+  --     manage tickets (the office and supervisors). Server-side contexts
+  --     (auth.uid() IS NULL) are exempt too.
+  if tg_op = 'UPDATE' and auth.uid() is not null and not can_manage_tickets() then
     if (to_jsonb(new) - array['status', 'updated_at'])
        is distinct from (to_jsonb(old) - array['status', 'updated_at']) then
       raise exception 'Service engineers can only change a ticket''s status'
         using errcode = '42501';
     end if;
     if new.status is distinct from old.status then
-      -- A closed ticket stays closed; reopening is an office decision.
+      -- A closed ticket stays closed; reopening is the office's decision.
       if old.status::text not in ('open', 'scheduled', 'in_progress') then
         raise exception 'Service engineers cannot reopen a completed or cancelled ticket'
           using errcode = '42501';
@@ -1529,11 +1777,62 @@ begin
     end if;
   end if;
 
-  -- (c) Completing a ticket without a service date stamps today (IST). Runs
+  -- (c) A request raised by someone who does not manage tickets (a coordinator,
+  --     for a client of theirs) carries only the project, the type and the
+  --     complaint: the service sheet, the charges and every date start empty.
+  --     Whether they may raise it at all is ticket_coordinator_insert's.
+  if tg_op = 'INSERT' and auth.uid() is not null and not can_manage_tickets() then
+    new.scheduled_date := null;
+    new.service_date := null;
+    new.sys_capacity := null;
+    new.sys_loading_capacity := null;
+    new.sys_make := null;
+    new.sys_model := null;
+    new.sys_serial_no := null;
+    new.bat_capacity_ah := null;
+    new.bat_make := null;
+    new.bat_model := null;
+    new.bat_qty := null;
+    new.bat_bank_nos := null;
+    new.spv_module_capacity := null;
+    new.spv_make := null;
+    new.spv_voc := null;
+    new.spv_total_nos := null;
+    new.spv_total_watts := null;
+    new.spv_no_of_strings := null;
+    new.spv_string_readings := '[]'::jsonb;
+    new.mppt_readings := '[]'::jsonb;
+    new.battery_voltage := null;
+    new.charging_current := null;
+    new.battery_water_level := null;
+    new.defects_found := null;
+    new.action_taken := null;
+    new.service_charge := 0;
+    new.cost_of_spares := 0;
+    new.amc_charge := 0;
+    new.total := 0;
+    new.created_at := now();
+    new.updated_at := now();
+  end if;
+
+  -- (d) Completing a ticket without a service date stamps today (IST). Runs
   --     after (b) so the engineer's own change set is still status-only.
   if new.status = 'completed' and new.service_date is null
      and (tg_op = 'INSERT' or old.status is distinct from 'completed') then
     new.service_date := ist_today();
+  end if;
+
+  -- (e) closed_at: stamped when the status moves into completed or cancelled,
+  --     cleared when a closed ticket is reopened, never set by hand. A server
+  --     context may date a ticket it inserts already closed (the seed).
+  if new.status::text not in ('completed', 'cancelled') then
+    new.closed_at := null;
+  elsif tg_op = 'INSERT' then
+    new.closed_at := case when auth.uid() is null then coalesce(new.closed_at, now()) else now() end;
+  elsif old.status::text not in ('completed', 'cancelled') then
+    new.closed_at := now();
+  else
+    new.closed_at := old.closed_at;
   end if;
 
   return new;
@@ -1544,12 +1843,16 @@ create trigger t_ticket_guard
   for each row execute function guard_service_ticket();
 
 -- ============ SERVICE TICKET NUMBERING ============
--- Monotonic, collision-free ticket numbers assigned on insert when not supplied.
+-- Monotonic, collision-free ticket numbers. A ticket's number is the system's:
+-- assigned on insert when none is given, and always for a request raised by
+-- someone who does not manage tickets (a coordinator), so a number can never
+-- be forged or taken ahead of the sequence.
 create sequence if not exists service_ticket_no_seq;
 create or replace function assign_ticket_no()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if new.ticket_no is null then
+  if new.ticket_no is null
+     or (auth.uid() is not null and not public.can_manage_tickets()) then
     new.ticket_no :=
       'BSS-'
       || to_char((now() at time zone 'Asia/Kolkata'), 'YYMM')
@@ -1563,19 +1866,23 @@ create trigger t_ticket_assign_no before insert on service_tickets
   for each row execute function assign_ticket_no();
 
 -- ============ FLATTENED LIST VIEWS (server-side pagination) ============
--- SECURITY INVOKER: the caller's RLS on every base table (payments included)
--- still applies.
+-- work_orders_list / projects_list are SECURITY INVOKER: the caller's RLS on
+-- every base table (payments included) still applies.
 --   amount_received = advance + Σ contract − Σ refund   (net of refunds)
 --   balance_due     = total_cost − amount_received − Σ write-off
 -- refunded_total, written_off_total, kseb_fees_collected (the customer paid) and
 -- kseb_fees_by_office are the other ledger totals; an incentive is unpaid while
 -- its instalments fall short of its agreed amount (incentive_paid = Σ instalments).
 -- coordinator_name lists every coordinator of the sale ("A, B"). Cancelled /
--- refunded projects leave payment_pending and feasibility_days_left, and their
--- feasibility clock stops at cancelled_on. The incentive columns are the
+-- refunded projects leave payment_pending, feasibility_days_left and
+-- days_in_stage. A feasibility is valid 30 days and never renewed: the old
+-- periods / renewals / extension-cost columns stay for the previous build (one
+-- period, no renewal, no cost); feasibility_days_left goes negative once the
+-- deadline has passed (feasibility_expired). The incentive columns are the
 -- caller's (RLS on coordinator_incentives: the office sees everyone's, a
 -- coordinator only their own). coordinator_id, coordinator_incentive and
 -- incentive_paid_on are DEPRECATED compat columns for the previous build.
+-- Columns are only ever appended (the previous build reads them by name).
 create view work_orders_list
 with (security_invoker = true) as
 select
@@ -1607,7 +1914,16 @@ select
   coalesce(pay.refunded_total, 0)::numeric(12,2) as refunded_total,
   coalesce(pay.written_off_total, 0)::numeric(12,2) as written_off_total,
   coalesce(pay.kseb_collected, 0)::numeric(12,2) as kseb_fees_collected,
-  coalesce(pay.kseb_by_office, 0)::numeric(12,2) as kseb_fees_by_office
+  coalesce(pay.kseb_by_office, 0)::numeric(12,2) as kseb_fees_by_office,
+  -- 2026-12-17: the clock runs from the sale, before approval too — for a live
+  -- sale only (pending, or approved with a live project).
+  w.feasibility_date,
+  case when w.feasibility_date is not null
+        and (w.status = 'pending'
+             or (w.status = 'approved' and pr.id is not null
+                 and not pr.is_completed and pr.cancellation is null))
+       then (w.feasibility_date + feasibility_validity_days()) - ist_today()
+  end as feasibility_days_left
 from work_orders w
 left join projects pr on pr.work_order_id = w.id
 left join lateral (
@@ -1662,15 +1978,16 @@ select
         - coalesce(pay.contract_total, 0) + coalesce(pay.refunded_total, 0)
         - coalesce(pay.written_off_total, 0) > 0) as payment_pending,
   pr.feasibility_date,
-  fz.periods as feasibility_periods,
-  (fz.periods - 1) as feasibility_renewals,
-  (pr.feasibility_date + fz.periods * feasibility_validity_days())
-    as feasibility_valid_until,
+  -- No renewals since 2026-12-17: one period while a date is set, no renewal,
+  -- the deadline, the days left to it for a live project (negative once it
+  -- has passed), no extension cost. Kept for the previous build.
+  case when pr.feasibility_date is not null then 1 end as feasibility_periods,
+  case when pr.feasibility_date is not null then 0 end as feasibility_renewals,
+  (pr.feasibility_date + feasibility_validity_days()) as feasibility_valid_until,
   case when not pr.is_completed and pr.cancellation is null and pr.feasibility_date is not null
-       then (pr.feasibility_date + fz.periods * feasibility_validity_days()) - ist_today()
+       then (pr.feasibility_date + feasibility_validity_days()) - ist_today()
   end as feasibility_days_left,
-  coalesce((fz.periods - 1) * feasibility_renewal_fee(), 0)::numeric(12,2)
-    as feasibility_extension_cost,
+  0::numeric(12,2) as feasibility_extension_cost,
   -- DEPRECATED compat (read only by the build before 2026-10-22): the
   -- incentives the caller may see, and their paid date once all are paid.
   inc.total::numeric(12,2) as coordinator_incentive,
@@ -1695,7 +2012,24 @@ select
   coalesce(pay.written_off_total, 0)::numeric(12,2) as written_off_total,
   coalesce(pay.kseb_collected, 0)::numeric(12,2) as kseb_fees_collected,
   coalesce(pay.kseb_by_office, 0)::numeric(12,2) as kseb_fees_by_office,
-  coalesce(inc.paid, 0)::numeric(12,2) as incentive_paid
+  coalesce(inc.paid, 0)::numeric(12,2) as incentive_paid,
+  -- 2026-12-17. Days in the current stage: none once commissioned or cancelled.
+  pr.stage_entered_at,
+  case when not pr.is_completed and pr.cancellation is null
+       then ist_today() - (pr.stage_entered_at at time zone 'Asia/Kolkata')::date
+  end as days_in_stage,
+  pr.panel_brand,
+  pr.inverter_brand,
+  pr.documents_handed_over_on,
+  -- Commissioned, live and fully paid, and the invoices and certificates not
+  -- handed over yet.
+  (pr.is_completed and pr.cancellation is null and pr.documents_handed_over_on is null
+    and coalesce(wo.total_cost, 0) - coalesce(wo.advance_amount, 0)
+        - coalesce(pay.contract_total, 0) + coalesce(pay.refunded_total, 0)
+        - coalesce(pay.written_off_total, 0) <= 0) as documents_pending,
+  -- A live project past its feasibility deadline.
+  (not pr.is_completed and pr.cancellation is null and pr.feasibility_date is not null
+    and pr.feasibility_date + feasibility_validity_days() < ist_today()) as feasibility_expired
 from projects pr
 left join work_orders wo on wo.id = pr.work_order_id
 left join lateral (
@@ -1742,28 +2076,60 @@ left join lateral (
     from coordinator_incentives i
     where i.work_order_id = pr.work_order_id and i.amount is not null
   ) x
-) inc on true
-cross join lateral (
-  -- The clock runs from the feasibility date until commissioning or
-  -- cancellation, whichever came first (or today).
-  select feasibility_periods(
-    pr.feasibility_date,
-    coalesce(least((pr.completed_at at time zone 'Asia/Kolkata')::date, pr.cancelled_on), ist_today())
-  ) as periods
-) fz;
+) inc on true;
 
+-- A DEFINER view: it reads the base tables as its owner, so the WHERE clause
+-- is the access rule (ticket_select's, plus the supervisor) — keep the two in
+-- step. Signed-in users only.
 create view service_tickets_list
-with (security_invoker = true) as
+with (security_invoker = false) as
 select
   t.id, t.ticket_no, t.ticket_type, t.status, t.scheduled_date, t.service_date,
   t.total, t.created_at, t.project_id,
   wo.client_name,
   t.assigned_to,
-  eng.full_name as assignee_name
+  eng.full_name as assignee_name,
+  -- 2026-12-17
+  t.updated_at,
+  t.closed_at,
+  t.created_by,
+  creator.full_name as created_by_name,
+  wo.client_phone,
+  wo.address,
+  wo.plant_capacity,
+  wo.consumer_number,
+  wo.kseb_section,
+  pr.panel_brand,
+  pr.inverter_brand
 from service_tickets t
 left join projects pr on pr.id = t.project_id
 left join work_orders wo on wo.id = pr.work_order_id
-left join profiles eng on eng.id = t.assigned_to;
+left join profiles eng on eng.id = t.assigned_to
+left join profiles creator on creator.id = t.created_by
+where (select is_admin())
+   or (select is_supervisor())
+   or t.assigned_to = (select auth.uid())
+   or t.project_id in (select my_project_ids());
+
+revoke all on service_tickets_list from anon, authenticated, service_role;
+grant select on service_tickets_list to authenticated;
+
+-- The projects a ticket may be raised for (the ticket form's picker): all of
+-- them for the office and supervisors, a coordinator's own (shared sales
+-- included). A definer view with its own access filter, so a supervisor gets
+-- the client's name without reading the sales tables — and no money.
+create view ticket_project_options
+with (security_invoker = false) as
+select
+  pr.id, wo.client_name, wo.client_phone, wo.address, wo.plant_capacity,
+  pr.is_completed, pr.cancellation
+from projects pr
+join work_orders wo on wo.id = pr.work_order_id
+where (select can_manage_tickets())
+   or pr.id in (select my_project_ids());
+
+revoke all on ticket_project_options from anon, authenticated, service_role;
+grant select on ticket_project_options to authenticated;
 
 -- ============ AGGREGATES (scalability) ============
 -- Single aggregate queries instead of loading every row to count in the app.
@@ -1783,7 +2149,9 @@ returns table (
   feasibility_extension_cost numeric,
   incentive_pending numeric,
   cancelled_projects bigint,
-  refunded_projects bigint
+  refunded_projects bigint,
+  feasibility_expired bigint,
+  documents_pending bigint
 )
 language sql
 stable
@@ -1809,11 +2177,9 @@ as $$
       (select sum(balance_due) from projects_list where payment_pending), 0
     )::numeric,
     (select count(*) from projects_list
-       where feasibility_days_left between 0 and 7)::bigint,
-    -- Renewal fees already borne stay a cost, cancelled projects included.
-    coalesce(
-      (select sum(feasibility_extension_cost) from projects_list), 0
-    )::numeric,
+       where feasibility_days_left between 0 and feasibility_warning_days())::bigint,
+    -- DEPRECATED: KSEB no longer renews a feasibility, so nothing is borne.
+    0.00::numeric,
     -- Every coordinator's agreed incentive not yet paid out in instalments (a
     -- coordinator's call: their own).
     coalesce(
@@ -1826,7 +2192,9 @@ as $$
         where i.amount is not null), 0
     )::numeric,
     (select count(*) from projects where cancellation = 'cancelled')::bigint,
-    (select count(*) from projects where cancellation = 'refunded')::bigint;
+    (select count(*) from projects where cancellation = 'refunded')::bigint,
+    (select count(*) from projects_list where feasibility_expired)::bigint,
+    (select count(*) from projects_list where documents_pending)::bigint;
 $$;
 
 -- Incentive totals per person (same signature). SECURITY INVOKER: a
@@ -1894,6 +2262,33 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function engineer_tickets() from public, anon;
 grant execute on function engineer_tickets() to authenticated, service_role;
+
+-- Live commissioned plants per panel and inverter brand: the ticket filters,
+-- the services report's "Complaints by brand" and the brand suggestions. The
+-- office and supervisors (and server contexts); nobody else.
+create or replace function equipment_brand_stats()
+returns table (kind text, brand text, plants bigint)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and not can_manage_tickets() then
+    raise exception 'Only the office and supervisors can read the brand figures'
+      using errcode = '42501';
+  end if;
+  return query
+    select 'panel'::text, p.panel_brand, count(*)::bigint
+    from projects p
+    where p.is_completed and p.cancellation is null and p.panel_brand is not null
+    group by p.panel_brand
+    union all
+    select 'inverter'::text, p.inverter_brand, count(*)::bigint
+    from projects p
+    where p.is_completed and p.cancellation is null and p.inverter_brand is not null
+    group by p.inverter_brand
+    order by 1, 3 desc, 2;
+end;
+$$;
+revoke execute on function equipment_brand_stats() from public, anon;
+grant execute on function equipment_brand_stats() to authenticated, service_role;
 
 -- The only write path for who shares a sale. Office (or a server context): any
 -- list. The first coordinator of a PENDING work order: add partners only

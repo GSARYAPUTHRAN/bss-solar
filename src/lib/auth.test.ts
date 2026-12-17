@@ -131,32 +131,36 @@ type Guard = () => Promise<Profile>;
  * which is always the caller's own home (homeForRole) — never a page that
  * would bounce them again.
  */
+// The supervisor role exists in the database before its pages do: until the
+// ticket guards admit it, every guard sends a supervisor to the default home.
+const SUPERVISOR_HOME = "/work-orders";
+
 const MATRIX: [string, Guard, Record<UserRole, string | null>][] = [
   [
     "requireAdmin",
     requireAdmin,
-    { admin: null, superadmin: null, coordinator: "/work-orders", service_engineer: "/tickets" },
+    { admin: null, superadmin: null, coordinator: "/work-orders", service_engineer: "/tickets", supervisor: SUPERVISOR_HOME },
   ],
   [
     "requireSuperAdmin",
     requireSuperAdmin,
-    { admin: "/", superadmin: null, coordinator: "/work-orders", service_engineer: "/tickets" },
+    { admin: "/", superadmin: null, coordinator: "/work-orders", service_engineer: "/tickets", supervisor: SUPERVISOR_HOME },
   ],
   [
     // Admins delete too, for now (DELETE_ROLES); field roles never do.
     "requireDeleter",
     requireDeleter,
-    { admin: null, superadmin: null, coordinator: "/work-orders", service_engineer: "/tickets" },
+    { admin: null, superadmin: null, coordinator: "/work-orders", service_engineer: "/tickets", supervisor: SUPERVISOR_HOME },
   ],
   [
     "requireWorkOrderRole",
     requireWorkOrderRole,
-    { admin: null, superadmin: null, coordinator: null, service_engineer: "/tickets" },
+    { admin: null, superadmin: null, coordinator: null, service_engineer: "/tickets", supervisor: SUPERVISOR_HOME },
   ],
   [
     "requireTicketRole",
     requireTicketRole,
-    { admin: null, superadmin: null, coordinator: "/work-orders", service_engineer: null },
+    { admin: null, superadmin: null, coordinator: "/work-orders", service_engineer: null, supervisor: SUPERVISOR_HOME },
   ],
 ];
 

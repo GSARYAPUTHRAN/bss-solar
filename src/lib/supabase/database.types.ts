@@ -390,6 +390,13 @@ export type Database = {
             foreignKeyName: "project_milestones_project_id_fkey";
             columns: ["project_id"];
             isOneToOne: false;
+            referencedRelation: "ticket_project_options";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "project_milestones_project_id_fkey";
+            columns: ["project_id"];
+            isOneToOne: false;
             referencedRelation: "work_orders_list";
             referencedColumns: ["project_id"];
           },
@@ -408,10 +415,16 @@ export type Database = {
           coordinator_incentive: number | null;
           created_at: string;
           current_stage: Database["public"]["Enums"]["project_stage"];
+          documents_handed_over_by: string | null;
+          documents_handed_over_on: string | null;
+          documents_note: string | null;
           feasibility_date: string | null;
           id: string;
           incentive_paid_on: string | null;
+          inverter_brand: string | null;
           is_completed: boolean;
+          panel_brand: string | null;
+          stage_entered_at: string;
           started_at: string;
           updated_at: string;
           work_order_id: string;
@@ -429,10 +442,16 @@ export type Database = {
           coordinator_incentive?: number | null;
           created_at?: string;
           current_stage?: Database["public"]["Enums"]["project_stage"];
+          documents_handed_over_by?: string | null;
+          documents_handed_over_on?: string | null;
+          documents_note?: string | null;
           feasibility_date?: string | null;
           id?: string;
           incentive_paid_on?: string | null;
+          inverter_brand?: string | null;
           is_completed?: boolean;
+          panel_brand?: string | null;
+          stage_entered_at?: string;
           started_at?: string;
           updated_at?: string;
           work_order_id: string;
@@ -449,10 +468,16 @@ export type Database = {
           coordinator_incentive?: number | null;
           created_at?: string;
           current_stage?: Database["public"]["Enums"]["project_stage"];
+          documents_handed_over_by?: string | null;
+          documents_handed_over_on?: string | null;
+          documents_note?: string | null;
           feasibility_date?: string | null;
           id?: string;
           incentive_paid_on?: string | null;
+          inverter_brand?: string | null;
           is_completed?: boolean;
+          panel_brand?: string | null;
+          stage_entered_at?: string;
           started_at?: string;
           updated_at?: string;
           work_order_id?: string;
@@ -468,6 +493,13 @@ export type Database = {
           {
             foreignKeyName: "projects_coordinator_id_fkey";
             columns: ["coordinator_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "projects_documents_handed_over_by_fkey";
+            columns: ["documents_handed_over_by"];
             isOneToOne: false;
             referencedRelation: "profiles";
             referencedColumns: ["id"];
@@ -543,6 +575,7 @@ export type Database = {
           battery_voltage: string | null;
           battery_water_level: string | null;
           charging_current: string | null;
+          closed_at: string | null;
           cost_of_spares: number | null;
           created_at: string;
           created_by: string | null;
@@ -585,6 +618,7 @@ export type Database = {
           battery_voltage?: string | null;
           battery_water_level?: string | null;
           charging_current?: string | null;
+          closed_at?: string | null;
           cost_of_spares?: number | null;
           created_at?: string;
           created_by?: string | null;
@@ -626,6 +660,7 @@ export type Database = {
           battery_voltage?: string | null;
           battery_water_level?: string | null;
           charging_current?: string | null;
+          closed_at?: string | null;
           cost_of_spares?: number | null;
           created_at?: string;
           created_by?: string | null;
@@ -682,6 +717,13 @@ export type Database = {
             columns: ["project_id"];
             isOneToOne: false;
             referencedRelation: "projects_list";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_tickets_project_id_fkey";
+            columns: ["project_id"];
+            isOneToOne: false;
+            referencedRelation: "ticket_project_options";
             referencedColumns: ["id"];
           },
           {
@@ -759,6 +801,7 @@ export type Database = {
           consumer_number: string | null;
           coordinator_id: string;
           created_at: string;
+          feasibility_date: string | null;
           financing_type: Database["public"]["Enums"]["financing_type"];
           id: string;
           kseb_section: string | null;
@@ -784,6 +827,7 @@ export type Database = {
           consumer_number?: string | null;
           coordinator_id: string;
           created_at?: string;
+          feasibility_date?: string | null;
           financing_type?: Database["public"]["Enums"]["financing_type"];
           id?: string;
           kseb_section?: string | null;
@@ -808,6 +852,7 @@ export type Database = {
           consumer_number?: string | null;
           coordinator_id?: string;
           created_at?: string;
+          feasibility_date?: string | null;
           financing_type?: Database["public"]["Enums"]["financing_type"];
           id?: string;
           kseb_section?: string | null;
@@ -855,8 +900,12 @@ export type Database = {
           coordinator_names: string[] | null;
           created_at: string | null;
           current_stage: Database["public"]["Enums"]["project_stage"] | null;
+          days_in_stage: number | null;
+          documents_handed_over_on: string | null;
+          documents_pending: boolean | null;
           feasibility_date: string | null;
           feasibility_days_left: number | null;
+          feasibility_expired: boolean | null;
           feasibility_extension_cost: number | null;
           feasibility_periods: number | null;
           feasibility_renewals: number | null;
@@ -871,6 +920,7 @@ export type Database = {
           incentive_unpaid: number | null;
           incentive_unpaid_coordinator_ids: string[] | null;
           incentive_unpaid_count: number | null;
+          inverter_brand: string | null;
           is_completed: boolean | null;
           kseb_fees_by_office: number | null;
           kseb_fees_collected: number | null;
@@ -879,6 +929,7 @@ export type Database = {
           loan_bank_name: string | null;
           milestones_done: number | null;
           milestones_total: number | null;
+          panel_brand: string | null;
           payment_count: number | null;
           payment_pending: boolean | null;
           payments_total: number | null;
@@ -886,6 +937,7 @@ export type Database = {
           plant_capacity: string | null;
           plant_capacity_kw: number | null;
           refunded_total: number | null;
+          stage_entered_at: string | null;
           started_at: string | null;
           total_cost: number | null;
           work_order_id: string | null;
@@ -918,11 +970,21 @@ export type Database = {
       };
       service_tickets_list: {
         Row: {
+          address: string | null;
           assigned_to: string | null;
           assignee_name: string | null;
           client_name: string | null;
+          client_phone: string | null;
+          closed_at: string | null;
+          consumer_number: string | null;
           created_at: string | null;
+          created_by: string | null;
+          created_by_name: string | null;
           id: string | null;
+          inverter_brand: string | null;
+          kseb_section: string | null;
+          panel_brand: string | null;
+          plant_capacity: string | null;
           project_id: string | null;
           scheduled_date: string | null;
           service_date: string | null;
@@ -930,12 +992,20 @@ export type Database = {
           ticket_no: string | null;
           ticket_type: Database["public"]["Enums"]["ticket_type"] | null;
           total: number | null;
+          updated_at: string | null;
         };
         ComputedFields: never;
         Relationships: [
           {
             foreignKeyName: "service_tickets_assigned_to_fkey";
             columns: ["assigned_to"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_tickets_created_by_fkey";
+            columns: ["created_by"];
             isOneToOne: false;
             referencedRelation: "profiles";
             referencedColumns: ["id"];
@@ -958,10 +1028,32 @@ export type Database = {
             foreignKeyName: "service_tickets_project_id_fkey";
             columns: ["project_id"];
             isOneToOne: false;
+            referencedRelation: "ticket_project_options";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "service_tickets_project_id_fkey";
+            columns: ["project_id"];
+            isOneToOne: false;
             referencedRelation: "work_orders_list";
             referencedColumns: ["project_id"];
           },
         ];
+      };
+      ticket_project_options: {
+        Row: {
+          address: string | null;
+          cancellation:
+            | Database["public"]["Enums"]["project_cancellation"]
+            | null;
+          client_name: string | null;
+          client_phone: string | null;
+          id: string | null;
+          is_completed: boolean | null;
+          plant_capacity: string | null;
+        };
+        ComputedFields: never;
+        Relationships: [];
       };
       work_orders_list: {
         Row: {
@@ -982,6 +1074,8 @@ export type Database = {
           coordinator_names: string[] | null;
           created_at: string | null;
           current_stage: Database["public"]["Enums"]["project_stage"] | null;
+          feasibility_date: string | null;
+          feasibility_days_left: number | null;
           financing_type: Database["public"]["Enums"]["financing_type"] | null;
           id: string | null;
           is_completed: boolean | null;
@@ -1027,6 +1121,10 @@ export type Database = {
         }[];
       };
       can_delete: { Args: Record<PropertyKey, never>; Returns: boolean };
+      can_manage_tickets: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
+      };
       coordinator_directory: {
         Args: Record<PropertyKey, never>;
         Returns: {
@@ -1047,6 +1145,8 @@ export type Database = {
           cancelled_projects: number;
           commissioned: number;
           commissioned_unpaid: number;
+          documents_pending: number;
+          feasibility_expired: number;
           feasibility_expiring: number;
           feasibility_extension_cost: number;
           incentive_pending: number;
@@ -1082,6 +1182,14 @@ export type Database = {
           ticket_type: Database["public"]["Enums"]["ticket_type"];
         }[];
       };
+      equipment_brand_stats: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          brand: string;
+          kind: string;
+          plants: number;
+        }[];
+      };
       feasibility_periods: {
         Args: { p_as_of: string; p_started: string };
         Returns: number;
@@ -1091,6 +1199,10 @@ export type Database = {
         Returns: number;
       };
       feasibility_validity_days: {
+        Args: Record<PropertyKey, never>;
+        Returns: number;
+      };
+      feasibility_warning_days: {
         Args: Record<PropertyKey, never>;
         Returns: number;
       };
@@ -1143,6 +1255,7 @@ export type Database = {
         Returns: boolean;
       };
       is_superadmin: { Args: Record<PropertyKey, never>; Returns: boolean };
+      is_supervisor: { Args: Record<PropertyKey, never>; Returns: boolean };
       ist_today: { Args: Record<PropertyKey, never>; Returns: string };
       mark_notifications_read: { Args: { p_ids?: string[] }; Returns: number };
       max_sale_coordinators: {
@@ -1208,7 +1321,12 @@ export type Database = {
         | "completed"
         | "cancelled";
       ticket_type: "routine_6m" | "adhoc";
-      user_role: "admin" | "coordinator" | "superadmin" | "service_engineer";
+      user_role:
+        | "admin"
+        | "coordinator"
+        | "superadmin"
+        | "service_engineer"
+        | "supervisor";
       work_order_status: "pending" | "approved" | "rejected";
     };
     CompositeTypes: {
@@ -1375,7 +1493,13 @@ export const Constants = {
         "cancelled",
       ],
       ticket_type: ["routine_6m", "adhoc"],
-      user_role: ["admin", "coordinator", "superadmin", "service_engineer"],
+      user_role: [
+        "admin",
+        "coordinator",
+        "superadmin",
+        "service_engineer",
+        "supervisor",
+      ],
       work_order_status: ["pending", "approved", "rejected"],
     },
   },

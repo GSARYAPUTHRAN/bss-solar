@@ -6,6 +6,7 @@
 --   SuperAdmin   -> super@bsssolar.test   (BSS SuperAdmin)  Super@12345
 --   Engineer     -> engineer@bsssolar.test (Anil Kumar)     Engineer@12345
 --   Engineer     -> vineeth@bsssolar.test  (Vineeth Nair)   Engineer@12345
+--   Supervisor   -> supervisor@bsssolar.test (Shyam Prakash) Supervisor@12345
 --   Admin        -> admin@bsssolar.test
 --   Coordinator  -> coord@bsssolar.test   (Rahul Menon)
 --   Coordinator  -> priya@bsssolar.test   (Priya Suresh)
@@ -25,6 +26,14 @@
 --   Sathyan Nambiar    -> commissioned (Priya); ₹800 short at handover, written
 --                         off; KSEB fees paid by the office; incentive settled
 --
+-- Team-feedback release (2026-12-17):
+--   Supervisor Shyam Prakash runs the service desk (every ticket).
+--   Commissioned solar plants carry (fake) panel and inverter brands.
+--   Work orders carry their KSEB feasibility date (copied from their projects
+--   by trigger); two pending sales have one too, so their 30-day clock shows.
+--   Invoices & certificates: Gopinathan and Sathyan were handed theirs; Latha
+--   Krishnan is commissioned and paid in full, so hers are ready to hand over.
+--
 -- NOTE: For local development only. Never run this against production.
 -- ============================================================================
 
@@ -37,6 +46,7 @@
 -- superadmin  : 00000000-0000-0000-0000-000000000006
 -- engineer anil    : 00000000-0000-0000-0000-000000000007
 -- engineer vineeth : 00000000-0000-0000-0000-000000000008
+-- supervisor shyam : 00000000-0000-0000-0000-000000000009
 -- work orders 1..14 / projects 1..9 / tickets 1..4: the original demo set;
 -- work orders 15..18 / projects 10..13: the 2026-10-22 additions (see below);
 -- work orders 19..20 / projects 14..15: the 2026-11-04 additions.
@@ -135,6 +145,17 @@ insert into auth.users (
     '{"provider":"email","providers":["email"]}',
     '{"full_name":"Vineeth Nair"}',
     now(), now(), '', '', '', ''
+  ),
+  (
+    '00000000-0000-0000-0000-000000000000',
+    '00000000-0000-0000-0000-000000000009',
+    'authenticated', 'authenticated',
+    'supervisor@bsssolar.test',
+    crypt('Supervisor@12345', gen_salt('bf')),
+    now(),
+    '{"provider":"email","providers":["email"]}',
+    '{"full_name":"Shyam Prakash"}',
+    now(), now(), '', '', '', ''
   );
 
 -- ---------- Auth identities ----------
@@ -189,6 +210,12 @@ insert into auth.identities (
     '00000000-0000-0000-0000-000000000008',
     '{"sub":"00000000-0000-0000-0000-000000000008","email":"vineeth@bsssolar.test"}',
     'email', now(), now(), now()
+  ),
+  (
+    '00000000-0000-0000-0000-000000000009',
+    '00000000-0000-0000-0000-000000000009',
+    '{"sub":"00000000-0000-0000-0000-000000000009","email":"supervisor@bsssolar.test"}',
+    'email', now(), now(), now()
   );
 
 -- ---------- Profiles ----------
@@ -213,6 +240,11 @@ update public.profiles
 update public.profiles
   set role = 'service_engineer', phone = '+91 98470 20002'
   where id = '00000000-0000-0000-0000-000000000008';
+
+-- The service desk's supervisor (every ticket; no sales, money or deletes).
+update public.profiles
+  set role = 'supervisor', phone = '+91 98470 20009'
+  where id = '00000000-0000-0000-0000-000000000009';
 
 -- ---------- Work Orders ----------
 insert into public.work_orders (
@@ -345,25 +377,33 @@ insert into public.projects (
    '00000000-0000-0000-0000-000000000005', 'plant_commissioning', true, now() - interval '115 days', now() - interval '40 days');
 
 -- ---------- KSEB feasibility ----------
--- Feasibility is valid 30 days; each further period costs BSS ₹1,000.
+-- A feasibility is valid 30 days from its date and is never renewed: the plant
+-- must be commissioned by then. The work order gets the same date (trigger).
 -- P1: 25 days in  -> 5 days left (expiring soon)
 update public.projects set feasibility_date = current_date - 25
   where id = '20000000-0000-0000-0000-000000000001';
--- P2: 40 days in  -> 2nd period, 1 renewal (₹1,000 BSS cost)
+-- P2: 40 days in  -> expired 10 days ago
 update public.projects set feasibility_date = current_date - 40
   where id = '20000000-0000-0000-0000-000000000002';
--- P5: 10 days in  -> on track
+-- P5: 10 days in  -> 20 days left, on track
 update public.projects set feasibility_date = current_date - 10
   where id = '20000000-0000-0000-0000-000000000005';
--- P6: 45 days in  -> 2nd period, 1 renewal
+-- P6: 45 days in  -> expired 15 days ago
 update public.projects set feasibility_date = current_date - 45
   where id = '20000000-0000-0000-0000-000000000006';
--- P8 (Mary, commissioned 5 days ago): 65 days on the clock -> 2 renewals
+-- P8 (Mary, commissioned 5 days ago) and P9 (Latha, 40 days ago): closed, from
+-- the days before the no-renewal rule.
 update public.projects set feasibility_date = current_date - 70
   where id = '20000000-0000-0000-0000-000000000008';
--- P9 (Latha, commissioned 40 days ago): 60 days on the clock -> 1 renewal
 update public.projects set feasibility_date = current_date - 100
   where id = '20000000-0000-0000-0000-000000000009';
+
+-- Pending sales logged with their feasibility (the clock runs before approval).
+-- Meera Nair: 6 days in -> 24 days left. Asha Mohan: 22 days in -> 8 days left.
+update public.work_orders set feasibility_date = current_date - 6
+  where id = '10000000-0000-0000-0000-000000000002';
+update public.work_orders set feasibility_date = current_date - 22
+  where id = '10000000-0000-0000-0000-000000000013';
 
 -- ---------- Coordinator incentives ----------
 -- One row per coordinator of a sale (opened when they join it); the office sets
@@ -544,9 +584,8 @@ insert into public.coordinator_incentive_payments
 values ('10000000-0000-0000-0000-000000000015', '00000000-0000-0000-0000-000000000003',
         2500, current_date - 1, 'Paid in full');
 
--- Cancelled / refunded. The feasibility clock stopped on the day: 35 days on
--- P12's date is a second period (one ₹1,000 renewal BSS already paid); 75 days
--- on P13's is a third (two).
+-- Cancelled / refunded: the feasibility clock stopped on the day (P12 35 days
+-- after its date, P13 75 days after — both past the 30-day validity).
 update public.projects set
   cancellation = 'cancelled', cancelled_on = current_date - 35,
   cancellation_remarks = 'Customer withdrew before the KSEB feasibility — the bank did not sanction the loan.'
@@ -640,6 +679,40 @@ values
    2000, current_date - 50, 'On handover'),
   ('10000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000003',
    1500, current_date - 40, 'Balance');
+
+-- ---------- Release 2026-12-17: plant brands, documents handover, stage clock ----------
+-- The session still acts as the admin (documents_handed_over_by is stamped
+-- from it). Commissioned solar plants carry their panel and inverter brands —
+-- clearly fake names, until the owner's lists arrive.
+update public.projects set panel_brand = 'Demo Panels A', inverter_brand = 'Demo Inverters X'
+  where id in ('20000000-0000-0000-0000-000000000008', '20000000-0000-0000-0000-000000000014');
+update public.projects set panel_brand = 'Demo Panels B', inverter_brand = 'Demo Inverters X'
+  where id = '20000000-0000-0000-0000-000000000009';
+update public.projects set panel_brand = 'Demo Panels A', inverter_brand = 'Demo Inverters Y'
+  where id = '20000000-0000-0000-0000-000000000015';
+
+-- Invoices & certificates: Gopinathan's and Sathyan's were handed over; Latha
+-- Krishnan's (commissioned, paid in full) are ready to hand over. Mary Jose
+-- still owes money, so hers are not due yet.
+update public.projects set
+  documents_handed_over_on = current_date - 40,
+  documents_note = 'Invoice, warranty cards and the KSEB synchronisation certificate'
+  where id = '20000000-0000-0000-0000-000000000014';
+update public.projects set documents_handed_over_on = current_date - 55
+  where id = '20000000-0000-0000-0000-000000000015';
+
+-- Days in the current stage: since the last milestone before it was completed
+-- (else since the start), as the migration backfills existing projects.
+update public.projects p
+   set stage_entered_at = greatest(p.started_at, (
+     select max(m.completed_at)
+     from public.project_milestones m
+     join public.project_milestones cur
+       on cur.project_id = m.project_id and cur.stage = p.current_stage
+     where m.project_id = p.id
+       and m.status = 'completed'
+       and m.sort_order < cur.sort_order
+   ));
 
 -- Back to a context with no signed-in user.
 select set_config('request.jwt.claim.sub', '', false);
