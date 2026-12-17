@@ -25,6 +25,9 @@ import type { UserRole } from "@/lib/types";
  * - who may change whose roles, and what the roles held must keep (a sale's
  *   coordinator keeps a role that can own it, an engineer with open tickets
  *   keeps the engineer's role) — adding a role is always allowed;
+ * - an office edit taking a role away and work that needs it given at the same
+ *   moment: one waits for the other (the check locks the person's profile
+ *   row), never both commit;
  * - every check on the person something is ABOUT (owning a sale, holding a
  *   ticket, being seen as an engineer, being deleted, the directories) reads
  *   the roles held, whatever role that person is working in now;
@@ -193,6 +196,7 @@ describe("the seed", () => {
 describe("the roles column", () => {
   const CHECKS = [
     "profiles_roles_not_empty",
+    "profiles_roles_no_nulls",
     "profiles_role_is_held",
     "profiles_office_role_alone",
     "profiles_superadmin_alone",
@@ -204,7 +208,10 @@ describe("the roles column", () => {
   // itself is dropped too — it was that CHECK that refused it.
   it.each([
     ["profiles_roles_not_empty", "holds at least one role", [], "coordinator"],
+    ["profiles_roles_no_nulls", "holds no unknown (NULL) role", ["coordinator", null], "coordinator"],
     ["profiles_role_is_held", "works only in a role held", ["coordinator"], "service_engineer"],
+    // `role = any ('{NULL}')` is NULL, which a plain CHECK would let through.
+    ["profiles_role_is_held", "works in a role known to be held, not beside a NULL", [null], "coordinator"],
     ["profiles_office_role_alone", "holds an admin role alone", ["admin", "coordinator"], "admin"],
     ["profiles_office_role_alone", "holds the SuperAdmin role alone", ["coordinator", "superadmin"], "coordinator"],
     ["profiles_superadmin_alone", "is the SuperAdmin only while working as one", ["superadmin"], "admin"],
@@ -573,6 +580,137 @@ describe("what the roles held must keep", () => {
       allowed(await as(db, FAISAL, "select public.switch_role('coordinator')"));
       expect(await stored(db, FAISAL)).toEqual({ role: "coordinator", roles: ["coordinator", "service_engineer"] });
     });
+  });
+});
+
+describe("a role taken away at the moment work that needs it is given", () => {
+  /**
+   * Polls from its own connection (so every look is fresh) until backend `pid`
+   * waits on a lock — false if `done()` says it finished first, or it never does.
+   */
+  async function waitsOnLock(watch: pg.Client, pid: number, done: () => boolean): Promise<boolean> {
+    for (let i = 0; i < 100; i++) {
+      if (done()) return false;
+      const { rows } = await watch.query("select wait_event_type from pg_stat_activity where pid = $1", [pid]);
+      if (rows[0]?.wait_event_type === "Lock") return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  }
+
+  /**
+   * Two sessions: `first` runs and is not committed yet; `second` starts and
+   * must wait for it — the check on the person locks their profile row — and,
+   * once `first` commits, sees what it did. Without that lock both commit.
+   */
+  async function race(
+    first: (db: pg.Client) => Promise<Outcome>,
+    second: (db: pg.Client) => Promise<Outcome>,
+  ): Promise<{ waited: boolean; outcome: Outcome }> {
+    return withDb((a) =>
+      withDb((b) =>
+        withDb(async (watch) => {
+          const { rows } = await b.query("select pg_backend_pid() as pid");
+          const pid = rows[0].pid as number;
+          await a.query("begin");
+          await b.query("begin");
+          try {
+            allowed(await first(a));
+            let settled = false;
+            const pending = second(b).finally(() => {
+              settled = true;
+            });
+            const waited = await waitsOnLock(watch, pid, () => settled);
+            await a.query("commit");
+            return { waited, outcome: await pending };
+          } finally {
+            await a.query("rollback");
+            await b.query("rollback");
+          }
+        }),
+      ),
+    );
+  }
+
+  /** The office takes everything but `left` from `id` (the first session). */
+  const takeAway = (id: string, left: UserRole[]) => (db: pg.Client) =>
+    as(db, ADMIN, setRoles(left)[0], [id, left]);
+
+  const scheduleFor = (id: string) => (db: pg.Client) =>
+    as(
+      db,
+      SUPERVISOR,
+      "insert into public.service_tickets (ticket_type, status, assigned_to) values ('adhoc', 'scheduled', $1)",
+      [id],
+    );
+
+  it("refuses a ticket to someone whose engineer's role is being taken away", async () => {
+    const p = await people.account(["coordinator", "service_engineer"], "coordinator");
+    const { waited, outcome } = await race(takeAway(p.id, ["coordinator"]), scheduleFor(p.id));
+    expect(waited, "the ticket waits for the office's edit").toBe(true);
+    refused(outcome, "23514", "A service ticket can only be assigned to a service engineer");
+  });
+
+  it("refuses the office's edit when a ticket was given first", async () => {
+    const p = await people.account(["coordinator", "service_engineer"], "coordinator");
+    try {
+      const { waited, outcome } = await race(scheduleFor(p.id), takeAway(p.id, ["coordinator"]));
+      expect(waited, "the edit waits for the ticket").toBe(true);
+      refused(
+        outcome,
+        "23514",
+        "This engineer still holds open service tickets — reassign them before changing the role",
+      );
+      const row = must(await svc.from("profiles").select("roles").eq("id", p.id).single(), "after race");
+      expect(row.roles).toEqual(["coordinator", "service_engineer"]);
+    } finally {
+      await withDb((db) => db.query("delete from public.service_tickets where assigned_to = $1", [p.id]));
+    }
+  });
+
+  it("refuses a sale to, or a share of one for, someone whose coordinator's role is being taken away", async () => {
+    const owner = await people.account(["coordinator", "service_engineer"], "coordinator");
+    const own = await race(takeAway(owner.id, ["service_engineer"]), (db) =>
+      as(
+        db,
+        null,
+        "insert into public.work_orders (coordinator_id, client_name, plant_capacity, total_cost) values ($1, $2, '3kW', 200000)",
+        [owner.id, `Multi-role race owner ${tag}`],
+      ),
+    );
+    expect(own.waited, "the sale waits for the office's edit").toBe(true);
+    refused(own.outcome, "23514", "A work order can only be owned by a coordinator or office staff");
+
+    const partner = await people.account(["coordinator", "service_engineer"], "coordinator");
+    const share = await race(takeAway(partner.id, ["service_engineer"]), async (db) => {
+      const sale = await newSale(db, RAHUL);
+      return as(db, ADMIN, "select public.set_work_order_coordinators($1, $2::uuid[])", [sale, [RAHUL, partner.id]]);
+    });
+    expect(share.waited, "the share waits for the office's edit").toBe(true);
+    refused(share.outcome, "23514", /^Only coordinator or office accounts can share a sale/);
+  });
+
+  it("fails an import row naming someone whose coordinator's role is being taken away", async () => {
+    const p = await people.account(["coordinator", "service_engineer"], "coordinator");
+    const { waited, outcome } = await race(takeAway(p.id, ["service_engineer"]), (db) =>
+      as(db, ADMIN, "select * from public.import_projects($1::jsonb, $2, false)", [
+        JSON.stringify([
+          {
+            row_no: 1,
+            client_name: `Multi-role race import ${tag}`,
+            plant_capacity: "5kW",
+            total_cost: 300000,
+            consumer_number: `MR-RACE-${tag}`,
+            coordinator_ids: [p.id],
+          },
+        ]),
+        RAHUL,
+      ]),
+    );
+    expect(waited, "the import waits for the office's edit").toBe(true);
+    allowed(outcome);
+    expect(outcome.rows[0]?.status).toBe("failed");
+    expect(outcome.rows[0]?.message).toMatch(/^Not a coordinator or office account/);
   });
 });
 

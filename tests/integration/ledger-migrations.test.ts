@@ -24,10 +24,11 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * list views) by 20261217130000 (documents handed over before the app tracked
  * handovers: stamp_project_documents and projects_list), 20261218120000 and
  * the 2026-12-18 service ones (the ticket guard, equipment_brands(), the list
- * views, engineer_tickets()). 20261217130000 and 20261218120000 can no longer
- * run on their own: their projects_list / service_tickets_list have fewer
- * columns than today's, which CREATE OR REPLACE VIEW refuses —
- * 20261217120200, which drops and recreates the list views, goes first.
+ * views, engineer_tickets()). 20261217130000 can no longer run on its own:
+ * its projects_list has fewer columns than today's, which CREATE OR REPLACE
+ * VIEW refuses — 20261217120200, which drops and recreates the list views,
+ * goes first. 20261218120000 skips its service_tickets_list once the view has
+ * the 2026-12-18 site columns, so it re-runs followed by the two service ones.
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -136,6 +137,10 @@ describe.each([
   [
     `20261217120200+${AFTER_TEAM_FEEDBACK_VIEWS}`,
     "the team-feedback views migration, then the documents-before-tracking, multi-role and service ones",
+  ],
+  [
+    "20261218120000+20261218120100+20261218120200",
+    "the multi-role migration, then the two service ones",
   ],
   ["20261218120100", "the service-only plants migration"],
   ["20261218120200", "the service views migration"],
