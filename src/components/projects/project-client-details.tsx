@@ -3,6 +3,7 @@ import { Separator } from "@/components/ui/separator";
 import { FINANCING_LABELS } from "@/lib/domain/payment";
 import { formatDate } from "@/lib/format";
 import type { ProjectWorkOrder } from "@/server/data/projects.repository";
+import { LocationLink } from "@/components/tickets/contact-links";
 import { MapsLink, PhoneLink } from "./contact-links";
 
 /**
@@ -37,6 +38,7 @@ export function ProjectClientDetails({
         />
         <Field label="Order date" value={formatDate(wo?.order_date)} />
         <Field label="Address" value={<MapsLink address={wo?.address} />} />
+        <Field label="Location" value={<LocationLink locationUrl={wo?.location_url} />} />
       </FieldGrid>
 
       {wo?.notes && (

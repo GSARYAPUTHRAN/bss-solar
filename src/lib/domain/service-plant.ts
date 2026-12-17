@@ -101,6 +101,14 @@ export function isMapLink(value: string | null | undefined): value is string {
   return /^https:\/\/\S+$/.test(value) && value.length <= PLANT_LIMITS.location_url;
 }
 
+/** Why a typed map link is refused (a sale's or a plant's). */
+export const MAP_LINK_PROBLEM =
+  "Paste the Google Maps link as Maps shares it — it starts with https://.";
+
+/** Where the map-link field says how to get one. */
+export const MAP_LINK_HINT =
+  "Optional. In Google Maps, drop a pin on the house, tap Share and paste the link.";
+
 /**
  * Whether the digits look like one phone number rather than a consumer number:
  * ten digits once a country code 91 or a trunk 0 is dropped. KSEB consumer

@@ -4,6 +4,7 @@ import { normaliseConsumerNumber } from "@/lib/domain/duplicate-sales";
 import { parsePlantEquipment, type EquipmentKind } from "@/lib/domain/equipment";
 import {
   INSTALLER_BSS,
+  MAP_LINK_PROBLEM,
   PLANT_LIMITS,
   isInstallerChoice,
   isMapLink,
@@ -30,8 +31,7 @@ export interface ServicePlantInput {
 export const PLANT_NAME_REQUIRED = "Enter the client's name.";
 export const PLANT_UNREACHABLE =
   "Enter the consumer number or a phone number, so the plant is found when the client calls.";
-export const PLANT_MAP_LINK =
-  "Paste the Google Maps link as Maps shares it — it starts with https://.";
+export const PLANT_MAP_LINK = MAP_LINK_PROBLEM;
 export const PLANT_INSTALLER_REQUIRED =
   "Enter who installed the plant, or choose Not known.";
 export const PLANT_INSTALLED_ON_INVALID = "Enter the day the plant was installed as a date.";

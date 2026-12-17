@@ -11,6 +11,7 @@ import { EngineerPicker } from "@/components/tickets/engineer-picker";
 import { updateTicket } from "@/app/(app)/tickets/actions";
 import { formatCurrency } from "@/lib/format";
 import { TICKET_STATUS_LABELS, TICKET_TYPE_LABELS } from "@/lib/constants";
+import { sheetPrefill } from "@/lib/domain/service-sheet";
 import type { ServiceEngineer } from "@/server/data/profiles.repository";
 import type {
   MpptReading,
@@ -74,6 +75,11 @@ function defaultMppt(t: ServiceTicket): MpptReading[] {
   });
 }
 
+/**
+ * The desk's service sheet. The System make (the inverter), SPV make (the
+ * panels) and capacity start from the site's record when the sheet has none,
+ * and say so — the engineer corrects them from what is on the roof.
+ */
 export function ServiceTicketForm({
   ticket,
   engineers,
@@ -96,6 +102,7 @@ export function ServiceTicketForm({
   const [amcCharge, setAmcCharge] = useState(Number(ticket.amc_charge ?? 0));
 
   const total = serviceCharge + costOfSpares + amcCharge;
+  const makes = sheetPrefill(ticket, ticket.site);
 
   const updateSpv = (i: number, key: keyof SpvStringReading, val: string) => {
     setSpv((prev) =>
@@ -177,17 +184,24 @@ export function ServiceTicketForm({
           </div>
       </Section>
 
+      {makes.prefilled.length > 0 && (
+        <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+          The make and capacity are filled in from the plant&apos;s record — this sheet had
+          none. Correct them if the engineer found otherwise.
+        </p>
+      )}
+
       <Section
         title="System Details"
         contentClassName="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
       >
-          <Text name="sys_capacity" label="Capacity" defaultValue={ticket.sys_capacity} />
+          <Text name="sys_capacity" label="Capacity" defaultValue={makes.sys_capacity} />
           <Text
             name="sys_loading_capacity"
             label="Loading Capacity"
             defaultValue={ticket.sys_loading_capacity}
           />
-          <Text name="sys_make" label="Make" defaultValue={ticket.sys_make} />
+          <Text name="sys_make" label="Make" defaultValue={makes.sys_make} />
           <Text name="sys_model" label="Model" defaultValue={ticket.sys_model} />
           <Text
             name="sys_serial_no"
@@ -230,7 +244,7 @@ export function ServiceTicketForm({
             label="Module Capacity"
             defaultValue={ticket.spv_module_capacity}
           />
-          <Text name="spv_make" label="Make" defaultValue={ticket.spv_make} />
+          <Text name="spv_make" label="Make" defaultValue={makes.spv_make} />
           <Text name="spv_voc" label="VOC" defaultValue={ticket.spv_voc} />
           <Text
             name="spv_total_nos"

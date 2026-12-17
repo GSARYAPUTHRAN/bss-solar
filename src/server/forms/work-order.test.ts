@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ADVANCE_WITHOUT_AMOUNT_ERROR } from "@/lib/domain/advance";
 import { CAPACITY_PROBLEM } from "@/lib/domain/capacity";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
+import { MAP_LINK_PROBLEM } from "@/lib/domain/service-plant";
 import {
   FEASIBILITY_LOCKED_ERROR,
   FEASIBILITY_REQUIRED_ERROR,
@@ -567,5 +568,45 @@ describe("parseWorkOrderForm", () => {
     expect(res.ok && Object.keys(res.data)).not.toEqual(
       expect.arrayContaining(["first_payment_amount", "second_payment_date"]),
     );
+  });
+});
+
+describe("parseWorkOrderForm — the site's Google Maps link", () => {
+  const linkOf = (fields: Record<string, string>) => {
+    const res = parseWorkOrderForm(form({ ...VALID, ...fields }), TODAY);
+    return res.ok ? res.data.location_url : `error: ${res.error}`;
+  };
+
+  it("keeps a link as Maps shares it", () => {
+    expect(linkOf({ location_url: "  https://maps.app.goo.gl/AbC123  " })).toBe(
+      "https://maps.app.goo.gl/AbC123",
+    );
+  });
+
+  it("clears it when left blank", () => {
+    expect(linkOf({ location_url: "" })).toBeNull();
+    expect(linkOf({ location_url: "   " })).toBeNull();
+  });
+
+  it("refuses anything but an https link", () => {
+    for (const bad of [
+      "http://maps.google.com/?q=8.5,76.9",
+      "maps.app.goo.gl/AbC123",
+      "javascript:alert(1)",
+      "https://maps.app.goo.gl/a b",
+    ]) {
+      expect(linkOf({ location_url: bad })).toBe(`error: ${MAP_LINK_PROBLEM}`);
+    }
+  });
+
+  it("refuses one longer than the database keeps", () => {
+    expect(linkOf({ location_url: `https://maps.app.goo.gl/${"x".repeat(2000)}` })).toBe(
+      `error: ${MAP_LINK_PROBLEM}`,
+    );
+  });
+
+  it("leaves the stored link alone when the form has no such field", () => {
+    const res = parseWorkOrderForm(form(VALID), TODAY);
+    expect(res.ok && "location_url" in res.data).toBe(false);
   });
 });

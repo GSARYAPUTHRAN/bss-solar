@@ -14,11 +14,17 @@ import {
   type TicketSiteRef,
 } from "@/server/data/tickets.repository";
 import { notify } from "@/server/notifications";
-import { plantFromForm } from "@/server/service-plants";
+import { knownBrands, plantFromForm } from "@/server/service-plants";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
+import {
+  EQUIPMENT_BRAND_LABELS,
+  KNOWN_BRANDS,
+  parsePlantEquipment,
+} from "@/lib/domain/equipment";
 import { ticketTotal } from "@/lib/domain/ticket";
 import { canManageTickets, holdsRole, isServiceEngineerRole } from "@/lib/domain/role";
 import { SERVICE_PLANTS_PATH, servicePlantPath } from "@/lib/domain/service-plant";
+import { BRANDS_NOT_YOURS, BRANDS_REQUIRED, keptBrand } from "@/lib/domain/ticket-site";
 import {
   assignmentEvents,
   initialTicketStatus,
@@ -603,6 +609,60 @@ export async function setTicketStatus(
   revalidatePath(`/tickets/${id}`);
   revalidatePath("/tickets");
   return ok(undefined);
+}
+
+/** The brands form's answer: what was recorded, or why not. */
+export type SiteBrandsState = null | ActionResult<{ message: string }>;
+
+/**
+ * Record a panel or inverter brand missing on a ticket's site — its BSS
+ * project or service-only plant — from the ticket page: the service desk, and
+ * the engineer on the ticket while working as one (at the plant, reading the
+ * labels). A brand already on record is never changed here — the office
+ * corrects one on the project, the desk on the plant; the database refuses
+ * the rest (`fill_site_equipment`) and matches a typed brand to the spelling
+ * on record. The owner's lists (and, for the desk, every recorded brand) set
+ * the spelling first.
+ */
+export async function recordSiteBrands(
+  _prev: SiteBrandsState,
+  formData: FormData,
+): Promise<SiteBrandsState> {
+  const profile = await requireTicketRole();
+  const id = text(formData.get("ticket_id"));
+  const desk = canManageTickets(profile.role);
+  if (!desk && !isServiceEngineerRole(profile.role)) return fail(BRANDS_NOT_YOURS);
+  if (!id) return fail(NOT_FOUND);
+
+  const parsed = parsePlantEquipment(
+    { panel: str(formData.get("panel_brand")), inverter: str(formData.get("inverter_brand")) },
+    // An engineer cannot read every brand on record (equipment_brands()); the
+    // database still matches theirs to one.
+    { known: desk ? await knownBrands() : KNOWN_BRANDS },
+  );
+  if (!parsed.ok) return parsed;
+  const typed = { panel: parsed.data.panel_brand, inverter: parsed.data.inverter_brand };
+  if (!typed.panel && !typed.inverter) return fail(BRANDS_REQUIRED);
+
+  const ticket = await ticketsRepository.summary(id);
+  if (!ticket) return fail(desk ? NOT_FOUND : "This ticket is not assigned to you.");
+
+  const { brands, error } = await ticketsRepository.fillSiteEquipment(id, typed);
+  if (error) return fail(/record the plant.s brands/i.test(error) ? BRANDS_NOT_YOURS : error);
+
+  revalidatePath(`/tickets/${id}`);
+  revalidatePath("/tickets");
+  revalidatePath("/reports/services");
+  revalidateSite({ projectId: ticket.project_id, servicePlantId: ticket.service_plant_id });
+
+  // Someone may have recorded one first: theirs stays, and the person is told.
+  const kept = keptBrand(typed, brands);
+  if (kept) {
+    return ok({
+      message: `The ${EQUIPMENT_BRAND_LABELS[kept.kind].toLowerCase()} was already recorded as ${kept.brand} — it was kept.`,
+    });
+  }
+  return ok({ message: "Brands recorded." });
 }
 
 /**

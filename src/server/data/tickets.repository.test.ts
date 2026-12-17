@@ -45,7 +45,13 @@ vi.mock("@/lib/supabase/server", () => ({
   })),
 }));
 
-import { SITE_OPTIONS_LIMIT, ticketsRepository, toSiteOption } from "./tickets.repository";
+import {
+  SITE_OPTIONS_LIMIT,
+  ticketsRepository,
+  toSiteOption,
+  withSite,
+} from "./tickets.repository";
+import type { ServiceTicket } from "@/lib/types";
 import type { PageParams } from "@/lib/pagination";
 
 const PARAMS: PageParams = {
@@ -334,5 +340,128 @@ describe("ticketsRepository.pageForEngineer — search", () => {
   it("searches nothing without a search", async () => {
     await ticketsRepository.pageForEngineer(PARAMS);
     expect(searchedWith()).toBeNull();
+  });
+});
+
+describe("ticketsRepository — the ticket's site, for the site card", () => {
+  const SITE = {
+    project_id: null,
+    assigned_to: "eng-1",
+    client_name: "Babu Raj",
+    client_phone: "98470 98765",
+    address: "Pattom",
+    plant_capacity: "5kW",
+    consumer_number: "11456 7890-1234",
+    kseb_section: "Pattom",
+    panel_brand: null,
+    inverter_brand: "Demo Inverters X",
+    assignee_name: "Anil Kumar",
+    created_by_name: "Shyam",
+    service_plant_id: "sp1",
+    site_kind: "service_plant" as const,
+    plan_type: null,
+    installer: "SunTech Installers",
+    commissioned_on: "2023-05-01",
+    location_url: "https://maps.app.goo.gl/x1",
+  };
+
+  it("byId reads the site's kind, installer, start date and map pin from the list view", async () => {
+    result = { data: { id: "t1", project_id: null, assigned_to: "eng-1" }, error: null };
+    await ticketsRepository.byId("t1");
+    const select = recorded.find(([name, table]) => name === "select" && table === "service_tickets_list");
+    const columns = String(select?.[2]).split(", ");
+    expect(columns).toEqual(
+      expect.arrayContaining([
+        "service_plant_id",
+        "site_kind",
+        "plan_type",
+        "installer",
+        "commissioned_on",
+        "location_url",
+        "panel_brand",
+        "inverter_brand",
+      ]),
+    );
+  });
+
+  it("withSite carries them onto the ticket's site", () => {
+    const ticket = withSite(
+      { id: "t1", project_id: null, assigned_to: "eng-1" } as ServiceTicket,
+      SITE,
+    );
+    expect(ticket.site).toMatchObject({
+      site_kind: "service_plant",
+      service_plant_id: "sp1",
+      installer: "SunTech Installers",
+      commissioned_on: "2023-05-01",
+      location_url: "https://maps.app.goo.gl/x1",
+      plan_type: null,
+    });
+    // A plant's ticket has no project to read a work order from.
+    expect(ticket.project).toBeNull();
+  });
+
+  it("withSite reads an unknown site kind as none", () => {
+    const ticket = withSite({ id: "t1", project_id: null, assigned_to: null } as ServiceTicket, {
+      ...SITE,
+      site_kind: "elsewhere" as never,
+    });
+    expect(ticket.site?.site_kind).toBeNull();
+  });
+
+  it("siteHistory asks for the ticket's site's other visits", async () => {
+    result = {
+      data: [
+        {
+          id: "t0",
+          ticket_no: "BSS-2606-1010",
+          ticket_type: "routine_6m",
+          status: "completed",
+          created_at: "2026-06-10T04:30:00Z",
+          scheduled_date: null,
+          service_date: "2026-06-12",
+          closed_at: null,
+          nature_of_complaint: null,
+          defects_found: "Dust",
+          action_taken: null,
+          engineer_name: null,
+          sys_make: null,
+          sys_model: null,
+          sys_serial_no: null,
+          spv_make: "Waaree",
+        },
+      ],
+      error: null,
+    };
+    const visits = await ticketsRepository.siteHistory("t1");
+    expect(recorded[0]).toEqual(["rpc", "ticket_site_history", { p_ticket_id: "t1" }, undefined]);
+    expect(visits).toEqual([expect.objectContaining({ id: "t0", defects_found: "Dust", spv_make: "Waaree" })]);
+  });
+
+  it("siteHistory throws when the visits cannot be read", async () => {
+    result = { data: null, error: { message: "permission denied" } };
+    await expect(ticketsRepository.siteHistory("t1")).rejects.toThrow(
+      "Could not load the earlier visits: permission denied",
+    );
+  });
+
+  it("fillSiteEquipment sends only the brands typed, and returns the site's", async () => {
+    result = { data: [{ panel_brand: "Waaree", inverter_brand: null }], error: null };
+    expect(
+      await ticketsRepository.fillSiteEquipment("t1", { panel: "Waaree", inverter: null }),
+    ).toEqual({ brands: { panel_brand: "Waaree", inverter_brand: null }, error: null });
+    expect(recorded[0]).toEqual([
+      "rpc",
+      "fill_site_equipment",
+      { p_ticket_id: "t1", p_panel: "Waaree" },
+      undefined,
+    ]);
+  });
+
+  it("fillSiteEquipment passes the database's refusal on", async () => {
+    result = { data: null, error: { message: "This ticket is not linked to a plant" } };
+    expect(
+      await ticketsRepository.fillSiteEquipment("t1", { panel: null, inverter: "Growatt" }),
+    ).toEqual({ brands: null, error: "This ticket is not linked to a plant" });
   });
 });

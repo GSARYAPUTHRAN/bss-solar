@@ -265,6 +265,18 @@ pipeline, incentives and the *complaints by brand* rate leave them out.
   deleted.
 - **Notifications** — a plant's ticket notifies the engineer, the office and the supervisors;
   a plant has no sale, so no coordinator is told.
+- **On every ticket** — a **Site** card, for a BSS project and a plant alike: the client with
+  *Call* and *WhatsApp*, the address with one Maps link (the saved pin first — a sale's
+  optional *Google Maps link*, https only, is on the work-order form), consumer number, KSEB
+  section, system, brands, when it was commissioned or installed, and *Installed by BSS* or
+  *Installed by &lt;installer&gt;*. The engineer's worklist card has a one-line version.
+  **Previous visits** lists the site's other tickets (the last 10: what was found and done,
+  by whom — never charges) to every viewer of the ticket. A brand not on record has
+  *Brands not recorded — add them* for the desk and the engineer on the ticket
+  (`fill_site_equipment()`: it fills only what is missing, in the spelling on record). The
+  service sheet's make and capacity start from the site's record when the sheet has none, and
+  the printed sheet falls back to them too (consumer number as Customer ID, installer as
+  Supplied by, BSS/OTH by who installed it, no *FREE CHECK UP* for a plant).
 - **Renaming** — the name is one constant, `SERVICE_PLANTS_TITLE` in
   `src/lib/domain/service-plant.ts` (the tab, the menu entry and the page title), plus this
   section.

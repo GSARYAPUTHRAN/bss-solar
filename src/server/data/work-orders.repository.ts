@@ -51,7 +51,7 @@ const SELECT = `id, coordinator_id, client_name, client_phone, address,
   plan_type, plant_capacity, plant_capacity_kw, advance_amount, advance_method,
   advance_paid_on, advance_reference, total_cost, order_date,
   status, consumer_number, notes, kseb_section, financing_type, loan_bank_name,
-  feasibility_date, created_at, updated_at,
+  feasibility_date, location_url, created_at, updated_at,
   coordinators:work_order_coordinators!work_order_coordinators_work_order_id_fkey(
     coordinator_id, sort_order, created_at,
     profile:profiles!work_order_coordinators_coordinator_id_fkey(id, full_name)
@@ -144,6 +144,11 @@ export interface WorkOrderDetailsInput {
    * custom plan). Copied to the project, and from it, by trigger.
    */
   feasibility_date: string | null;
+  /**
+   * An optional Google Maps link to the site (https only — the database checks
+   * it). Left out, the stored link is kept (a form from before the field).
+   */
+  location_url?: string | null;
 }
 
 /**

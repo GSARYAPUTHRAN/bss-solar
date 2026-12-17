@@ -149,6 +149,11 @@ export interface WorkOrderDetails {
    * Kept equal to the project's by the database.
    */
   feasibility_date: string | null;
+  /**
+   * An optional Google Maps link to the site (https only), for the service
+   * engineer: addresses are often vague.
+   */
+  location_url: string | null;
 }
 
 export interface WorkOrder extends WorkOrderDetails {
@@ -347,7 +352,8 @@ export interface TicketListRow {
 /**
  * Where a ticket's plant is and what is in it, plus who holds and raised the
  * ticket — read from `service_tickets_list`, so every role that may read the
- * ticket gets it without reading the sales tables.
+ * ticket gets it without reading the sales tables. The site is the ticket's
+ * BSS project or its service-only plant; the columns fall back to the plant's.
  */
 export type TicketSite = Pick<
   TicketListRow,
@@ -361,7 +367,42 @@ export type TicketSite = Pick<
   | "inverter_brand"
   | "assignee_name"
   | "created_by_name"
->;
+> &
+  Pick<
+    EngineerTicketRow,
+    | "service_plant_id"
+    | "site_kind"
+    | "plan_type"
+    | "installer"
+    | "commissioned_on"
+    | "location_url"
+  >;
+
+/**
+ * Another visit to a ticket's site (`ticket_site_history()`): what was
+ * reported, found and done, by whom, and the equipment the sheet recorded —
+ * never the charges. Newest first, the last 10.
+ */
+export interface SiteVisit {
+  id: string;
+  ticket_no: string | null;
+  ticket_type: TicketType;
+  status: TicketStatus;
+  created_at: string;
+  scheduled_date: string | null;
+  service_date: string | null;
+  closed_at: string | null;
+  nature_of_complaint: string | null;
+  defects_found: string | null;
+  action_taken: string | null;
+  engineer_name: string | null;
+  /** The sheet's System make — the inverter. */
+  sys_make: string | null;
+  sys_model: string | null;
+  sys_serial_no: string | null;
+  /** The sheet's SPV make — the panels. */
+  spv_make: string | null;
+}
 
 /**
  * A service engineer's worklist row (`engineer_tickets()` RPC): the ticket plus
