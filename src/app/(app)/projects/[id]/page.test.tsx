@@ -914,7 +914,7 @@ describe("WhatsApp updates for the client", () => {
     await renderPage(ADMIN, withPhone("0471-2439322"));
     expect(menuButton()).toBeDisabled();
     expect(menuButton()).toHaveAccessibleDescription(
-      "The client's phone number on file is not a mobile number, so WhatsApp cannot reach it.",
+      "Could not read a mobile number from the client's phone, so WhatsApp cannot be opened.",
     );
     cleanupRender();
 

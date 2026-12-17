@@ -291,8 +291,18 @@ describe("whatsappUnavailableReason", () => {
     expect(whatsappUnavailableReason(null)).toBe("No client phone number on file.");
     expect(whatsappUnavailableReason("  ")).toBe("No client phone number on file.");
     expect(whatsappUnavailableReason("0471-2439322")).toBe(
-      "The client's phone number on file is not a mobile number, so WhatsApp cannot reach it.",
+      "Could not read a mobile number from the client's phone, so WhatsApp cannot be opened.",
     );
+    // Two mobiles set apart by a space or a note are read, not refused.
+    expect(whatsappUnavailableReason("9847011111 9847022222")).toBeNull();
+    expect(whatsappUnavailableReason("9847011111 (Wife) 9847022222")).toBeNull();
+  });
+
+  it("asks for the country code to be checked when a \"+\" stands before a mobile without one", () => {
+    expect(whatsappUnavailableReason("+98470 11111")).toBe(
+      "Check the country code in the client's phone number — an Indian mobile needs +91 before its 10 digits.",
+    );
+    expect(clientUpdateLinks("+98470 11111", clientUpdates(facts())).links).toEqual([]);
   });
 });
 
@@ -314,7 +324,7 @@ describe("clientUpdateLinks", () => {
   it("says why there is no link when the phone cannot take WhatsApp", () => {
     expect(clientUpdateLinks("0471-2439322", updates)).toEqual({
       links: [],
-      unavailable: "The client's phone number on file is not a mobile number, so WhatsApp cannot reach it.",
+      unavailable: "Could not read a mobile number from the client's phone, so WhatsApp cannot be opened.",
     });
     expect(clientUpdateLinks(null, updates).unavailable).toBe("No client phone number on file.");
   });

@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { mapsSearchHref, telHref, whatsappHref, whatsappNumber } from "./contact-links";
+import {
+  mapsSearchHref,
+  readWhatsappNumber,
+  telHref,
+  whatsappHref,
+  whatsappNumber,
+} from "./contact-links";
 
 describe("telHref", () => {
   it("strips the formatting people type, keeping the country code", () => {
@@ -73,6 +79,40 @@ describe("whatsappNumber", () => {
     expect(whatsappNumber("0471 2439322 or 98470 22222")).toBe("919847022222");
   });
 
+  it("reads two numbers however they are set apart: a space, &, |, a new line, a spaced dash, a note", () => {
+    for (const typed of [
+      "9847011111 9847022222",
+      "98470 11111 98470 22222",
+      "9847011111 & 9847022222",
+      "9847011111&9847022222",
+      "9847011111\n9847022222",
+      "9847011111\r\n9847022222",
+      "9847011111 | 9847022222",
+      "9847011111 - 9847022222",
+      "98470 11111  98470 22222",
+      "9847011111    9847022222",
+      "9847011111 (Wife) 9847022222",
+      "9847011111 (office, after 5) 9847022222",
+      "Wife 9847011111 husband 9847022222",
+    ]) {
+      expect(whatsappNumber(typed), JSON.stringify(typed)).toBe("919847011111");
+    }
+    // The first mobile, after a landline set apart the same ways.
+    expect(whatsappNumber("0471 2439322 & 98470 22222")).toBe("919847022222");
+    expect(whatsappNumber("0471-2439322\n9847022222")).toBe("919847022222");
+    expect(whatsappNumber("0471 2439322  98470 22222")).toBe("919847022222");
+    expect(whatsappNumber("0471 2439322 (home) 98470 22222")).toBe("919847022222");
+    expect(whatsappNumber("Ph 0471 2439322 mob 9847022222")).toBe("919847022222");
+    // One number written with a spaced dash is still one number.
+    expect(whatsappNumber("98470 - 11111")).toBe("919847011111");
+    expect(whatsappNumber("0471 - 2439322 / 98470 - 22222")).toBe("919847022222");
+  });
+
+  it("never takes a mobile out of a longer number", () => {
+    expect(whatsappNumber("19847011111")).toBeNull();
+    expect(whatsappNumber("Consumer 1198470111112")).toBeNull();
+  });
+
   it("refuses landlines, which cannot take WhatsApp", () => {
     expect(whatsappNumber("0471-2439322")).toBeNull();
     expect(whatsappNumber("04712439322")).toBeNull();
@@ -89,10 +129,30 @@ describe("whatsappNumber", () => {
     expect(whatsappNumber("+44 20 7946 0958")).toBe("442079460958");
     expect(whatsappNumber("+971 50 123 4567")).toBe("971501234567");
     expect(whatsappNumber("00971 50 123 4567")).toBe("971501234567");
-    // Ten digits from 6 to 9 after a "+" are a country code and a number, not
-    // an Indian mobile: Singapore, New Zealand.
+    // Ten digits from 6 to 9 after a "+", the country code written apart, are
+    // a country code and a number: Singapore, New Zealand.
     expect(whatsappNumber("+65 9123 4567")).toBe("6591234567");
     expect(whatsappNumber("+64 21 123 456")).toBe("6421123456");
+    expect(whatsappNumber("00 65 9123 4567")).toBe("6591234567");
+  });
+
+  it("does not guess a \"+\" before a mobile with no country code — the country code must be checked", () => {
+    // "+98470 11111" is not +98 (Iran), nor taken as an Indian mobile.
+    for (const typed of [
+      "+98470 11111",
+      "+9847011111",
+      "+ 98470 11111",
+      "+98470-11111",
+      "0098470 11111",
+      "00 98470 11111",
+      "+6591234567",
+      "+9123456789",
+    ]) {
+      expect(readWhatsappNumber(typed), typed).toEqual({ number: null, problem: "country_code" });
+    }
+    // Another number in the field that can take WhatsApp is still used.
+    expect(whatsappNumber("+98470 11111, 98470 22222")).toBe("919847022222");
+    expect(whatsappNumber("+98470 11111 & +91 98470 22222")).toBe("919847022222");
   });
 
   it("refuses a foreign-looking number without its country code, or one of the wrong length", () => {
@@ -103,6 +163,16 @@ describe("whatsappNumber", () => {
     expect(whatsappNumber("984701111")).toBeNull();
     expect(whatsappNumber("98470111112")).toBeNull();
     expect(whatsappNumber("5847011111")).toBeNull();
+  });
+
+  it("says why there is no number: nothing typed, the country code, or nothing to read", () => {
+    expect(readWhatsappNumber("98470 11111")).toEqual({ number: "919847011111", problem: null });
+    expect(readWhatsappNumber(null)).toEqual({ number: null, problem: "missing" });
+    expect(readWhatsappNumber(" \n ")).toEqual({ number: null, problem: "missing" });
+    expect(readWhatsappNumber("+98470 11111")).toEqual({ number: null, problem: "country_code" });
+    for (const typed of ["0471-2439322", "n/a", "984701111", "0471 2439322 & 0484 2361234"]) {
+      expect(readWhatsappNumber(typed), typed).toEqual({ number: null, problem: "unreadable" });
+    }
   });
 
   it("returns null for nothing at all", () => {

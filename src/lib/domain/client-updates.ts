@@ -6,7 +6,7 @@ import type {
   ProjectCancellation,
   ProjectStage,
 } from "@/lib/types";
-import { whatsappHref, whatsappNumber } from "./contact-links";
+import { readWhatsappNumber, whatsappHref } from "./contact-links";
 import { HANDOVER_STAGE, stageLabel } from "./plan";
 
 /**
@@ -102,16 +102,23 @@ export function milestoneClientUpdate(change: {
   return `${DONE_PREFIX}${change.stage}`;
 }
 
+/** Why the customer cannot be sent a WhatsApp update, for each reason there is. */
+export const WHATSAPP_UNAVAILABLE = {
+  missing: "No client phone number on file.",
+  country_code:
+    "Check the country code in the client's phone number — an Indian mobile needs +91 before its 10 digits.",
+  unreadable:
+    "Could not read a mobile number from the client's phone, so WhatsApp cannot be opened.",
+} as const;
+
 /**
- * Why the customer cannot be sent a WhatsApp update, or null when they can:
- * no number on file, or none of the numbers is a mobile number (a landline
- * cannot take WhatsApp).
+ * Why the customer cannot be sent a WhatsApp update, or null when they can: no
+ * number on file, a "+" before a mobile with no country code (it is not
+ * guessed), or no mobile number to be read (a landline cannot take WhatsApp).
  */
 export function whatsappUnavailableReason(phone: string | null | undefined): string | null {
-  if (whatsappNumber(phone)) return null;
-  return phone?.trim()
-    ? "The client's phone number on file is not a mobile number, so WhatsApp cannot reach it."
-    : "No client phone number on file.";
+  const { problem } = readWhatsappNumber(phone);
+  return problem ? WHATSAPP_UNAVAILABLE[problem] : null;
 }
 
 /** One message as a one-tap link to the customer's WhatsApp chat. */

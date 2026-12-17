@@ -372,7 +372,7 @@ describe("the work order's page — telling the client the work has started", ()
     const button = screen.getByRole("button", { name: /whatsapp client/i });
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription(
-      "The client's phone number on file is not a mobile number, so WhatsApp cannot reach it.",
+      "Could not read a mobile number from the client's phone, so WhatsApp cannot be opened.",
     );
   });
 
