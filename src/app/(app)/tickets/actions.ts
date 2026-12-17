@@ -8,12 +8,17 @@ import {
   requireTicketRaiser,
   requireTicketRole,
 } from "@/lib/auth";
-import { profilesRepository, ticketsRepository } from "@/server/data";
-import { TICKET_ALREADY_DELETED } from "@/server/data/tickets.repository";
+import { profilesRepository, servicePlantsRepository, ticketsRepository } from "@/server/data";
+import {
+  TICKET_ALREADY_DELETED,
+  type TicketSiteRef,
+} from "@/server/data/tickets.repository";
 import { notify } from "@/server/notifications";
+import { plantFromForm } from "@/server/service-plants";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
 import { ticketTotal } from "@/lib/domain/ticket";
 import { canManageTickets, holdsRole, isServiceEngineerRole } from "@/lib/domain/role";
+import { SERVICE_PLANTS_PATH, servicePlantPath } from "@/lib/domain/service-plant";
 import {
   assignmentEvents,
   initialTicketStatus,
@@ -34,6 +39,7 @@ import type { NotificationEvent } from "@/lib/domain/notifications";
 import type {
   MpptReading,
   Profile,
+  SiteOption,
   SpvStringReading,
   TicketStatus,
   TicketType,
@@ -43,8 +49,31 @@ const NOT_FOUND = "This ticket no longer exists.";
 const ASSIGNEE_REQUIRED =
   "Choose the service engineer who will handle this ticket.";
 const PROJECT_REQUIRED = "Choose the client this ticket is for.";
+const SITE_REQUIRED =
+  "Choose the client or plant this ticket is for — or record a plant BSS did not install.";
+const ONE_SITE = "Choose one client or plant for the ticket.";
+const SITE_GONE = "That client or plant is no longer on the list. Choose it again.";
 const COMPLAINT_REQUIRED = "Describe the complaint, or what the visit is for.";
 const NOT_YOUR_CLIENT = "You can only raise a ticket for one of your own clients.";
+const PLANTS_ARE_THE_DESKS = "Only the service desk can raise a ticket for a service-only plant.";
+
+/**
+ * The new-ticket form's answer when it is refused (a ticket raised redirects
+ * to it instead). `recordedPlant`: the plant was recorded but the ticket was
+ * not — the form picks the plant, so trying again does not record it twice.
+ */
+export type TicketFormState = null | {
+  ok: false;
+  error: string;
+  recordedPlant?: SiteOption;
+};
+
+/** Why a ticket was not raised, and where its form is. */
+interface Refusal {
+  error: string;
+  path: string;
+  recordedPlant?: SiteOption;
+}
 
 /** Redirect back to a form with an inline error (never returns). */
 function backWithError(path: string, message: string): never {
@@ -91,35 +120,129 @@ async function progressEvents(
   });
 }
 
+/** The site a form posted: a BSS project or a service-only plant; both is refused. */
+function postedSite(formData: FormData): TicketSiteRef | "both" | null {
+  const projectId = str(formData.get("project_id"));
+  const plantId = str(formData.get("service_plant_id"));
+  if (projectId && plantId) return "both";
+  if (projectId) return { kind: "project", id: projectId };
+  if (plantId) return { kind: "service_plant", id: plantId };
+  return null;
+}
+
+/** The new-ticket form, with the site it was raised for picked again. */
+function formPathFor(site: TicketSiteRef | "both" | null): string {
+  if (!site || site === "both") return "/tickets/new";
+  const param = site.kind === "project" ? "project_id" : "service_plant_id";
+  return `/tickets/new?${param}=${encodeURIComponent(site.id)}`;
+}
+
+/** The pages that list a site's tickets. */
+function revalidateSite(site: { projectId?: string | null; servicePlantId?: string | null }) {
+  if (site.projectId) revalidatePath(`/projects/${site.projectId}`);
+  if (site.servicePlantId) {
+    revalidatePath(SERVICE_PLANTS_PATH);
+    revalidatePath(servicePlantPath(site.servicePlantId));
+  }
+}
+
 /**
- * Raise a ticket. The office and supervisors raise it with an engineer (and
- * optionally a visit date), as the service desk; a coordinator raises a
- * request for one of their own clients — project, type and complaint only —
- * which starts open and unassigned until the desk assigns an engineer.
+ * Raise a ticket from a form that posts and is redirected back with `?error=`
+ * when refused — a coordinator's request (the form keeps no typed plant). The
+ * office and supervisors raise it with an engineer (and optionally a visit
+ * date), as the service desk; a coordinator raises a request for one of their
+ * own clients — project, type and complaint only — which starts open and
+ * unassigned until the desk assigns an engineer.
  */
 export async function createTicket(formData: FormData) {
   const profile = await requireTicketRaiser();
-  if (canManageTickets(profile.role)) return createAsManager(profile, formData);
-  return raiseRequest(profile, formData);
+  const refusal = canManageTickets(profile.role)
+    ? await createAsManager(profile, formData)
+    : await raiseRequest(profile, formData);
+  backWithError(refusal.path, refusal.error);
 }
 
-async function createAsManager(profile: Profile, formData: FormData) {
-  const projectId = str(formData.get("project_id"));
+/**
+ * The service desk's new-ticket form: as `createTicket`, but a refusal comes
+ * back to the form (which keeps everything typed — a new plant's details
+ * included) instead of a redirect.
+ */
+export async function submitTicket(
+  _prev: TicketFormState,
+  formData: FormData,
+): Promise<TicketFormState> {
+  const profile = await requireTicketRaiser();
+  const refusal = canManageTickets(profile.role)
+    ? await createAsManager(profile, formData)
+    : await raiseRequest(profile, formData);
+  return {
+    ok: false,
+    error: refusal.error,
+    ...(refusal.recordedPlant ? { recordedPlant: refusal.recordedPlant } : {}),
+  };
+}
+
+/**
+ * The service desk raises a ticket for a BSS project or a service-only plant —
+ * one it picks, or one it records here and now ("Plant not installed by BSS",
+ * `new_plant`) — with the engineer who will go. Every new ticket has a site.
+ * Returns only when refused: a ticket raised redirects to it.
+ */
+async function createAsManager(profile: Profile, formData: FormData): Promise<Refusal> {
+  const newPlant = str(formData.get("new_plant")) !== null;
+  const posted = newPlant ? null : postedSite(formData);
   const assignedTo = str(formData.get("assigned_to"));
   const scheduledDate = str(formData.get("scheduled_date"));
-  const formPath = projectId
-    ? `/tickets/new?project_id=${encodeURIComponent(projectId)}`
-    : "/tickets/new";
+  const formPath = formPathFor(posted);
 
-  if (!assignedTo) backWithError(formPath, ASSIGNEE_REQUIRED);
+  if (posted === "both") return { error: ONE_SITE, path: formPath };
+  if (!newPlant && !posted) return { error: SITE_REQUIRED, path: formPath };
+  if (!assignedTo) return { error: ASSIGNEE_REQUIRED, path: formPath };
   const assignee = await checkAssignee(assignedTo);
-  if (assignee.error !== null) backWithError(formPath, assignee.error);
+  if (assignee.error !== null) return { error: assignee.error, path: formPath };
 
-  const ticketType = ticketTypeOf(formData.get("ticket_type"), "routine_6m");
+  // The site: picked (and still there for this viewer), or recorded now.
+  let site: SiteOption | null;
+  let recordedPlant: SiteOption | undefined;
+  if (posted) {
+    site = await ticketsRepository.siteOption(posted);
+    if (!site) return { error: SITE_GONE, path: formPath };
+  } else {
+    const plant = await plantFromForm(formData);
+    if (!plant.ok) return { error: plant.error, path: formPath };
+    const created = await servicePlantsRepository.create(plant.data);
+    if (created.error || !created.id) {
+      return { error: created.error ?? "The plant could not be recorded.", path: formPath };
+    }
+    revalidatePath(SERVICE_PLANTS_PATH);
+    site = {
+      kind: "service_plant",
+      id: created.id,
+      client_name: plant.data.client_name,
+      client_phone: plant.data.client_phone,
+      address: plant.data.address,
+      consumer_number: plant.data.consumer_number,
+      kseb_section: plant.data.kseb_section,
+      plant_capacity: plant.data.plant_capacity,
+      cancellation: null,
+      is_completed: true,
+      open_tickets: 0,
+      open_ticket_no: null,
+    };
+    recordedPlant = site;
+  }
+
+  const isPlant = site.kind === "service_plant";
+  const projectId = isPlant ? null : site.id;
+  const plantId = isPlant ? site.id : null;
+  // A plant BSS did not install is not due its routine check: an ad-hoc visit
+  // unless the desk chose otherwise.
+  const ticketType = ticketTypeOf(formData.get("ticket_type"), isPlant ? "adhoc" : "routine_6m");
   const status = initialTicketStatus(scheduledDate);
   // ticket_no is assigned by a DB sequence/trigger (collision-free).
   const { id, error } = await ticketsRepository.create({
     project_id: projectId,
+    service_plant_id: plantId,
     ticket_type: ticketType,
     status,
     assigned_to: assignedTo,
@@ -129,19 +252,27 @@ async function createAsManager(profile: Profile, formData: FormData) {
   });
 
   if (error || !id) {
-    backWithError(formPath, error ?? "Failed to create ticket");
+    const reason = error ?? "Failed to create ticket";
+    return recordedPlant
+      ? {
+          error: `The plant was recorded, but the ticket was not created: ${reason}. The plant is now picked — try again.`,
+          path: formPathFor({ kind: "service_plant", id: recordedPlant.id }),
+          recordedPlant,
+        }
+      : { error: reason, path: formPath };
   }
 
+  // A service-only plant has no sale, so no coordinator to tell.
   const [created, coordinatorIds] = await Promise.all([
     ticketsRepository.summary(id),
-    ticketsRepository.coordinatorIdsFor(projectId),
+    projectId ? ticketsRepository.coordinatorIdsFor(projectId) : Promise.resolve([]),
   ]);
   notify(
     ...assignmentEvents({
       actorId: profile.id,
       ticketId: id,
       ticketNo: created?.ticket_no ?? null,
-      clientName: created?.client_name ?? null,
+      clientName: created?.client_name ?? site.client_name,
       scheduledDate,
       status,
       previousEngineerId: null,
@@ -151,37 +282,46 @@ async function createAsManager(profile: Profile, formData: FormData) {
       actor: profile,
       ticketId: id,
       ticketNo: created?.ticket_no ?? null,
-      clientName: created?.client_name ?? null,
+      clientName: created?.client_name ?? site.client_name,
       ticketType,
       coordinatorIds,
     }),
   );
 
   revalidatePath("/tickets");
-  redirect(withFlash(`/tickets/${id}`, "Ticket created and assigned."));
+  revalidateSite({ projectId, servicePlantId: plantId });
+  redirect(
+    withFlash(
+      `/tickets/${id}`,
+      recordedPlant ? "Plant recorded, and the ticket created and assigned." : "Ticket created and assigned.",
+    ),
+  );
 }
 
 /**
  * A coordinator's request for one of their clients. The database allows only
  * this shape (ticket_coordinator_insert: their project, in their name, open,
  * unassigned) and empties the sheet, charges and dates; checking the project
- * first turns a refusal into a message they can act on.
+ * first — one lookup of it among their sites — turns a refusal into a message
+ * they can act on. Returns only when refused.
  */
-async function raiseRequest(profile: Profile, formData: FormData) {
+async function raiseRequest(profile: Profile, formData: FormData): Promise<Refusal> {
   const projectId = str(formData.get("project_id"));
   const complaint = str(formData.get("nature_of_complaint"));
-  const formPath = projectId
-    ? `/tickets/new?project_id=${encodeURIComponent(projectId)}`
-    : "/tickets/new";
+  const formPath = formPathFor(projectId ? { kind: "project", id: projectId } : null);
 
-  if (!projectId) backWithError(formPath, PROJECT_REQUIRED);
-  if (!complaint) backWithError(formPath, COMPLAINT_REQUIRED);
-  const own = await ticketsRepository.projectOptions();
-  if (!own.some((p) => p.id === projectId)) backWithError(formPath, NOT_YOUR_CLIENT);
+  if (str(formData.get("service_plant_id")) || str(formData.get("new_plant"))) {
+    return { error: PLANTS_ARE_THE_DESKS, path: formPath };
+  }
+  if (!projectId) return { error: PROJECT_REQUIRED, path: formPath };
+  if (!complaint) return { error: COMPLAINT_REQUIRED, path: formPath };
+  const own = await ticketsRepository.siteOption({ kind: "project", id: projectId });
+  if (!own) return { error: NOT_YOUR_CLIENT, path: formPath };
 
   const ticketType = ticketTypeOf(formData.get("ticket_type"), "adhoc");
   const { id, error } = await ticketsRepository.create({
     project_id: projectId,
+    service_plant_id: null,
     ticket_type: ticketType,
     status: "open",
     assigned_to: null,
@@ -189,7 +329,7 @@ async function raiseRequest(profile: Profile, formData: FormData) {
     nature_of_complaint: complaint,
     created_by: profile.id,
   });
-  if (error || !id) backWithError(formPath, error ?? "Failed to raise the ticket");
+  if (error || !id) return { error: error ?? "Failed to raise the ticket", path: formPath };
 
   const [created, coordinatorIds] = await Promise.all([
     ticketsRepository.summary(id),
@@ -211,6 +351,46 @@ async function raiseRequest(profile: Profile, formData: FormData) {
   redirect(
     withFlash(`/tickets/${id}`, "Ticket raised. The service desk will assign an engineer."),
   );
+}
+
+/**
+ * Move a ticket to another site — the service desk, to put right a wrong pick
+ * or to bring the tickets of two records of one plant together. The sheet and
+ * everything on it go with the ticket. A site the desk can no longer see is
+ * refused in words; the database checks the rest (one site at most, the desk
+ * only).
+ */
+export async function moveTicket(formData: FormData) {
+  await requireTicketManager();
+  const id = text(formData.get("id"));
+  const movePath = `/tickets/${encodeURIComponent(id)}/move`;
+
+  const before = await ticketsRepository.summary(id);
+  if (!before) redirect(withFlash("/tickets", NOT_FOUND, "error"));
+
+  const target = postedSite(formData);
+  if (target === "both") backWithError(movePath, ONE_SITE);
+  if (!target) backWithError(movePath, "Choose the client or plant to move the ticket to.");
+  if (
+    (target.kind === "project" && target.id === before.project_id) ||
+    (target.kind === "service_plant" && target.id === before.service_plant_id)
+  ) {
+    backWithError(movePath, "The ticket is already on that site — choose another.");
+  }
+  const site = await ticketsRepository.siteOption(target);
+  if (!site) backWithError(movePath, SITE_GONE);
+
+  const { error } = await ticketsRepository.moveToSite(id, target);
+  if (error) backWithError(movePath, error);
+
+  revalidatePath("/tickets");
+  revalidatePath(`/tickets/${id}`);
+  revalidateSite({ projectId: before.project_id, servicePlantId: before.service_plant_id });
+  revalidateSite({
+    projectId: target.kind === "project" ? target.id : null,
+    servicePlantId: target.kind === "service_plant" ? target.id : null,
+  });
+  redirect(withFlash(`/tickets/${id}`, `Ticket moved to ${site.client_name}.`));
 }
 
 export async function updateTicket(formData: FormData) {
@@ -434,13 +614,13 @@ export async function deleteTicket(formData: FormData) {
   await requireAdmin();
   const id = text(formData.get("id"));
 
-  const { projectId, error } = await ticketsRepository.remove(id);
+  const { projectId, servicePlantId, error } = await ticketsRepository.remove(id);
   // A ticket already gone has no page to go back to.
   if (error === TICKET_ALREADY_DELETED) redirect(withFlash("/tickets", error, "error"));
   if (error) redirect(`/tickets/${id}?error=${encodeURIComponent(error)}`);
 
   revalidatePath("/tickets");
-  if (projectId) revalidatePath(`/projects/${projectId}`);
+  revalidateSite({ projectId, servicePlantId });
   revalidatePath("/");
   redirect(withFlash("/tickets", "Ticket deleted."));
 }
