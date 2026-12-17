@@ -221,6 +221,23 @@ describe("WorkOrderForm — the KSEB feasibility date", () => {
     expect(document.querySelector('input[name="feasibility_date"]')).toBeDisabled();
   });
 
+  it("becomes required when a pending custom plan is switched to a solar plant", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      workOrder: {
+        ...SOLAR,
+        plan_type: "custom",
+        plant_capacity: "1 panel",
+        feasibility_date: null,
+      } as WorkOrder,
+    });
+    await user.click(screen.getByRole("radio", { name: "Solar plant" }));
+    expect(field()).toBeEnabled();
+    expect(field()).toBeRequired();
+    expect(screen.getByText(/Valid 30 days from this date and never renewed/)).toBeInTheDocument();
+    expect(screen.queryByText(/Leave blank if KSEB has not issued it yet/)).not.toBeInTheDocument();
+  });
+
   it("is read-only to a coordinator once the office has reviewed it — ask the office", () => {
     renderForm({
       workOrder: { ...SOLAR, status: "approved", feasibility_date: "2026-12-01" } as WorkOrder,

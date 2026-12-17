@@ -19,10 +19,11 @@ const LOCKED_INPUT = `${TOUCH_INPUT} bg-muted/50`;
  * `plan_type` and steps aside for a custom plan, which has no KSEB process (the
  * server drops a date posted with one anyway).
  *
- * Required when a solar order is logged (`required`), and never later than
- * `today`. When `locked` (a coordinator, once the office has reviewed the order
- * and the date is set) it is shown read-only and left out of the submission;
- * the server keeps the stored date.
+ * Required when a solar order is logged (`required`) and when an order that
+ * started as a custom plan is switched to solar (the server asks the same), and
+ * never later than `today`. When `locked` (a coordinator, once the office has
+ * reviewed the order and the date is set) it is shown read-only and left out of
+ * the submission; the server keeps the stored date.
  */
 export function FeasibilityDateField({
   defaultValue,
@@ -55,6 +56,8 @@ export function FeasibilityDateField({
   }, []);
 
   const solar = plan === "solar";
+  // A custom plan turned into a solar plant is a new solar sale: it needs its date.
+  const mustFill = required || (solar && defaultPlan !== "solar");
   if (locked) {
     return (
       <div ref={ref} className="contents">
@@ -83,8 +86,8 @@ export function FeasibilityDateField({
       <FormField
         label="KSEB feasibility date"
         htmlFor="feasibility_date"
-        required={required}
-        hint={required ? RULE : `${RULE} Leave blank if KSEB has not issued it yet.`}
+        required={mustFill}
+        hint={mustFill ? RULE : `${RULE} Leave blank if KSEB has not issued it yet.`}
         className={solar ? undefined : "hidden"}
       >
         <Input
@@ -94,7 +97,7 @@ export function FeasibilityDateField({
           max={today}
           defaultValue={defaultValue ?? ""}
           className={TOUCH_INPUT}
-          required={required}
+          required={mustFill}
           disabled={!solar}
         />
       </FormField>

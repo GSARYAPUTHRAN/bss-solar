@@ -65,7 +65,8 @@ export interface WorkOrderFormOptions {
   previousPlan?: PlanType | null;
   /**
    * A new solar order must carry its KSEB feasibility date (the clock starts
-   * with the sale). An edit may leave it blank.
+   * with the sale), and so must a custom plan switched to solar on edit. An
+   * edit of a solar order may leave it blank.
    */
   requireFeasibilityDate?: boolean;
   /** The date already stored (an edit): kept when the form does not post one. */
@@ -196,7 +197,7 @@ function parsePlan(
  * The KSEB feasibility date. A custom plan has none (whatever was posted). A
  * posted date is a real day that has happened (today at the latest, IST); a
  * blank one clears it; none posted keeps the stored one. Required for a new
- * solar order; frozen when `feasibilityDateLocked`.
+ * solar order (and one switched to solar); frozen when `feasibilityDateLocked`.
  */
 function parseFeasibilityDate(
   formData: FormData,

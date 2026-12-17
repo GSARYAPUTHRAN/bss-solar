@@ -225,6 +225,10 @@ export async function updateWorkOrder(formData: FormData) {
     previousPlan: workOrder.plan_type,
     previousFeasibilityDate: workOrder.feasibility_date,
     feasibilityDateLocked: feasibilityDateLocked(profile.role, workOrder),
+    // A custom plan switched to a solar plant is a new solar sale: it comes
+    // with its date, as one logged that way does. (Still a custom plan, the
+    // order carries none, so this asks nothing.)
+    requireFeasibilityDate: workOrder.plan_type !== "solar",
   });
   if (!parsed.ok) redirect(withError(editPath, parsed.error));
 
