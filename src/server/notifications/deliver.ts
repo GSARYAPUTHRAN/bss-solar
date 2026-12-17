@@ -81,6 +81,7 @@ export async function deliver(
       body: message.body,
       url: message.link ?? "/notifications",
       tag: message.dedupeKey ?? undefined,
+      ...(message.urgent ? { urgent: true as const } : {}),
     },
     push,
     deps.send,

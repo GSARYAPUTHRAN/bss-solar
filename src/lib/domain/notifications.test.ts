@@ -4,27 +4,33 @@ import { STAGE_LABELS } from "@/lib/constants";
 import { addDays } from "./dates";
 import { FEASIBILITY_WARNING_DAYS } from "./kseb";
 import {
-  FEASIBILITY_FINAL_WARNING_DAYS,
+  FEASIBILITY_ALERT_STEPS,
+  FEASIBILITY_EXPIRED_ALERT_DAYS,
+  FEASIBILITY_URGENT_DAYS,
   NOTIFICATION_TYPES,
+  RETIRED_NOTIFICATION_TYPES,
   audienceFor,
   categoryOf,
   describe as describeEvent,
+  feasibilityAlertStep,
   feasibilityEvents,
   isNotificationType,
   resolveRecipients,
+  type EmittedNotificationType,
+  type FeasibilityClock,
   type NotificationEvent,
   type NotificationType,
 } from "./notifications";
 
-type EventOf<T extends NotificationType> = Extract<NotificationEvent, { type: T }>;
+type EventOf<T extends EmittedNotificationType> = Extract<NotificationEvent, { type: T }>;
 
 /**
- * One representative event per type. The mapped type makes this a
- * compile-time completeness check in both directions: a catalogue entry with
- * no event variant has `never` as its value type, and a missing entry is a
- * missing property.
+ * One representative event per type the app still emits. The mapped type makes
+ * this a compile-time completeness check in both directions: a catalogue entry
+ * with no event variant has `never` as its value type, and a missing entry is a
+ * missing property. Retired types (RETIRED_NOTIFICATION_TYPES) have no event.
  */
-const EVENTS: { [K in NotificationType]: EventOf<K> } = {
+const EVENTS: { [K in EmittedNotificationType]: EventOf<K> } = {
   "work_order.submitted": {
     type: "work_order.submitted",
     actorId: "coord-1",
@@ -189,21 +195,21 @@ const EVENTS: { [K in NotificationType]: EventOf<K> } = {
     type: "feasibility.expiring",
     actorId: null,
     coordinatorIds: ["coord-1"],
+    workOrderId: "wo-1",
     projectId: "pr-1",
     clientName: "Anil Kumar",
     daysLeft: 10,
     validUntil: "2026-01-31",
     threshold: 10,
   },
-  "feasibility.extended": {
-    type: "feasibility.extended",
+  "feasibility.expired": {
+    type: "feasibility.expired",
     actorId: null,
     coordinatorIds: ["coord-1"],
+    workOrderId: "wo-1",
     projectId: "pr-1",
     clientName: "Anil Kumar",
-    renewals: 1,
-    validUntil: "2026-03-02",
-    extensionCost: 1000,
+    validUntil: "2026-01-31",
   },
 };
 
@@ -242,14 +248,41 @@ const VARIANTS: NotificationEvent[] = [
   { ...EVENTS["ticket.updated"], reason: "status_changed", status: "in_progress" },
   { ...EVENTS["ticket.updated"], reason: "status_changed", status: "completed" },
   { ...EVENTS["feasibility.expiring"], daysLeft: 1, threshold: 1 },
-  { ...EVENTS["feasibility.expiring"], daysLeft: 0, threshold: 1 },
+  { ...EVENTS["feasibility.expiring"], daysLeft: 0, threshold: 0 },
+  // A pending work order: no project yet.
+  { ...EVENTS["feasibility.expiring"], projectId: null },
+  { ...EVENTS["feasibility.expired"], projectId: null },
 ];
 
 describe("NOTIFICATION_TYPES", () => {
-  it("has exactly one catalogue entry per event in the union", () => {
-    expectTypeOf<NotificationEvent["type"]>().toEqualTypeOf<NotificationType>();
-    expect(Object.keys(EVENTS).sort()).toEqual(Object.keys(NOTIFICATION_TYPES).sort());
+  it("has exactly one catalogue entry per event in the union, plus the retired types", () => {
+    expectTypeOf<NotificationEvent["type"]>().toEqualTypeOf<EmittedNotificationType>();
+    expect([...Object.keys(EVENTS), ...RETIRED_NOTIFICATION_TYPES].sort()).toEqual(
+      Object.keys(NOTIFICATION_TYPES).sort(),
+    );
     for (const [key, event] of Object.entries(EVENTS)) expect(event.type).toBe(key);
+  });
+
+  // KSEB no longer renews a feasibility (2026-12-17): nothing emits "extended",
+  // but the rows already stored keep their KSEB label and category.
+  it("keeps the retired feasibility.extended entry for the rows already stored", () => {
+    expect(RETIRED_NOTIFICATION_TYPES).toEqual(["feasibility.extended"]);
+    expect(isNotificationType("feasibility.extended")).toBe(true);
+    expect(categoryOf("feasibility.extended")).toBe("kseb");
+    expect(NOTIFICATION_TYPES["feasibility.extended"].label).toBe("Feasibility extended");
+  });
+
+  it("catalogues the feasibility alerts as pushed KSEB events", () => {
+    expect(NOTIFICATION_TYPES["feasibility.expiring"]).toEqual({
+      label: "Feasibility expiring",
+      push: true,
+      category: "kseb",
+    });
+    expect(NOTIFICATION_TYPES["feasibility.expired"]).toEqual({
+      label: "Feasibility expired",
+      push: true,
+      category: "kseb",
+    });
   });
 
   it("gives every type a label and a known category", () => {
@@ -325,7 +358,7 @@ describe("isNotificationType / categoryOf", () => {
 });
 
 describe("audienceFor", () => {
-  it.each<[NotificationType, { office: boolean; users: string[] }]>([
+  it.each<[EmittedNotificationType, { office: boolean; users: string[] }]>([
     ["work_order.submitted", { office: true, users: [] }],
     ["work_order.assigned", { office: false, users: ["coord-1"] }],
     ["work_order.updated", { office: true, users: ["coord-1", "coord-2"] }],
@@ -345,7 +378,7 @@ describe("audienceFor", () => {
     ["ticket.status_changed", { office: true, users: [] }],
     ["ticket.updated", { office: false, users: ["eng-1"] }],
     ["feasibility.expiring", { office: true, users: ["coord-1"] }],
-    ["feasibility.extended", { office: true, users: ["coord-1"] }],
+    ["feasibility.expired", { office: true, users: ["coord-1"] }],
   ])("%s → %j", (type, audience) => {
     expect(audienceFor(EVENTS[type])).toEqual(audience);
   });
@@ -372,7 +405,7 @@ describe("audienceFor", () => {
       "project.reinstated": { ...EVENTS["project.reinstated"], coordinatorIds: TEAM },
       "payment.recorded": { ...EVENTS["payment.recorded"], coordinatorIds: TEAM },
       "feasibility.expiring": { ...EVENTS["feasibility.expiring"], coordinatorIds: TEAM },
-      "feasibility.extended": { ...EVENTS["feasibility.extended"], coordinatorIds: TEAM },
+      "feasibility.expired": { ...EVENTS["feasibility.expired"], coordinatorIds: TEAM },
     } as const;
 
     /** Whether each event also reaches the office. */
@@ -387,7 +420,7 @@ describe("audienceFor", () => {
       "project.reinstated": true,
       "payment.recorded": false,
       "feasibility.expiring": true,
-      "feasibility.extended": true,
+      "feasibility.expired": true,
     };
 
     const heard = (event: NotificationEvent, actorId: string | null) =>
@@ -906,61 +939,104 @@ describe("describe — content per type", () => {
   it("feasibility.expiring counts down to the deadline, which KSEB will not renew", () => {
     const base = EVENTS["feasibility.expiring"];
     expect(describeEvent(base)).toEqual({
-      title: "Feasibility expires in 10 days",
+      title: "Feasibility expires in 10 days — finish Anil Kumar's plant",
       body: `Anil Kumar · deadline ${formatDate("2026-01-31")}. KSEB will not renew it.`,
       link: "/projects/pr-1",
-      dedupeKey: "feasibility.expiring:pr-1:2026-01-31:d10",
+      dedupeKey: "feasibility.expiring:wo-1:2026-01-31:d10",
     });
     expect(describeEvent({ ...base, daysLeft: 1, threshold: 1 }).title).toBe(
-      "Feasibility expires in 1 day",
+      "Feasibility expires in 1 day — finish Anil Kumar's plant",
     );
-    expect(describeEvent({ ...base, daysLeft: 0, threshold: 1 }).title).toBe(
-      "Feasibility expires today",
+    expect(describeEvent({ ...base, daysLeft: 0, threshold: 0 }).title).toBe(
+      "Feasibility expires today — finish Anil Kumar's plant",
     );
     expect(describeEvent(base).body).not.toMatch(/₹|renewal/);
   });
 
-  // Kept so notifications stored before 2026-12-17 still render; no longer emitted.
-  it("feasibility.extended states the renewals and BSS's cost", () => {
-    expect(describeEvent(EVENTS["feasibility.extended"])).toEqual({
-      title: `Feasibility renewed (1×) — BSS cost ${formatCurrency(1000)}`,
-      body: `Anil Kumar — now valid until ${formatDate("2026-03-02")}.`,
+  it("feasibility.expired says so once, urgently", () => {
+    expect(describeEvent(EVENTS["feasibility.expired"])).toEqual({
+      title: "Feasibility expired",
+      body: `Anil Kumar · deadline ${formatDate("2026-01-31")}. KSEB will not renew it.`,
       link: "/projects/pr-1",
-      dedupeKey: "feasibility.extended:pr-1:2026-03-02",
+      dedupeKey: "feasibility.expired:wo-1:2026-01-31",
+      urgent: true,
     });
   });
 
-  it("builds feasibility dedupe keys from project, deadline and threshold only", () => {
+  it("links a pending work order's alert to the work order, a project's to the project", () => {
+    for (const type of ["feasibility.expiring", "feasibility.expired"] as const) {
+      expect(describeEvent(EVENTS[type]).link).toBe("/projects/pr-1");
+      expect(describeEvent({ ...EVENTS[type], projectId: null }).link).toBe("/work-orders/wo-1");
+    }
+  });
+
+  it("marks an alert urgent from 3 days left — and only then", () => {
+    const base = EVENTS["feasibility.expiring"];
+    for (const daysLeft of [10, 9, 7, 5, 4]) {
+      const message = describeEvent({ ...base, daysLeft, threshold: feasibilityAlertStep(daysLeft) });
+      expect(message).not.toHaveProperty("urgent");
+    }
+    for (const daysLeft of [3, 2, 1, 0]) {
+      const message = describeEvent({ ...base, daysLeft, threshold: feasibilityAlertStep(daysLeft) });
+      expect(message.urgent).toBe(true);
+    }
+    expect(FEASIBILITY_URGENT_DAYS).toBe(3);
+  });
+
+  it("marks no other event urgent", () => {
+    for (const event of VARIANTS) {
+      if (event.type.startsWith("feasibility.")) continue;
+      expect(describeEvent(event)).not.toHaveProperty("urgent");
+    }
+  });
+
+  it("builds feasibility dedupe keys from the work order, deadline and step only", () => {
     const expiring = EVENTS["feasibility.expiring"];
-    // Day-to-day changes inside one threshold window keep the key.
-    expect(describeEvent({ ...expiring, daysLeft: 3 }).dedupeKey).toBe(
+    // Day-to-day changes inside one step keep the key.
+    expect(describeEvent({ ...expiring, daysLeft: 9 }).dedupeKey).toBe(
       describeEvent(expiring).dedupeKey,
     );
-    // A new threshold, deadline or project is a new alert.
+    // The project being created (approval) keeps the key: no repeat alert.
+    expect(describeEvent({ ...expiring, projectId: null }).dedupeKey).toBe(
+      describeEvent(expiring).dedupeKey,
+    );
+    // A new step, deadline or sale is a new alert.
     const keys = new Set([
       describeEvent(expiring).dedupeKey,
-      describeEvent({ ...expiring, threshold: 1, daysLeft: 1 }).dedupeKey,
+      describeEvent({ ...expiring, threshold: 7, daysLeft: 7 }).dedupeKey,
       describeEvent({ ...expiring, validUntil: "2026-03-02" }).dedupeKey,
-      describeEvent({ ...expiring, projectId: "pr-2" }).dedupeKey,
+      describeEvent({ ...expiring, workOrderId: "wo-2" }).dedupeKey,
+      describeEvent(EVENTS["feasibility.expired"]).dedupeKey,
     ]);
-    expect(keys.size).toBe(4);
+    expect(keys.size).toBe(5);
 
-    // Each renewal opens a new window, so it is its own alert; within one
-    // window the key does not depend on the renewal ordinal.
-    const extended = EVENTS["feasibility.extended"];
-    expect(describeEvent({ ...extended, validUntil: "2026-04-01", renewals: 2 }).dedupeKey).not.toBe(
-      describeEvent(extended).dedupeKey,
+    const expired = EVENTS["feasibility.expired"];
+    expect(describeEvent({ ...expired, projectId: null }).dedupeKey).toBe(
+      describeEvent(expired).dedupeKey,
     );
-    expect(describeEvent({ ...extended, renewals: 5 }).dedupeKey).toBe(
-      describeEvent(extended).dedupeKey,
+    expect(describeEvent({ ...expired, validUntil: "2026-03-02" }).dedupeKey).not.toBe(
+      describeEvent(expired).dedupeKey,
     );
   });
 });
 
+describe("feasibilityAlertStep", () => {
+  it("starts at the expiring window and counts down 10, 7, 5, 3, 2, 1, 0", () => {
+    expect(FEASIBILITY_ALERT_STEPS).toEqual([10, 7, 5, 3, 2, 1, 0]);
+    expect(FEASIBILITY_ALERT_STEPS[0]).toBe(FEASIBILITY_WARNING_DAYS);
+  });
+
+  it("is the smallest step at or above the days left", () => {
+    const steps = Array.from({ length: 11 }, (_, daysLeft) => feasibilityAlertStep(daysLeft));
+    // daysLeft:  0  1  2  3  4  5  6  7  8   9   10
+    expect(steps).toEqual([0, 1, 2, 3, 5, 5, 7, 7, 10, 10, 10]);
+  });
+});
+
 describe("feasibilityEvents", () => {
-  const START = "2026-01-01";
-  type FeasibilityProject = Parameters<typeof feasibilityEvents>[0];
-  const project: FeasibilityProject = {
+  const START = "2026-01-01"; // deadline 31 Jan
+  const project: FeasibilityClock = {
+    workOrderId: "wo-1",
     projectId: "pr-1",
     coordinatorIds: ["coord-1"],
     clientName: "Anil Kumar",
@@ -968,17 +1044,21 @@ describe("feasibilityEvents", () => {
     completedAt: null,
     isCompleted: false,
   };
-  const on = (elapsed: number, overrides: Partial<FeasibilityProject> = {}) =>
+  const on = (elapsed: number, overrides: Partial<FeasibilityClock> = {}) =>
     feasibilityEvents({ ...project, ...overrides }, addDays(START, elapsed));
   const types = (events: NotificationEvent[]) => events.map((e) => e.type);
+  const keyOn = (elapsed: number, overrides: Partial<FeasibilityClock> = {}) =>
+    on(elapsed, overrides).map((e) => describeEvent(e).dedupeKey);
 
   it("emits nothing without a feasibility date", () => {
     expect(on(30, { feasibilityDate: null })).toEqual([]);
   });
 
-  it("emits nothing for a commissioned project, even one past its validity", () => {
-    expect(on(59, { isCompleted: true, completedAt: "2026-02-28T06:00:00Z" })).toEqual([]);
-    expect(on(59, { isCompleted: true })).toEqual([]);
+  it("emits nothing for a commissioned project, even one past its deadline", () => {
+    for (const elapsed of [25, 30, 31, 32, 59]) {
+      expect(on(elapsed, { isCompleted: true, completedAt: "2026-02-28T06:00:00Z" })).toEqual([]);
+      expect(on(elapsed, { isCompleted: true })).toEqual([]);
+    }
   });
 
   it("emits nothing while more than 10 days are left", () => {
@@ -990,75 +1070,133 @@ describe("feasibilityEvents", () => {
     expect(on(-20)).toEqual([]);
   });
 
-  it("warns at the 10-day threshold from 10 down to 2 days left", () => {
-    for (const elapsed of [20, 25, 28]) {
-      const events = on(elapsed);
-      expect(events).toHaveLength(1);
-      expect(events[0]).toEqual({
+  it("warns at 10 days left with the sale, the project and the deadline", () => {
+    expect(on(20)).toEqual([
+      {
         type: "feasibility.expiring",
         actorId: null,
         coordinatorIds: ["coord-1"],
+        workOrderId: "wo-1",
         projectId: "pr-1",
         clientName: "Anil Kumar",
-        daysLeft: 30 - elapsed,
+        daysLeft: 10,
         validUntil: "2026-01-31",
-        threshold: FEASIBILITY_WARNING_DAYS,
+        threshold: 10,
+      },
+    ]);
+  });
+
+  it("climbs the ladder: one alert per step, 10, 7, 5, 3, 2, 1 and the deadline day", () => {
+    const sent = new Map<string, number>();
+    for (let elapsed = 0; elapsed <= 30; elapsed++) {
+      for (const event of on(elapsed)) {
+        expect(event.type).toBe("feasibility.expiring");
+        const key = describeEvent(event).dedupeKey!;
+        if (!sent.has(key)) sent.set(key, 30 - elapsed);
+      }
+    }
+    // The first day each key appears is the day its step is reached.
+    expect([...sent.values()]).toEqual([10, 7, 5, 3, 2, 1, 0]);
+    expect([...sent.keys()]).toEqual(
+      [10, 7, 5, 3, 2, 1, 0].map((d) => `feasibility.expiring:wo-1:2026-01-31:d${d}`),
+    );
+  });
+
+  it("sends a missed step the next day (the step is the smallest one at or above the days left)", () => {
+    // Runs missed at 10 and 9 days left: the 10-day alert goes out at 8.
+    expect(on(22)).toMatchObject([{ daysLeft: 8, threshold: 10 }]);
+    // Missed at 5: the 5-day alert goes out at 4.
+    expect(on(26)).toMatchObject([{ daysLeft: 4, threshold: 5 }]);
+  });
+
+  it("is urgent from 3 days left", () => {
+    expect(describeEvent(on(26)[0])).not.toHaveProperty("urgent"); // 4 left
+    for (const elapsed of [27, 28, 29, 30]) {
+      expect(describeEvent(on(elapsed)[0]).urgent).toBe(true);
+    }
+  });
+
+  it("says it expired once, in the first days after the deadline, urgently", () => {
+    for (let overdue = 1; overdue <= FEASIBILITY_EXPIRED_ALERT_DAYS; overdue++) {
+      const events = on(30 + overdue);
+      expect(events).toEqual([
+        {
+          type: "feasibility.expired",
+          actorId: null,
+          coordinatorIds: ["coord-1"],
+          workOrderId: "wo-1",
+          projectId: "pr-1",
+          clientName: "Anil Kumar",
+          validUntil: "2026-01-31",
+        },
+      ]);
+      // One key for the whole window: a re-run or a missed day sends it once.
+      expect(describeEvent(events[0])).toMatchObject({
+        dedupeKey: "feasibility.expired:wo-1:2026-01-31",
+        urgent: true,
       });
     }
   });
 
-  it("warns again at the final 1-day threshold, and on the deadline day", () => {
-    for (const elapsed of [29, 30]) {
-      const [event] = on(elapsed);
-      expect(event).toMatchObject({
-        type: "feasibility.expiring",
-        threshold: FEASIBILITY_FINAL_WARNING_DAYS,
-        daysLeft: 30 - elapsed,
-      });
-    }
-  });
-
-  // KSEB never renews a feasibility: there is no new period to announce, and
-  // nothing more to count down to once the deadline has passed.
-  it("never announces a renewal, and says nothing more once the deadline has passed", () => {
-    for (let elapsed = 0; elapsed <= 400; elapsed++) {
-      expect(types(on(elapsed))).not.toContain("feasibility.extended");
-    }
-    for (const elapsed of [31, 32, 45, 59, 61, 140]) {
+  it("stays quiet about a feasibility that expired long ago — no flood after the release", () => {
+    expect(FEASIBILITY_EXPIRED_ALERT_DAYS).toBe(3);
+    for (const elapsed of [34, 35, 45, 59, 61, 140, 400]) {
       expect(on(elapsed)).toEqual([]);
     }
   });
 
-  it("produces stable dedupe keys across daily re-runs", () => {
-    const keys = (elapsed: number) => on(elapsed).map((e) => describeEvent(e).dedupeKey);
-    // Same day twice → identical.
-    expect(keys(25)).toEqual(keys(25));
-    // Within the 10-day window → same key every day.
-    expect(keys(20)).toEqual(keys(28));
-    // Crossing into the final warning → a new key.
-    expect(keys(29)).not.toEqual(keys(28));
-    // The 1-day and deadline-day alerts share a key (one final reminder only).
-    expect(keys(30)).toEqual(keys(29));
+  it("never announces a renewal — KSEB does not renew", () => {
+    for (let elapsed = -10; elapsed <= 400; elapsed++) {
+      for (const type of types(on(elapsed))) {
+        expect(["feasibility.expiring", "feasibility.expired"]).toContain(type);
+      }
+    }
   });
 
-  // The office will correct feasibility dates (likely right after the bulk
-  // import). Keys are built from the deadline, so the corrected deadline's
-  // alerts never collide with the old one's rows in UNIQUE (recipient_id,
-  // dedupe_key) — e.g. a date moved from 1 Jan to 10 Jan must still get the
-  // 10-day warning for its new 9 Feb deadline.
+  it("produces stable dedupe keys across daily re-runs", () => {
+    expect(keyOn(25)).toEqual(keyOn(25));
+    // Inside one step → the same key every day.
+    expect(keyOn(20)).toEqual(keyOn(22));
+    // The next step → a new key.
+    expect(keyOn(23)).not.toEqual(keyOn(22));
+  });
+
+  describe("a pending work order (no project yet)", () => {
+    const pending = { projectId: null };
+
+    it("counts down from the work order's own date and links to it", () => {
+      const [event] = on(23, pending);
+      expect(event).toMatchObject({ type: "feasibility.expiring", workOrderId: "wo-1", projectId: null, threshold: 7 });
+      expect(describeEvent(event).link).toBe("/work-orders/wo-1");
+      const [expired] = on(31, pending);
+      expect(expired).toMatchObject({ type: "feasibility.expired", projectId: null });
+      expect(describeEvent(expired).link).toBe("/work-orders/wo-1");
+    });
+
+    it("keeps its keys once approved, so a step already sent is not sent again", () => {
+      for (const elapsed of [20, 23, 27, 30, 31]) {
+        expect(keyOn(elapsed, pending)).toEqual(keyOn(elapsed));
+      }
+    });
+  });
+
+  // The office corrects feasibility dates (e.g. after a fresh KSEB
+  // application). Keys are built from the deadline, so the corrected
+  // deadline's alerts never collide with the old one's rows in UNIQUE
+  // (recipient_id, dedupe_key).
   it("a corrected feasibility date gets fresh alerts", () => {
     const key = (feasibilityDate: string, today: string) =>
       feasibilityEvents({ ...project, feasibilityDate }, today).map(
         (e) => describeEvent(e).dedupeKey,
       );
-    const original = key("2026-01-01", "2026-01-24"); // deadline 31 Jan
-    const corrected = key("2026-01-10", "2026-02-02"); // deadline 9 Feb
+    const original = key("2026-01-01", "2026-01-24"); // deadline 31 Jan, 7 left
+    const corrected = key("2026-01-10", "2026-02-02"); // deadline 9 Feb, 7 left
     expect(original).toHaveLength(1);
     expect(corrected).toHaveLength(1);
     expect(corrected).not.toEqual(original);
   });
 
-  it("only emits events whose recipients are the coordinator and the office", () => {
+  it("only emits events whose recipients are the coordinators and the office", () => {
     for (let elapsed = 0; elapsed <= 120; elapsed++) {
       for (const event of on(elapsed)) {
         expect(event.actorId).toBeNull();
@@ -1069,7 +1207,7 @@ describe("feasibilityEvents", () => {
 
   it("reaches every coordinator of a shared sale, each alert once", () => {
     const team = ["coord-1", "coord-2"];
-    for (const elapsed of [25, 30]) {
+    for (const elapsed of [25, 30, 31]) {
       const events = on(elapsed, { coordinatorIds: team });
       expect(events).toHaveLength(1);
       expect(audienceFor(events[0])).toEqual({ office: true, users: team });
@@ -1080,9 +1218,9 @@ describe("feasibilityEvents", () => {
 
   describe("cancelled and refunded projects", () => {
     it.each(["cancelled", "refunded"] as const)(
-      "emits nothing for a %s project, however far past its validity",
+      "emits nothing for a %s project, however close to or past its deadline",
       (cancellation) => {
-        for (const elapsed of [25, 29, 31, 59, 120]) {
+        for (const elapsed of [25, 29, 31, 32, 59, 120]) {
           expect(on(elapsed, { cancellation, cancelledOn: addDays(START, 10) })).toEqual([]);
           // …nor when the date was never recorded.
           expect(on(elapsed, { cancellation, cancelledOn: null })).toEqual([]);

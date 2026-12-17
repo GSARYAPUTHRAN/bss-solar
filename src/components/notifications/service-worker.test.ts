@@ -372,6 +372,27 @@ describe("service worker: push", () => {
     );
   });
 
+  it("keeps an urgent alert on screen until the person acts on it", async () => {
+    const sw = loadWorker();
+    await sw.dispatch(
+      "push",
+      pushEvent({ title: "Feasibility expired", url: "/projects/p1", tag: "f:p1", urgent: true }),
+    );
+    expect(sw.showNotification).toHaveBeenCalledWith(
+      "Feasibility expired",
+      expect.objectContaining({ tag: "f:p1", renotify: true, requireInteraction: true }),
+    );
+  });
+
+  it("lets every other notification go as usual — only a real `urgent: true` sticks", async () => {
+    const sw = loadWorker();
+    await sw.dispatch("push", pushEvent({ title: "a", url: "/" }));
+    await sw.dispatch("push", pushEvent({ title: "b", url: "/", urgent: "yes" }));
+    for (const [, options] of sw.showNotification.mock.calls as unknown as [string, object][]) {
+      expect(options).not.toHaveProperty("requireInteraction");
+    }
+  });
+
   it("never links off-site, whatever the payload says", async () => {
     const sw = loadWorker();
     for (const url of ["https://evil.example", "//evil.example", "/\\evil.example", 42]) {

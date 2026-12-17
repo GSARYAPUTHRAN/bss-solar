@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("@/server/cron/feasibility", () => ({
   runFeasibilityAlerts: vi.fn(),
-  loadActiveFeasibilityProjects: vi.fn(),
+  loadFeasibilityClocks: vi.fn(),
   cronDeliverer: vi.fn(() => vi.fn()),
 }));
 
@@ -20,7 +20,7 @@ function call(authorization?: string) {
 
 const REPORT = {
   date: "2026-10-10",
-  projectsScanned: 3,
+  salesScanned: 3,
   events: 2,
   delivered: 2,
   failed: 0,

@@ -194,6 +194,21 @@ describe("sendWebPush — what is sent", () => {
     });
   });
 
+  it("adds urgent: true to an urgent message's payload, and only then", async () => {
+    const send = vi.fn<PushSender>().mockResolvedValue({});
+    await sendWebPush([subscription("a")], { ...MESSAGE, urgent: true }, CONFIG, send);
+    await sendWebPush([subscription("a")], MESSAGE, CONFIG, send);
+    const [urgent, plain] = send.mock.calls.map(([, payload]) => JSON.parse(payload));
+    expect(urgent).toEqual({
+      title: "Work order approved",
+      body: "Anil Kumar is now an active project.",
+      url: "/projects/pr-1",
+      tag: "feasibility.expiring:pr-1:p1:d7",
+      urgent: true,
+    });
+    expect(plain).not.toHaveProperty("urgent");
+  });
+
   it("sends an empty body for a null body and omits a missing tag", async () => {
     const send = vi.fn<PushSender>().mockResolvedValue({});
     await sendWebPush([subscription("a")], { title: "T", body: null, url: "/tickets" }, CONFIG, send);
