@@ -90,6 +90,23 @@ describe("InstallAppButton", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("leaves Chrome's own install banner alone when no button is on screen", () => {
+    createInstallPromptStore(window);
+    const { event } = offerInstall("accepted");
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("puts focus back on the icon when the steps are closed", async () => {
+    const user = userEvent.setup();
+    render(<InstallAppButton store={createInstallPromptStore(window)} />);
+    button().focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("dialog", { name: "Install BSS Ops" });
+    await user.keyboard("{Escape}");
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(button()).toHaveFocus();
+  });
+
   it("says nothing when the prompt is dismissed, and explains the steps on the next click", async () => {
     const user = userEvent.setup();
     render(<InstallAppButton store={createInstallPromptStore(window)} />);
