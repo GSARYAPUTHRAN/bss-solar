@@ -62,7 +62,13 @@ describe("updateSession (route protection)", () => {
     }
   });
 
-  it.each(["/api/cron/daily", "/sw.js", "/manifest.webmanifest", "/icons/icon-192.png"])(
+  it.each([
+    "/api/cron/daily",
+    "/sw.js",
+    "/manifest.webmanifest",
+    "/offline.html",
+    "/icons/icon-192.png",
+  ])(
     "serves %s without a session and without an auth round-trip",
     async (path) => {
       withUser(null);
@@ -87,6 +93,8 @@ describe("public path rules", () => {
     expect(isSessionlessPath("/sw.js")).toBe(true);
     expect(isSessionlessPath("/sw.js.map")).toBe(false);
     expect(isSessionlessPath("/manifest.webmanifest")).toBe(true);
+    expect(isSessionlessPath("/offline.html")).toBe(true);
+    expect(isSessionlessPath("/offline.html/x")).toBe(false);
     expect(isSessionlessPath("/work-orders")).toBe(false);
     expect(isSessionlessPath("/login")).toBe(false);
   });

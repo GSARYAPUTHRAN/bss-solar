@@ -1,5 +1,6 @@
 import { ClipboardList, KanbanSquare, Phone, Wrench } from "lucide-react";
 import { BssLogo } from "@/components/bss-logo";
+import { InstallAppButton } from "@/components/install-app-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { COMPANY } from "@/lib/constants";
 import { cn } from "@/lib/utils";
@@ -70,7 +71,8 @@ export function LoginShell({
           className,
         )}
       >
-        <div className="absolute right-3 top-3">
+        <div className="absolute right-3 top-3 flex items-center gap-1">
+          <InstallAppButton />
           <ThemeToggle />
         </div>
         <div
