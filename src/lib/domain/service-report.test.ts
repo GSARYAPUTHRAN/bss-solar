@@ -52,6 +52,8 @@ function ticket(over: Partial<ServiceTicketFact> = {}): ServiceTicketFact {
     engineerName: ANIL.name,
     clientName: "Rajesh Babu",
     projectId: "p1",
+    siteKind: "project",
+    consumerNumber: null,
     panelBrand: null,
     inverterBrand: null,
     scheduledDate: null,
@@ -479,8 +481,13 @@ describe("servicesCsv", () => {
   it("writes the header and one row per visit, re-readable cell for cell", () => {
     const list = completedServices(
       [
-        ticket({ ticketNo: "BSS-2611-1001", clientName: 'Nair, "Kumar"', total: 1850.5 }),
-        ticket({ ticketNo: null, ticketType: "adhoc", engineerId: null, clientName: null, total: null, serviceDate: "2026-11-01" }),
+        ticket({
+          ticketNo: "BSS-2611-1001",
+          clientName: 'Nair, "Kumar"',
+          consumerNumber: "11456 7890-1234",
+          total: 1850.5,
+        }),
+        ticket({ ticketNo: null, ticketType: "adhoc", engineerId: null, clientName: null, projectId: null, siteKind: null, total: null, serviceDate: "2026-11-01" }),
       ],
       ENGINEERS,
       NOV,
@@ -489,9 +496,51 @@ describe("servicesCsv", () => {
     if ("error" in parsed) throw new Error(parsed.error);
     expect(parsed.rows).toEqual([
       [...SERVICES_CSV_HEADER],
-      ["BSS-2611-1001", "2026-11-10", 'Nair, "Kumar"', "Anil Kumar", "Routine 6-month", "1850.50"],
-      ["", "2026-11-01", "", "Unassigned", "Ad-hoc", "0.00"],
+      ["BSS-2611-1001", "2026-11-10", 'Nair, "Kumar"', "Anil Kumar", "Routine 6-month", "1850.50", "11456 7890-1234", "BSS project"],
+      ["", "2026-11-01", "", "Unassigned", "Ad-hoc", "0.00", "", ""],
     ]);
+  });
+
+  it("names a service-only plant's visit as one, with its consumer number", () => {
+    const list = completedServices(
+      [
+        ticket({
+          ticketNo: "BSS-2611-1003",
+          clientName: "Babu Raj",
+          projectId: null,
+          siteKind: "service_plant",
+          consumerNumber: "11456 7890-1234",
+        }),
+      ],
+      ENGINEERS,
+      NOV,
+    );
+    const parsed = parseCsv(servicesCsv(list));
+    if ("error" in parsed) throw new Error(parsed.error);
+    expect(parsed.rows[1].slice(-2)).toEqual(["11456 7890-1234", "Service-only plant"]);
+  });
+
+  it("adds the new columns after the old ones, so a sheet built on the old order still lines up", () => {
+    expect(SERVICES_CSV_HEADER.slice(0, 6)).toEqual([
+      "ticket_no",
+      "service_date",
+      "customer",
+      "engineer",
+      "type",
+      "total",
+    ]);
+    expect(SERVICES_CSV_HEADER.slice(6)).toEqual(["consumer_number", "site"]);
+  });
+
+  it("keeps a consumer number typed as a formula from running in Excel", () => {
+    const list = completedServices(
+      [ticket({ consumerNumber: "=1+1" })],
+      ENGINEERS,
+      NOV,
+    );
+    const parsed = parseCsv(servicesCsv(list));
+    if ("error" in parsed) throw new Error(parsed.error);
+    expect(parsed.rows[1][6]).toBe("'=1+1");
   });
 
   it("keeps a customer or engineer name typed as a formula from running in Excel", () => {
@@ -514,14 +563,14 @@ describe("servicesCsv", () => {
     if ("error" in parsed) throw new Error(parsed.error);
     expect(parsed.rows.slice(1)).toEqual([
       // The ticket number, date, type and total are written as they are.
-      ["BSS-2611-1002", "2026-11-10", "'-Meera", "Vineeth Nair", "Routine 6-month", "900.00"],
-      ["BSS-2611-1001", "2026-11-10", `'=HYPERLINK("http://evil.example","Open")`, "'@Joby", "Routine 6-month", "-150.00"],
+      ["BSS-2611-1002", "2026-11-10", "'-Meera", "Vineeth Nair", "Routine 6-month", "900.00", "", "BSS project"],
+      ["BSS-2611-1001", "2026-11-10", `'=HYPERLINK("http://evil.example","Open")`, "'@Joby", "Routine 6-month", "-150.00", "", "BSS project"],
     ]);
   });
 
   it("is the header alone for no visits, without a BOM", () => {
     const csv = servicesCsv([]);
-    expect(csv).toBe("ticket_no,service_date,customer,engineer,type,total");
+    expect(csv).toBe("ticket_no,service_date,customer,engineer,type,total,consumer_number,site");
     expect(csv.charCodeAt(0)).not.toBe(0xfeff);
   });
 });
@@ -630,6 +679,28 @@ describe("buildServiceReport", () => {
     ]);
   });
 
+  it("splits the completed visits between BSS projects and service-only plants", () => {
+    const report = buildServiceReport({
+      tickets: [
+        ticket({ serviceDate: "2026-11-02" }),
+        ticket({ serviceDate: "2026-11-03", projectId: null, siteKind: "service_plant" }),
+        ticket({ serviceDate: "2026-11-04", projectId: null, siteKind: "service_plant" }),
+        ticket({ serviceDate: "2026-11-05", projectId: null, siteKind: null }),
+        // Not completed in November: in neither.
+        ticket({ serviceDate: "2026-10-05", projectId: null, siteKind: "service_plant" }),
+        ticket({ status: "open", serviceDate: null, projectId: null, siteKind: "service_plant" }),
+      ],
+      engineers: ENGINEERS,
+      period: NOV,
+      today: TODAY,
+    });
+    expect(report.bySite).toEqual({ project: 1, servicePlant: 2, none: 1 });
+    // The split adds up to the completed total, which counts both kinds.
+    expect(report.bySite.project + report.bySite.servicePlant + report.bySite.none).toBe(
+      report.total.completed,
+    );
+  });
+
   it("keeps the whole completed list — the page caps what it shows, not the report", () => {
     const many = Array.from({ length: COMPLETED_LIST_LIMIT + 5 }, () =>
       ticket({ serviceDate: "2026-11-05" }),
@@ -706,12 +777,31 @@ describe("complaintsByBrand", () => {
         complaint({ panelBrand: "Demo Panels A", status: "cancelled" }),
         complaint({ panelBrand: "Demo Panels A", ticketType: "routine_6m" }),
         complaint({ panelBrand: "Demo Panels A", createdAt: "2026-10-20T04:30:00Z" }),
-        complaint({ panelBrand: "Demo Panels A", projectId: null }),
+        complaint({ panelBrand: "Demo Panels A", projectId: null, siteKind: null }),
       ],
       STATS,
       NOV,
     );
     expect(counted.panel.find((r) => r.brand === "Demo Panels A")?.complaints).toBe(2);
+  });
+
+  it("leaves out a service-only plant's complaints: the rate is per BSS-installed plant", () => {
+    const counted = complaintsByBrand(
+      [
+        complaint({ panelBrand: "Demo Panels A" }),
+        complaint({
+          panelBrand: "Demo Panels A",
+          projectId: null,
+          siteKind: "service_plant",
+        }),
+        // A plant's brand nobody installed for BSS: no row of its own either.
+        complaint({ panelBrand: "Other Make", projectId: null, siteKind: "service_plant" }),
+      ],
+      STATS,
+      NOV,
+    );
+    expect(counted.panel.find((r) => r.brand === "Demo Panels A")?.complaints).toBe(1);
+    expect(counted.panel.map((r) => r.brand)).not.toContain("Other Make");
   });
 
   it("counts the day a ticket was raised in India", () => {

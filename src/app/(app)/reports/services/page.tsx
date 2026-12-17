@@ -5,6 +5,8 @@ import {
   Clock,
   Hammer,
   IndianRupee,
+  KanbanSquare,
+  SunMedium,
   Wrench,
 } from "lucide-react";
 import { requireTicketManager } from "@/lib/auth";
@@ -67,7 +69,7 @@ export default async function ServicesReportPage({
     equipmentRepository.brandStats(),
   ]);
   const report = buildServiceReport({ tickets, engineers, brandStats, period, today });
-  const { total } = report;
+  const { total, bySite } = report;
 
   return (
     <div className="space-y-6">
@@ -118,6 +120,35 @@ export default async function ServicesReportPage({
         />
       </KpiGroup>
 
+      <KpiGroup
+        title="Completed, by site"
+        description={`The ${total.completed} completed visits in ${report.label}: plants BSS installed, and plants it only services.`}
+      >
+        <StatCard
+          label="BSS projects"
+          value={bySite.project}
+          icon={KanbanSquare}
+          accent={ACCENT.indigo}
+          hint="Plants BSS installed"
+        />
+        <StatCard
+          label="Service-only plants"
+          value={bySite.servicePlant}
+          icon={SunMedium}
+          accent={ACCENT.amber}
+          hint="Plants BSS services but did not install"
+        />
+        {bySite.none > 0 && (
+          <StatCard
+            label="No site"
+            value={bySite.none}
+            icon={Wrench}
+            accent={ACCENT.blue}
+            hint="Tickets whose project was deleted"
+          />
+        )}
+      </KpiGroup>
+
       <KpiGroup title="Right now" description="Where every ticket stands today, whatever the period.">
         <StatCard
           label="Open + scheduled"
@@ -162,7 +193,7 @@ export default async function ServicesReportPage({
         title="Complaints by brand"
         description={`Ad-hoc tickets raised${
           period.kind === "month" ? ` in ${report.label}` : ""
-        } on plants with each brand, against the commissioned plants with it. Highest rate first.`}
+        } on BSS projects' plants with each brand, against the commissioned plants with it. Highest rate first.`}
       >
         <div className="grid gap-6 lg:grid-cols-2">
           <ServicesBrandTable kind="panel" rows={report.brands.panel} />
@@ -235,11 +266,18 @@ function CountingNote() {
           a scheduled date before today — they are already in the other two figures.
         </li>
         <li>
+          Every figure counts the visits to <strong>BSS projects and service-only plants</strong>
+          {" "}together; <strong>Completed, by site</strong> splits the completed visits between
+          them. A ticket whose project was deleted has no site and is counted under No site.
+        </li>
+        <li>
           <strong>Complaints by brand</strong> count the ad-hoc tickets raised in the period
-          (India time) on a plant with that brand, except cancelled ones. Plants are the
-          commissioned projects with the brand today, not counting cancelled or refunded ones.
-          Complaints on plants with no brand recorded are listed as Not recorded; how many such
-          plants there are is not known, so they have no rate.
+          (India time) on a BSS project&apos;s plant with that brand, except cancelled ones.
+          Plants are the commissioned projects with the brand today, not counting cancelled or
+          refunded ones. Service-only plants are left out: BSS did not install them, so they
+          are not among the plants the rate divides by. Complaints on plants with no brand
+          recorded are listed as Not recorded; how many such plants there are is not known, so
+          they have no rate.
         </li>
         <li>
           Every service engineer has a row, even with no visits. Tickets held by someone who

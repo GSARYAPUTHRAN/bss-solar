@@ -23,7 +23,7 @@ export const PAGE_SIZE = 1000;
 /** Only what the report reads. */
 const TICKET_COLUMNS = `id, ticket_no, ticket_type, status, assigned_to, assignee_name,
   scheduled_date, service_date, total, created_at, updated_at,
-  project_id, client_name, panel_brand, inverter_brand`;
+  project_id, site_kind, client_name, consumer_number, panel_brand, inverter_brand`;
 
 interface TicketRow {
   id: string;
@@ -38,7 +38,9 @@ interface TicketRow {
   created_at: string;
   updated_at: string;
   project_id: string | null;
+  site_kind: string | null;
   client_name: string | null;
+  consumer_number: string | null;
   panel_brand: string | null;
   inverter_brand: string | null;
 }
@@ -88,6 +90,9 @@ export function toTicketFact(row: TicketRow): ServiceTicketFact {
     engineerName: row.assignee_name,
     clientName: row.client_name,
     projectId: row.project_id,
+    siteKind:
+      row.site_kind === "project" || row.site_kind === "service_plant" ? row.site_kind : null,
+    consumerNumber: row.consumer_number,
     panelBrand: row.panel_brand,
     inverterBrand: row.inverter_brand,
     scheduledDate: row.scheduled_date,
