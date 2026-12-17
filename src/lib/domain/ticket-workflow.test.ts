@@ -15,6 +15,7 @@ import {
   ticketProgressChange,
   ticketProgressEvents,
   ticketUpdateEvents,
+  type TicketFindings,
   type TicketUpdate,
 } from "./ticket-workflow";
 import { audienceFor, resolveRecipients, type NotificationEvent } from "./notifications";
@@ -489,6 +490,55 @@ describe("ticketProgressChange", () => {
   it("tells a first visit date from a moved one", () => {
     expect(change({ previousScheduledDate: null, scheduledDate: "2026-10-15" })).toBe("scheduled");
     expect(change({ scheduledDate: "2026-10-15" })).toBe("rescheduled");
+  });
+
+  describe("the engineer's findings", () => {
+    const NONE: TicketFindings = { defectsFound: null, actionTaken: null };
+    const findings = (before: TicketFindings, after: TicketFindings) => ({
+      findings: { before, after },
+    });
+
+    it("announces them when first recorded, or changed — one notice for both fields", () => {
+      expect(change(findings(NONE, { defectsFound: "Loose MC4 connector", actionTaken: null }))).toBe(
+        "findings",
+      );
+      expect(change(findings(NONE, { defectsFound: "Loose MC4", actionTaken: "Re-crimped" }))).toBe(
+        "findings",
+      );
+      expect(
+        change(
+          findings(
+            { defectsFound: "Loose MC4", actionTaken: "Re-crimped" },
+            { defectsFound: "Loose MC4", actionTaken: "Replaced the connector" },
+          ),
+        ),
+      ).toBe("findings");
+    });
+
+    it("announces them on a closed ticket too — they are usually written after the visit", () => {
+      expect(
+        change({
+          previousStatus: "completed",
+          status: "completed",
+          ...findings(NONE, { defectsFound: "Dust on panels", actionTaken: "Cleaned" }),
+        }),
+      ).toBe("findings");
+    });
+
+    it("is silent when they are saved unchanged (spacing aside), cleared, or not part of the change", () => {
+      const recorded = { defectsFound: "Loose MC4", actionTaken: "Re-crimped" };
+      expect(change(findings(recorded, { defectsFound: " Loose MC4 ", actionTaken: "Re-crimped" }))).toBeNull();
+      expect(change(findings(recorded, NONE))).toBeNull();
+      expect(change(findings(recorded, { defectsFound: "", actionTaken: "Re-crimped" }))).toBeNull();
+      expect(change({ findings: undefined })).toBeNull();
+    });
+
+    it("gives way to a bigger change in the same save", () => {
+      const found = findings(NONE, { defectsFound: "Loose MC4", actionTaken: null });
+      expect(change({ status: "completed", ...found })).toBe("completed");
+      expect(change({ engineerId: "eng-2", ...found })).toBe("assigned");
+      expect(change({ scheduledDate: "2026-10-15", ...found })).toBe("rescheduled");
+    });
   });
 });
 

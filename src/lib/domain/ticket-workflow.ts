@@ -142,10 +142,35 @@ export interface TicketAssignment {
   engineerId: string | null;
 }
 
+/** What the engineer found and did, as the service sheet records it. */
+export interface TicketFindings {
+  defectsFound: string | null;
+  actionTaken: string | null;
+}
+
 /** An edit of an existing ticket: the assignment plus where it stood before. */
 export interface TicketUpdate extends TicketAssignment {
   previousStatus: TicketStatus;
   previousScheduledDate: string | null;
+  /**
+   * The engineer's findings before and after an edit of the service sheet;
+   * absent for a status move, which never touches them.
+   */
+  findings?: { before: TicketFindings; after: TicketFindings };
+}
+
+/**
+ * Whether an edit recorded the engineer's findings or changed them: defects
+ * found or the action taken is on the sheet now and reads differently from
+ * before. Clearing them is not news.
+ */
+export function findingsRecorded(findings: TicketUpdate["findings"]): boolean {
+  if (!findings) return false;
+  const tidy = (value: string | null) => value?.trim() || null;
+  return (["defectsFound", "actionTaken"] as const).some((field) => {
+    const after = tidy(findings.after[field]);
+    return after !== null && after !== tidy(findings.before[field]);
+  });
 }
 
 /**
@@ -258,15 +283,19 @@ export function ticketCreatedEvent(created: {
 }
 
 /**
- * The one thing worth telling about an edit, most important first: the ticket
- * was closed (cancelled, completed) or reopened; an engineer was put on it;
- * work started; a visit date was set or moved. Null when nothing the service
- * desk follows changed — the sheet's details, a ticket that stays closed.
+ * The one thing worth telling about an edit — one notice per save, however
+ * much changed — most important first: the ticket was closed (cancelled,
+ * completed) or reopened; an engineer was put on it; work started; a visit
+ * date was set or moved; the engineer's findings were recorded or changed
+ * (open or closed, the client's coordinators want to know what was found).
+ * Null when nothing the service desk follows changed — the complaint, the
+ * readings, the charges, a closed ticket's status.
  */
 export function ticketProgressChange(update: TicketUpdate): TicketProgressChange | null {
   const wasActive = isActiveTicket(update.previousStatus);
   const isActive = isActiveTicket(update.status);
-  if (!wasActive && !isActive) return null;
+  const findings = findingsRecorded(update.findings) ? ("findings" as const) : null;
+  if (!wasActive && !isActive) return findings;
   if (update.status !== update.previousStatus) {
     if (update.status === "cancelled") return "cancelled";
     if (update.status === "completed") return "completed";
@@ -279,7 +308,7 @@ export function ticketProgressChange(update: TicketUpdate): TicketProgressChange
   if (update.scheduledDate && update.scheduledDate !== update.previousScheduledDate) {
     return update.previousScheduledDate ? "rescheduled" : "scheduled";
   }
-  return null;
+  return findings;
 }
 
 /**

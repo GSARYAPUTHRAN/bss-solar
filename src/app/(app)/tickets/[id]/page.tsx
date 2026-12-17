@@ -311,8 +311,10 @@ async function CoordinatorTicketDetail({ id, error }: { id: string; error?: stri
         </div>
 
         <p className="text-sm text-muted-foreground">
-          The service desk assigns the engineer and keeps this ticket up to date —
-          you are notified of every change. Ask them if anything needs to change.
+          The service desk assigns the engineer and keeps this ticket up to date. You are
+          notified when an engineer is assigned, when the visit is scheduled or moved, when
+          work starts, is completed, cancelled or reopened, and when the engineer&apos;s
+          findings are recorded. Ask the desk if anything needs to change.
         </p>
       </div>
     </Page>
