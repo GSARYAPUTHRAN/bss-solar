@@ -223,6 +223,34 @@ describe("workOrdersRepository.page — order", () => {
   });
 });
 
+describe("workOrdersRepository.recent", () => {
+  it("is the list's first page in its default order, read once and never counted", async () => {
+    recorded = [];
+    await workOrdersRepository.recent(8);
+    expect(recorded).toEqual([
+      ["select", "work_orders_list", "*", undefined],
+      ["order", "order_date", { ascending: false }],
+      ["order", "created_at", { ascending: false }],
+      ["order", "id", { ascending: true }],
+      ["range", 0, 7],
+    ]);
+    // The same order page() uses when nothing is picked.
+    recorded = [];
+    await workOrdersRepository.page({ ...PARAMS, pageSize: 8 });
+    expect(recorded.slice(1)).toEqual([
+      ["order", "order_date", { ascending: false }],
+      ["order", "created_at", { ascending: false }],
+      ["order", "id", { ascending: true }],
+      ["range", 0, 7],
+    ]);
+  });
+
+  it("returns the rows it read", async () => {
+    tableData = [{ id: "wo-1" }];
+    expect(await workOrdersRepository.recent(5)).toEqual([{ id: "wo-1" }]);
+  });
+});
+
 describe("workOrdersRepository.byId", () => {
   const RAW = {
     id: "wo-1",
