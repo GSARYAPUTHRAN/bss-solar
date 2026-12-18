@@ -10,9 +10,31 @@ import { createServerClient } from "@supabase/ssr";
 
 const mocked = vi.mocked(createServerClient);
 
-function withUser(user: { id: string } | null) {
+/** What the proxy asked of the client: the Auth server, the local check, `profiles`. */
+const asked = { getUser: vi.fn(), getClaims: vi.fn(), profile: vi.fn() };
+
+/**
+ * The Auth server's answer for the request's session (`user`), and what the
+ * account's own `profiles` read returns (by default, its row).
+ */
+function withUser(
+  user: { id: string } | null,
+  profile: { data: { id: string } | null; error: { message: string } | null } = {
+    data: user ? { id: user.id } : null,
+    error: null,
+  },
+) {
+  asked.getUser.mockResolvedValue({ data: { user } });
+  asked.profile.mockResolvedValue(profile);
   mocked.mockReturnValue({
-    auth: { getUser: async () => ({ data: { user } }) },
+    auth: { getUser: asked.getUser, getClaims: asked.getClaims },
+    from: (table: string) => ({
+      select: () => ({
+        eq: (column: string, value: string) => ({
+          maybeSingle: () => asked.profile(table, column, value),
+        }),
+      }),
+    }),
   } as never);
 }
 
@@ -40,6 +62,8 @@ describe("updateSession (route protection)", () => {
     withUser({ id: "u1" });
     const res = await updateSession(req("/login"));
     expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/");
+    expect(asked.profile).toHaveBeenCalledWith("profiles", "id", "u1");
   });
 
   it("redirects /signup to /login", async () => {
@@ -77,6 +101,54 @@ describe("updateSession (route protection)", () => {
       expect(mocked).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("updateSession (asks the Auth server on every request)", () => {
+  it.each(["/", "/work-orders", "/projects/x.png", "/notifications"])(
+    "checks the session of %s with the Auth server, not a local token check",
+    async (path) => {
+      withUser({ id: "u1" });
+      await updateSession(req(path));
+      expect(asked.getUser).toHaveBeenCalledTimes(1);
+      expect(asked.getClaims).not.toHaveBeenCalled();
+      // The profile is only ever read on /login.
+      expect(asked.profile).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends a session the Auth server refuses (signed out elsewhere, revoked) to /login", async () => {
+    // The local token check would still accept it until it expires: this is the check that does not.
+    withUser(null);
+    const res = await updateSession(req("/projects"));
+    expect(res.headers.get("location")).toContain("/login");
+  });
+});
+
+describe("updateSession (never loops between a page and /login)", () => {
+  /** Where a page guard sends someone it turns away: /login (lib/auth.ts). */
+  it("lets a deleted account's leftover token reach the sign-in page", async () => {
+    // The account is gone, so the Auth server refuses its token and the
+    // profile row went with it (on delete cascade).
+    withUser(null, { data: null, error: null });
+    const page = await updateSession(req("/"));
+    expect(page.headers.get("location")).toContain("/login");
+    const login = await updateSession(req("/login"));
+    expect(login.headers.get("location")).toBeNull();
+  });
+
+  it("keeps a signed-in account without a profile row on the sign-in page", async () => {
+    // Every page guard sends it to /login; bouncing it on to "/" would loop.
+    withUser({ id: "ghost" }, { data: null, error: null });
+    const res = await updateSession(req("/login"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(asked.profile).toHaveBeenCalledWith("profiles", "id", "ghost");
+  });
+
+  it("keeps someone on the sign-in page when their profile cannot be read", async () => {
+    withUser({ id: "u1" }, { data: null, error: { message: "upstream timeout" } });
+    const res = await updateSession(req("/login"));
+    expect(res.headers.get("location")).toBeNull();
+  });
 });
 
 describe("updateSession (the path a guard may send back to)", () => {

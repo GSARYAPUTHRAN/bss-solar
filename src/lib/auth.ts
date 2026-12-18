@@ -17,28 +17,54 @@ import {
   switchTargetFor,
 } from "@/lib/domain/role-switch";
 import { createClient } from "@/lib/supabase/server";
+import { verifiedUserId } from "@/lib/supabase/verified-user";
 import { PROFILE_COLUMNS, type Profile, type UserRole } from "./types";
 
 /**
  * Resolve the current user's profile. Wrapped in React.cache so the layout and
- * page in a single request share one `auth.getUser()` + profiles read instead
- * of duplicating both round-trips.
+ * page in a single request share one identity check + profiles read.
+ *
+ * WHO comes from the session's token, verified locally (`verifiedUserId`: its
+ * signature and expiry, no Auth round trip). That is enough here because the
+ * proxy has already asked the Auth server about this same request
+ * (`getUser()` in lib/supabase/middleware.ts), which is what refuses a session
+ * signed out or revoked elsewhere and an account that was deleted.
+ *
+ * WHAT they may do comes from their `profiles` row, read fresh on every request
+ * — never from the token, and never from a request header. Keep it that way:
+ * a role switch on another device, or the office changing someone's roles,
+ * must count on their very next request, and the database's own checks
+ * (`is_admin()`, `current_user_role()`) read the same row.
  */
 export const getProfile = cache(async (): Promise<Profile | null> => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
+  const userId = await verifiedUserId(supabase);
+  if (!userId) return null;
 
   const { data } = await supabase
     .from("profiles")
     .select(PROFILE_COLUMNS)
-    .eq("id", user.id)
+    .eq("id", userId)
     .single();
 
   return data ?? null;
 });
+
+/**
+ * Ask the Auth server itself that the caller's session is still live and is
+ * `profileId`'s, or send them to sign in. For actions that act with the
+ * service role (team/actions.ts): RLS does not apply there, so the app's own
+ * check is the only one, and it must not rest on a locally verified token
+ * alone — a session signed out elsewhere stays locally valid until it expires.
+ * Call it right after the role guard. One Auth round trip, on rare admin acts.
+ */
+export async function assertLiveSession(profileId: string): Promise<void> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user || user.id !== profileId) redirect("/login");
+}
 
 export async function requireProfile(): Promise<Profile> {
   const profile = await getProfile();

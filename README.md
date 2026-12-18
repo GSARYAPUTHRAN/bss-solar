@@ -465,6 +465,21 @@ public/brand/                  # Official logo assets from bsssolar.com
 ¹ For now: admins hold the delete permission until the owner takes it back — see
 [Making deletes Super Admin-only again](#making-deletes-super-admin-only-again).
 
+### Sessions
+
+- The proxy (`src/proxy.ts` → `src/lib/supabase/middleware.ts`) asks Supabase Auth
+  (`getUser()`) on **every** request — pages, navigations, prefetches and server actions — so
+  signing out (which ends the account's sessions on every device), a revoked session or a
+  deleted account is refused on the very next request. Its matcher must cover every route:
+  `src/proxy.test.ts` compiles it with Next's own code and checks each page and route.
+- Behind it, pages and actions take **who** is calling from the session's token, verified
+  locally (`getClaims()`, ES256: no second Auth round trip), and **what they may do** from their
+  `profiles` row, read fresh on every request — never from the token or a request header.
+- The actions that use the service role (adding, editing and deleting team members) ask Auth
+  again themselves (`assertLiveSession`): there RLS does not apply.
+- An account without a staff profile is turned away by every page and stays on the sign-in page
+  (signing in tells it to contact the office) — it never bounces between a page and `/login`.
+
 ### The Super Admin seat
 
 - There is **exactly one**, enforced by a partial unique index on `profiles`.
