@@ -23,7 +23,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { incentivePending } from "@/lib/domain/incentives";
 import { INCENTIVE_NOTE_MAX } from "@/lib/domain/project-settings";
-import { newRequestId, REQUEST_ID_FIELD } from "@/lib/domain/request-id";
+import { REQUEST_ID_FIELD } from "@/lib/domain/request-id";
+import { useRequestId, type SendTracker } from "@/components/payments/use-request-id";
 import { round2 } from "@/lib/domain/rounding";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { CoordinatorIncentive } from "@/lib/types";
@@ -114,9 +115,17 @@ export function InstalmentDialog({
     amount: incentive.amount,
     paid: round2(incentive.paid - (payment?.amount ?? 0)),
   });
+  // Held here, not in the form: it outlives a close while a send is unanswered.
+  const request = useRequestId();
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) request.closed();
+      }}
+    >
       <DialogTrigger asChild>
         {payment ? (
           <Button
@@ -153,7 +162,12 @@ export function InstalmentDialog({
           today={today}
           room={room}
           payment={payment}
-          onSaved={() => setOpen(false)}
+          requestId={request.requestId}
+          track={request.track}
+          onSaved={() => {
+            request.saved();
+            setOpen(false);
+          }}
         />
       </DialogContent>
     </Dialog>
@@ -166,6 +180,8 @@ function InstalmentForm({
   today,
   room,
   payment,
+  requestId,
+  track,
   onSaved,
 }: {
   projectId: string;
@@ -173,15 +189,17 @@ function InstalmentForm({
   today: string;
   room: number;
   payment?: IncentiveInstalment;
+  requestId: string;
+  track: SendTracker;
   onSaved: () => void;
 }) {
   const { error, pending, onSubmit } = useProjectAction(
     payment ? updateIncentivePayment : recordIncentivePayment,
     onSaved,
+    payment ? undefined : track,
   );
   const id = (field: string) => `instalment-${payment?.id ?? payee.id}-${field}`;
-  // One id per opening of the dialog: a double tap or a retry pays once.
-  const [requestId] = useState(newRequestId);
+  // The dialog's request id: a double tap or a retry pays once.
 
   return (
     <form onSubmit={onSubmit} className="space-y-4" aria-busy={pending}>
