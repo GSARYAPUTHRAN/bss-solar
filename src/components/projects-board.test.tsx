@@ -478,8 +478,9 @@ describe("ProjectsBoard — long lanes", () => {
       name: "Show all 30 in Site Feasibility Survey",
     });
     expect(more).toHaveTextContent("Show all 30");
-    // A phone-sized tap target.
+    // A phone-sized tap target (44 px), and never under 40 px on a wider screen.
     expect(more.className).toMatch(/\bh-11\b/);
+    expect(more.className).toMatch(/\bsm:h-10\b/);
 
     await userEvent.setup().click(more);
     expect(cardsIn("Site Feasibility Survey")).toHaveLength(30);

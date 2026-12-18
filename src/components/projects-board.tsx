@@ -366,7 +366,7 @@ const BoardLanes = memo(function BoardLanes({
                 <Button
                   type="button"
                   variant="ghost"
-                  className="h-11 w-full sm:h-9"
+                  className="h-11 w-full sm:h-10"
                   aria-label={`Show all ${count} in ${lane.label}`}
                   onClick={() => showAll(lane.key)}
                 >
