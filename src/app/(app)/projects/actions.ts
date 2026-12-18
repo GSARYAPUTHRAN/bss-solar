@@ -11,6 +11,7 @@ import {
 import { paymentsRepository } from "@/server/data/payments.repository";
 import type {
   MilestoneSlice,
+  IncentivePaymentInput,
   ProjectBrief,
   RecordedInstalment,
 } from "@/server/data/projects.repository";
@@ -69,6 +70,7 @@ import {
   parseRequestId,
   REQUEST_ID_FIELD,
   REQUEST_ID_REUSED,
+  alreadySavedAs,
 } from "@/lib/domain/request-id";
 import { round2 } from "@/lib/domain/rounding";
 import { MILESTONE_STATUS } from "@/lib/domain/status";
@@ -715,18 +717,34 @@ function instalmentRecordedMessage(amount: number, payee: string, pendingAfter: 
  * The answer to an instalment form sent again (a double tap, a retry after a
  * lost response): the instalment its first send recorded, as that send would
  * have reported it — no second notice. An id already used for another person
- * or sale is refused: that is not a repeat.
+ * or sale is refused: that is not a repeat. Nor is the form sent again with a
+ * different amount, date or note (corrected after a lost answer): it is refused,
+ * naming what was saved, so the correction is never reported as saved.
  */
 function instalmentAlreadyRecorded(
   recorded: RecordedInstalment,
   project: ProjectBrief,
   person: SaleCoordinator,
+  sent: IncentivePaymentInput,
 ): ProjectFormState {
   if (
     recorded.work_order_id !== project.work_order_id ||
     recorded.coordinator_id !== person.id
   ) {
     return fail(REQUEST_ID_REUSED);
+  }
+  if (
+    Math.round(recorded.amount * 100) !== Math.round(sent.amount * 100) ||
+    recorded.paid_on !== sent.paid_on ||
+    (recorded.note ?? null) !== (sent.note ?? null)
+  ) {
+    revalidateProject(project.id);
+    return fail(
+      alreadySavedAs(
+        `an instalment of ${formatCurrency(recorded.amount)} to ${person.full_name}`,
+        formatDate(recorded.paid_on),
+      ),
+    );
   }
   const incentive = person.incentive;
   // The project was read before the twin landed when the two sends raced.
@@ -766,12 +784,16 @@ export async function recordIncentivePayment(
 
   const person = personOf(project, text(formData.get("coordinator_id")));
   if (!person.ok) return person;
-  // Sent before: answer with what the first send recorded, before the cap is
-  // checked (the incentive now counts it as paid).
-  if (earlier) return instalmentAlreadyRecorded(earlier, project, person.data);
-
   const input = instalmentFields(formData);
   if (!input.ok) return input;
+  const instalment = {
+    amount: input.data.amount,
+    paid_on: input.data.paidOn,
+    note: input.data.note,
+  };
+  // Sent before: answer with what the first send recorded, before the cap is
+  // checked (the incentive now counts it as paid).
+  if (earlier) return instalmentAlreadyRecorded(earlier, project, person.data, instalment);
 
   const incentive = person.data.incentive;
   const plan = planIncentiveInstalment({
@@ -786,7 +808,7 @@ export async function recordIncentivePayment(
   const { error } = await projectsRepository.recordIncentivePayment(
     project.work_order_id,
     person.data.id,
-    { amount: input.data.amount, paid_on: input.data.paidOn, note: input.data.note },
+    instalment,
     requestId.data,
   );
   if (error) {
@@ -796,7 +818,9 @@ export async function recordIncentivePayment(
     const twin = requestId.data
       ? await projectsRepository.incentivePaymentByRequestId(requestId.data)
       : null;
-    return twin ? instalmentAlreadyRecorded(twin, project, person.data) : fail(error);
+    return twin
+      ? instalmentAlreadyRecorded(twin, project, person.data, instalment)
+      : fail(error);
   }
 
   notify({

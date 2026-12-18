@@ -50,3 +50,14 @@ export function parseRequestId(value: FormDataEntryValue | null): ActionResult<s
   if (!raw) return ok(null);
   return isUuid(raw) ? ok(raw.toLowerCase()) : fail(REQUEST_ID_INVALID);
 }
+
+/**
+ * A form sent again with different values — the first send landed, its answer
+ * was lost, and the person then corrected the amount, kind or date before
+ * sending again. That is not a repeat: answering it as one would report the
+ * correction as saved while the ledger keeps the first entry. Refused, naming
+ * what was saved, so the dialog stays open and the person edits that entry.
+ */
+export function alreadySavedAs(what: string, date: string): string {
+  return `This form was already saved as ${what} on ${date}. Close it and edit that entry instead.`;
+}

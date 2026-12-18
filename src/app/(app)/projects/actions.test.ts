@@ -52,7 +52,7 @@ vi.mock("@/lib/format", async (importOriginal) => ({
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin, requireDeleter } from "@/lib/auth";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
 import { REQUEST_ID_INVALID, REQUEST_ID_REUSED } from "@/lib/domain/request-id";
 import { notify } from "@/server/notifications";
 import {
@@ -1518,6 +1518,7 @@ describe("recordIncentivePayment", () => {
       coordinator_id: "c1",
       amount: 1500,
       paid_on: "2026-10-09",
+      note: "Cheque 004211",
     };
     /** The project as read after the first send landed: ₹5,500 of ₹6,000 paid. */
     function afterFirstSend(): ProjectBrief {
@@ -1613,6 +1614,39 @@ describe("recordIncentivePayment", () => {
           message: `${formatCurrency(1500)} recorded for Ravi Kumar — ${formatCurrency(500)} still to pay.`,
         },
       });
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a corrected amount", { amount: "1200" }],
+      ["a corrected date", { paid_on: "2026-10-08" }],
+      ["a corrected note", { note: "Cheque 004212" }],
+    ])(
+      "a form sent again with %s is refused, naming what was saved, and records nothing",
+      async (_label, change) => {
+        projects.brief.mockResolvedValue(afterFirstSend());
+        projects.incentivePaymentByRequestId.mockResolvedValue(recorded);
+        const res = await recordIncentivePayment(null, form({ ...sent, ...change }));
+        expect(res).toEqual({
+          ok: false,
+          error: `This form was already saved as an instalment of ${formatCurrency(1500)} to Ravi Kumar on ${formatDate("2026-10-09")}. Close it and edit that entry instead.`,
+        });
+        expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+        expect(notify).not.toHaveBeenCalled();
+        // The first send landed: the page behind the dialog shows it.
+        expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
+      },
+    );
+
+    it("two sends at once with different values: the refused one is not reported as saved", async () => {
+      projects.incentivePaymentByRequestId
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ ...recorded, amount: 1200 });
+      projects.recordIncentivePayment.mockResolvedValue({
+        error: "This payment was already recorded — refresh the page to see it.",
+      });
+      const res = await recordIncentivePayment(null, form(sent));
+      expect(res?.ok).toBe(false);
       expect(notify).not.toHaveBeenCalled();
     });
 
