@@ -6,11 +6,12 @@ import { rolledBack, serviceClient, USERS } from "./helpers";
 import { createFixtures, uniqueTag } from "./fixtures";
 
 /**
- * The 2026-11-04 migrations, the three 2026-12-17 team-feedback ones and the
- * 2026-12-18 multi-role and service ones are idempotent and keep their
- * promises when replayed over a database that already has them (CI re-applies
- * migrations; a hand-run must be safe too). Each is replayed twice inside a
- * transaction that is rolled back, so the stored database is never touched.
+ * The 2026-11-04 migrations, the three 2026-12-17 team-feedback ones, the
+ * 2026-12-18 multi-role and service ones and the 2026-12-19 ledger request ids
+ * are idempotent and keep their promises when replayed over a database that
+ * already has them (CI re-applies migrations; a hand-run must be safe too).
+ * Each is replayed twice inside a transaction that is rolled back, so the
+ * stored database is never touched.
  *
  * Only the latest migration that defines an object can be replayed over the
  * current database unchanged: 20261104120100 (the list views and the KPIs) and
@@ -113,6 +114,18 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
                              '|' order by conrelid::regclass::text, conname)) as v
          from pg_constraint where connamespace = 'public'::regnamespace`,
     ),
+    indexes: await one(
+      `select md5(string_agg(indexdef, '|' order by tablename, indexname)) as v
+         from pg_indexes where schemaname = 'public'`,
+    ),
+    // Who may write which ledger column (the request ids are insert-only).
+    ledger_grants: await one(
+      `select md5(string_agg(table_name || '.' || column_name || ':' || grantee || ':' || privilege_type,
+                             '|' order by table_name, column_name, grantee, privilege_type)) as v
+         from information_schema.column_privileges
+        where table_schema = 'public'
+          and table_name in ('payments', 'coordinator_incentive_payments')`,
+    ),
   };
 }
 
@@ -145,6 +158,7 @@ describe.each([
   ["20261218120100", "the service-only plants migration"],
   ["20261218120200", "the service views migration"],
   ["20261218120100+20261218120200", "the two service migrations"],
+  ["20261219120000", "the ledger request ids migration"],
 ])("re-running %s", (prefixes, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({

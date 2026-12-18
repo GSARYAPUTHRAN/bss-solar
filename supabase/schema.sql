@@ -597,6 +597,10 @@ create table coordinator_incentive_payments (
   recorded_by uuid references profiles(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  -- The submission that recorded it (made by the browser when the form opens):
+  -- one instalment per submission, so a double tap or a retry after a lost
+  -- response records it once. NULL when recorded without one.
+  request_id uuid,
   constraint coordinator_incentive_payments_incentive_fkey
     foreign key (work_order_id, coordinator_id)
     references coordinator_incentives (work_order_id, coordinator_id)
@@ -604,15 +608,20 @@ create table coordinator_incentive_payments (
 );
 create index idx_incentive_payments_incentive
   on coordinator_incentive_payments (work_order_id, coordinator_id, paid_on);
+create unique index uniq_incentive_payments_request_id
+  on coordinator_incentive_payments (request_id)
+  where request_id is not null;
+comment on column coordinator_incentive_payments.request_id is
+  'The submission that recorded the instalment (made by the browser when the form opens): one row per submission. NULL for instalments recorded without one.';
 
 alter table coordinator_incentive_payments enable row level security;
 
 -- The office records, corrects and removes instalments; a coordinator reads
 -- their own. Column grants: who recorded it, when, and which incentive it
--- belongs to are never client-writable.
+-- belongs to are never client-writable; the request id is set on insert only.
 revoke all on coordinator_incentive_payments from anon, authenticated;
 grant select on coordinator_incentive_payments to authenticated;
-grant insert (work_order_id, coordinator_id, amount, paid_on, note)
+grant insert (work_order_id, coordinator_id, amount, paid_on, note, request_id)
   on coordinator_incentive_payments to authenticated;
 grant update (amount, paid_on, note) on coordinator_incentive_payments to authenticated;
 grant delete on coordinator_incentive_payments to authenticated;
@@ -871,6 +880,11 @@ create table payments (
     constraint payments_legacy_slot_valid check (legacy_slot in (1, 2)),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  -- The submission that recorded the entry (made by the browser when the form
+  -- opens): one row per submission, so a double tap or a retry after a lost
+  -- response records it once. NULL for imports, backfills and entries
+  -- recorded before 2026-12-19.
+  request_id uuid,
   constraint payments_paid_by_office_only_kseb
     check (paid_by_office = false or purpose = 'kseb_fees'),
   -- A write-off without its reason is not recordable.
@@ -881,6 +895,11 @@ create index idx_payments_work_order on payments (work_order_id, paid_on);
 create unique index uniq_payments_legacy_slot
   on payments (work_order_id, legacy_slot)
   where legacy_slot is not null;
+create unique index uniq_payments_request_id
+  on payments (request_id)
+  where request_id is not null;
+comment on column payments.request_id is
+  'The submission that recorded the entry (made by the browser when the form opens): one row per submission. NULL for entries recorded without one (imports, backfills, the build before 2026-12-19).';
 comment on column payments.paid_by_office is
   'kseb_fees only: false = the customer paid the fee through BSS, true = the BSS office paid KSEB for the customer.';
 
