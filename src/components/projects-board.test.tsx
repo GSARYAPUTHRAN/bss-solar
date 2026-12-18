@@ -555,3 +555,43 @@ describe("ProjectsBoard — long lanes", () => {
     expect(cardsIn("Panel Installation")).toHaveLength(BOARD_LANE_CAP);
   });
 });
+
+describe("ProjectsBoard — nothing matches", () => {
+  it("says No matches — not a board of empty lanes — and clears back to the default view", async () => {
+    window.history.replaceState(null, "", "/projects?feasibility=expired&coordinator=" + ARUN);
+    renderBoard();
+    expect(screen.getByText("No matches")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /stage|commission/i })).toBeNull();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByText("Live Sale")).toBeInTheDocument();
+    expect(screen.queryByText("No matches")).toBeNull();
+    // The address is the board's default again (no reload).
+    expect(window.location.search).toBe("");
+    expect(screen.getByRole("combobox", { name: "Feasibility" })).toHaveTextContent(
+      "Any feasibility",
+    );
+  });
+
+  it("a search that finds nothing offers to clear it", async () => {
+    renderBoard();
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search projects" }), "nobody at all");
+    expect(await screen.findByText("Nothing matches “nobody at all”.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByRole("searchbox", { name: "Search projects" })).toHaveValue("");
+    expect(screen.getByText("Live Sale")).toBeInTheDocument();
+  });
+
+  it("an office or coordinator with no projects yet is told how they start", () => {
+    renderBoard([]);
+    expect(screen.getByText("No projects yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /clear/i })).toBeNull();
+  });
+
+  it("keeps the lanes when the default view is merely empty", () => {
+    renderBoard([COMMISSIONED]);
+    expect(screen.queryByText("No matches")).toBeNull();
+    expect(screen.getAllByText("Empty").length).toBeGreaterThan(0);
+  });
+});

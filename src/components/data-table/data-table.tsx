@@ -24,6 +24,7 @@ import {
 import { DataPagination } from "@/components/data-pagination";
 import { searchHref } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { NoMatches } from "./no-matches";
 import { useDataTable } from "./use-data-table";
 import type { ColumnDef, FilterDef, SearchAllDef, SearchDef, SortState } from "./types";
 
@@ -124,6 +125,7 @@ export function DataTable<T>({
               onValueChange={(v) => table.setFilterValue(filter.id, v)}
             >
               <SelectTrigger
+                aria-label={filter.placeholder}
                 className={cn(
                   "w-full data-[size=default]:h-10 sm:w-44 sm:data-[size=default]:h-8",
                   filter.widthClass,
@@ -184,13 +186,19 @@ export function DataTable<T>({
                 <TableCell colSpan={visibleColumns.length} className="p-0">
                   {data.length === 0 && emptyState ? (
                     <div className="py-6">{emptyState}</div>
-                  ) : data.length > 0 && term && search?.noMatches ? (
-                    <div className="py-6">{search.noMatches(term)}</div>
-                  ) : (
+                  ) : data.length === 0 ? (
                     <div className="flex h-24 items-center justify-center text-muted-foreground">
-                      {data.length === 0
-                        ? emptyMessage
-                        : "No matches for your search or filters."}
+                      {emptyMessage}
+                    </div>
+                  ) : (
+                    // Rows exist; the search or filters hide them all.
+                    <div className="py-6">
+                      <NoMatches
+                        search={term}
+                        filtered={table.narrowed}
+                        onClear={table.clearFilters}
+                        answer={term && search?.noMatches ? search.noMatches(term) : undefined}
+                      />
                     </div>
                   )}
                 </TableCell>
