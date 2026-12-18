@@ -1,3 +1,4 @@
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "@/lib/types";
 import type { ProjectBrief } from "@/server/data/projects.repository";
@@ -1063,10 +1064,11 @@ describe("updateEquipment", () => {
       ok: true,
       data: { message: "Plant equipment saved." },
     });
-    expect(projects.setEquipment).toHaveBeenCalledWith("p1", {
-      panel_brand: "Demo Panels A",
-      inverter_brand: null,
-    });
+    expect(projects.setEquipment).toHaveBeenCalledWith(
+      "p1",
+      { panel_brand: "Demo Panels A", inverter_brand: null },
+      NO_PLANT_DETAILS,
+    );
     expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
     expect(revalidatePath).toHaveBeenCalledWith("/tickets");
     expect(revalidatePath).toHaveBeenCalledWith("/reports/services");
@@ -1075,10 +1077,25 @@ describe("updateEquipment", () => {
   it("lets a live project's brands be cleared", async () => {
     projects.brief.mockResolvedValue(brief(BRANDS));
     expect((await save({}))?.ok).toBe(true);
-    expect(projects.setEquipment).toHaveBeenCalledWith("p1", {
-      panel_brand: null,
-      inverter_brand: null,
-    });
+    expect(projects.setEquipment).toHaveBeenCalledWith(
+      "p1",
+      { panel_brand: null, inverter_brand: null },
+      NO_PLANT_DETAILS,
+    );
+  });
+
+  it("saves the rest of the plant with the brands, and refuses a bad count", async () => {
+    expect(
+      (await save({ system_type: "hybrid", has_battery: "yes", battery_count: "2", panel_count: "8" }))?.ok,
+    ).toBe(true);
+    expect(projects.setEquipment).toHaveBeenLastCalledWith(
+      "p1",
+      expect.anything(),
+      { ...NO_PLANT_DETAILS, system_type: "hybrid", has_battery: true, battery_count: 2, panel_count: 8 },
+    );
+    projects.setEquipment.mockClear();
+    expect((await save({ panel_count: "lots" }))?.ok).toBe(false);
+    expect(projects.setEquipment).not.toHaveBeenCalled();
   });
 
   it("keeps a commissioned solar plant's brands on record — corrected, never cleared", async () => {

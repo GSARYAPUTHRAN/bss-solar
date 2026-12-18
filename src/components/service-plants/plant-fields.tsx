@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { BrandFields, type BrandOptions } from "@/components/projects/brand-fields";
 import { TOUCH_INPUT } from "@/components/work-orders/touch";
+import { plantDetailsOf, type PlantDetails } from "@/lib/domain/plant-details";
+import { PlantDetailFields } from "./plant-detail-fields";
 import {
   INSTALLER_CHOICES,
   MAP_LINK_HINT,
@@ -36,7 +38,8 @@ export type PlantFieldDefaults = Partial<
     | "installer"
     | "installed_on"
     | "notes"
-  >
+  > &
+    PlantDetails
 >;
 
 /**
@@ -194,6 +197,8 @@ export function PlantFields({
           inputClassName={TOUCH_INPUT}
         />
       </FormGrid>
+
+      <PlantDetailFields defaults={plantDetailsOf(defaults)} />
 
       <FormGrid>
         <fieldset className="min-w-0 space-y-2">

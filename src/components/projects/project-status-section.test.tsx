@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -16,6 +17,7 @@ const TODAY = "2026-10-10";
 
 function project(over: Partial<ProjectDetail> = {}): ProjectDetail {
   return {
+    ...NO_PLANT_DETAILS,
     id: "p1",
     work_order_id: "wo1",
     current_stage: "material_dispatch",

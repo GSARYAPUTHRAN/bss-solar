@@ -2,6 +2,7 @@
 // The project page decides who sees what: the office everything, the sale's
 // coordinators a read-only view with only their own incentive. These render the
 // page for each viewer and kind of project.
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup as cleanupRender, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -152,6 +153,7 @@ const MILESTONES: ProjectDetail["milestones"] = [
 
 function project(over: Partial<ProjectDetail> = {}): ProjectDetail {
   return {
+    ...NO_PLANT_DETAILS,
     id: "p1",
     work_order_id: "wo1",
     current_stage: "material_dispatch",

@@ -5,6 +5,7 @@ import {
   normaliseConsumerNumber,
 } from "@/lib/domain/duplicate-sales";
 import { parsePlantEquipment, type EquipmentKind } from "@/lib/domain/equipment";
+import { parsePlantDetails, type PlantDetails } from "@/lib/domain/plant-details";
 import {
   INSTALLER_BSS,
   MAP_LINK_PROBLEM,
@@ -16,7 +17,7 @@ import { digitsOnly } from "@/lib/search";
 import { fail, ok, type ActionResult } from "@/lib/result";
 
 /** A service-only plant as the forms submit it, ready to store. */
-export interface ServicePlantInput {
+export interface ServicePlantInput extends PlantDetails {
   client_name: string;
   client_phone: string | null;
   address: string | null;
@@ -152,8 +153,12 @@ export function parseServicePlant(
   );
   if (!brands.ok) return brands;
 
+  const details = parsePlantDetails((name) => formData.get(name));
+  if (!details.ok) return details;
+
   return ok({
     ...plant,
+    ...details.data,
     panel_brand: brands.data.panel_brand,
     inverter_brand: brands.data.inverter_brand,
     installer,
