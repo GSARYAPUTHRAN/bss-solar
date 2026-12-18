@@ -3,7 +3,9 @@
 import { memo, useDeferredValue, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Package, Search } from "lucide-react";
+import { KanbanSquare, Package, Search } from "lucide-react";
+import { NoMatches } from "@/components/data-table/no-matches";
+import { EmptyState } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -18,6 +20,7 @@ import { PROJECT_STAGES, STAGE_LABELS } from "@/lib/constants";
 import { isCustomPlan } from "@/lib/domain/plan";
 import {
   BOARD_ALL,
+  BOARD_DEFAULT_FILTERS,
   FEASIBILITY_FILTERS,
   FEASIBILITY_FILTER_LABELS,
   PROJECT_STATUS_FILTERS,
@@ -169,6 +172,20 @@ export function ProjectsBoard({
     rememberInAddress(boardFilterParams(changes));
   }
 
+  // Narrowed by a filter (the status rests while searching) — not the default view.
+  const narrowed =
+    feasibility !== BOARD_DEFAULT_FILTERS.feasibility ||
+    coordinator !== BOARD_DEFAULT_FILTERS.coordinator ||
+    (!searching && status !== BOARD_DEFAULT_FILTERS.status);
+
+  function clearFilters() {
+    setStatus(BOARD_DEFAULT_FILTERS.status);
+    setFeasibility(BOARD_DEFAULT_FILTERS.feasibility);
+    setCoordinator(BOARD_DEFAULT_FILTERS.coordinator);
+    setQuery(BOARD_DEFAULT_FILTERS.q);
+    change(BOARD_DEFAULT_FILTERS);
+  }
+
   // A lane opened with "Show all" closes again when the filters change: what
   // it holds is another set of projects, perhaps a much longer one.
   const view = [status, feasibility, coordinator, shownQuery].join("\u0000");
@@ -286,7 +303,22 @@ export function ProjectsBoard({
         aria-busy={stale || undefined}
         className={cn("transition-opacity", stale && "opacity-60")}
       >
-        <BoardLanes lanes={lanes} view={view} showCoordinator={isAdmin} viewerId={viewerId} />
+        {projects.length === 0 ? (
+          <EmptyState
+            icon={KanbanSquare}
+            title="No projects yet"
+            description="A project starts automatically when a work order is approved."
+          />
+        ) : filtered.length === 0 && (searching || narrowed) ? (
+          // Not a board of "Empty" lanes: say nothing matched, and offer the way back.
+          <NoMatches
+            search={searching ? shownQuery.trim() : ""}
+            filtered={narrowed}
+            onClear={clearFilters}
+          />
+        ) : (
+          <BoardLanes lanes={lanes} view={view} showCoordinator={isAdmin} viewerId={viewerId} />
+        )}
       </div>
     </div>
   );
