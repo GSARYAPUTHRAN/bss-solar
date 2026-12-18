@@ -74,8 +74,18 @@ describe("work-order status filters", () => {
 });
 
 describe("work-order payment filter", () => {
-  const owing = { total_cost: 100000, advance_amount: 20000, payments_total: 30000 };
-  const settled = { total_cost: 100000, advance_amount: 20000, payments_total: 80000 };
+  const owing = {
+    total_cost: 100000,
+    advance_amount: 20000,
+    payments_total: 30000,
+    status: "approved" as const,
+  };
+  const settled = {
+    total_cost: 100000,
+    advance_amount: 20000,
+    payments_total: 80000,
+    status: "approved" as const,
+  };
 
   it("recognises only its own values", () => {
     expect(isWorkOrderPaymentFilter("pending")).toBe(true);
@@ -94,13 +104,28 @@ describe("work-order payment filter", () => {
     expect(matchesWorkOrderPayment({ ...owing, cancellation: "cancelled" }, "pending")).toBe(false);
   });
 
+  it("a rejected sale is never outstanding; a pending one with a balance is", () => {
+    expect(matchesWorkOrderPayment({ ...owing, cancellation: null, status: "rejected" }, "pending")).toBe(
+      false,
+    );
+    expect(matchesWorkOrderPayment({ ...owing, cancellation: null, status: "pending" }, "pending")).toBe(
+      true,
+    );
+  });
+
   it("paid in full is a settled balance, as before", () => {
     expect(matchesWorkOrderPayment({ ...settled, cancellation: null }, "settled")).toBe(true);
     expect(matchesWorkOrderPayment({ ...owing, cancellation: null }, "settled")).toBe(false);
     // Overpaid counts as settled (nothing left to collect).
     expect(
       matchesWorkOrderPayment(
-        { total_cost: 100, advance_amount: 0, payments_total: 150, cancellation: null },
+        {
+          total_cost: 100,
+          advance_amount: 0,
+          payments_total: 150,
+          cancellation: null,
+          status: "approved",
+        },
         "settled",
       ),
     ).toBe(true);

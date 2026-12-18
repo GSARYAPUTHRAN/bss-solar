@@ -158,9 +158,11 @@ describe("the office lists", () => {
     expect(result).toMatchObject({ rows: [], total: 6 });
     expect(filtersOf(headQuery())).toEqual([
       ["eq", "status", "pending"],
-      // Outstanding means collectable: a cancelled or refunded project is not.
+      // Outstanding means collectable: a cancelled or refunded project is not,
+      // nor a rejected sale.
       ["gt", "balance_due", 0],
       ["is", "cancellation", null],
+      ["neq", "status", "rejected"],
     ]);
   });
 

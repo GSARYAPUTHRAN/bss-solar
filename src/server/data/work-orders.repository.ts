@@ -262,9 +262,10 @@ export const workOrdersRepository = {
       const plan = params.filters.plan;
       if (isPlanFilter(plan)) query = query.eq("plan_type", plan);
       // "Money still to collect" across the CRM, regardless of project stage. A
-      // cancelled or refunded project's balance is no longer receivable.
+      // cancelled or refunded project's balance is no longer receivable, and a
+      // rejected sale was never owed.
       if (params.filters.payment === "pending") {
-        query = query.gt("balance_due", 0).is("cancellation", null);
+        query = query.gt("balance_due", 0).is("cancellation", null).neq("status", "rejected");
       } else if (params.filters.payment === "settled") {
         query = query.lte("balance_due", 0);
       }
