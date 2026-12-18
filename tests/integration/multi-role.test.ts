@@ -384,6 +384,9 @@ describe("switch_role()", () => {
           .then(() => null, (error: pg.DatabaseError) => error);
         let waiting = false;
         for (let i = 0; i < 100 && !waiting; i++) {
+          // pg_stat_activity is a snapshot taken once per transaction; the office is
+          // inside one, so drop the snapshot or every poll sees the first reading.
+          await office.query("select pg_stat_clear_snapshot()");
           const { rows: activity } = await office.query(
             "select wait_event_type from pg_stat_activity where pid = $1",
             [memberPid],
