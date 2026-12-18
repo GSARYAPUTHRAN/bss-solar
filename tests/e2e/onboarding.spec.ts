@@ -610,7 +610,7 @@ test("Check file reads day-first dates, says so, and warns about a date that loo
 
   await test.step("the row with a payment counts it, its dates read without complaint", async () => {
     await expect(
-      page.getByText(/^Ready · At Site Feasibility Survey · 1 payment to record · Rahul Menon$/),
+      page.getByText(/^Ready · At KSEB Portal Registration \/ PM Surya Ghar · 1 payment to record · Rahul Menon$/),
     ).toBeVisible();
   });
 });

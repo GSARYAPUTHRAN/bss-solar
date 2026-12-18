@@ -60,6 +60,7 @@ import { CAPACITY_PROBLEM } from "@/lib/domain/capacity";
 import { CONTRACT_TERMS_LOCKED_ERROR, PLAN_FIXED_ERROR } from "@/server/forms/work-order";
 import {
   FEASIBILITY_LOCKED_ERROR,
+  SITE_SURVEY_LOCKED_ERROR,
   FEASIBILITY_REQUIRED_ERROR,
 } from "@/lib/domain/work-order-feasibility";
 import {
@@ -137,6 +138,10 @@ function pendingOrder(overrides: Partial<WorkOrder> = {}): WorkOrder {
     plant_capacity: "5kW",
     status: "pending",
     project: null,
+    // A solar order is approved with both dates; the tests that exercise the
+    // gate clear them.
+    site_survey_on: "2025-01-20",
+    feasibility_date: FEASIBILITY,
     ...overrides,
   } as WorkOrder;
 }
@@ -144,7 +149,7 @@ function pendingOrder(overrides: Partial<WorkOrder> = {}): WorkOrder {
 function liveProject(overrides: Record<string, unknown> = {}) {
   return {
     id: "proj-1",
-    current_stage: "site_feasibility_survey" as const,
+    current_stage: "kseb_portal_registration" as const,
     is_completed: false,
     cancellation: null,
     ...overrides,
@@ -569,8 +574,10 @@ describe("updateWorkOrder", () => {
           plant_capacity: "Inverter + panel",
           total_cost: 310000,
           advance_amount: 30000,
+          feasibility_date: null,
+          site_survey_on: null,
           project: liveProject(),
-        }),
+        } as Partial<WorkOrder>),
       );
       const { total_cost: _t, advance_amount: _a, plan_type: _p, ...details } = CUSTOM_BODY;
       void _t;
@@ -1363,6 +1370,85 @@ describe("the KSEB feasibility date", () => {
       );
     });
 
+    describe("the site survey date", () => {
+      it("a coordinator may set or correct it while the order is pending", async () => {
+        vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+        workOrders.byId.mockResolvedValue(pendingOrder({ site_survey_on: null } as Partial<WorkOrder>));
+        await expect(
+          updateWorkOrder(form({ ...BODY, id: "wo-1", site_survey_on: "2025-01-22" })),
+        ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+        expect(workOrders.update).toHaveBeenCalledWith(
+          "wo-1",
+          expect.objectContaining({ site_survey_on: "2025-01-22" }),
+        );
+      });
+
+      it("is optional while pending: blank saves as not recorded", async () => {
+        vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+        workOrders.byId.mockResolvedValue(pendingOrder());
+        await expect(
+          updateWorkOrder(form({ ...BODY, id: "wo-1", site_survey_on: "" })),
+        ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+        expect(workOrders.update).toHaveBeenCalledWith(
+          "wo-1",
+          expect.objectContaining({ site_survey_on: null }),
+        );
+      });
+
+      it.each(["2999-01-01", "22/01/2025", "nope"])("refuses %s", async (value) => {
+        vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+        workOrders.byId.mockResolvedValue(pendingOrder());
+        await expect(
+          updateWorkOrder(form({ ...BODY, id: "wo-1", site_survey_on: value })),
+        ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\/edit\?error=/);
+        expect(workOrders.update).not.toHaveBeenCalled();
+      });
+
+      it.each(["approved", "rejected"] as const)(
+        "a coordinator cannot change it once the order is %s — the office does",
+        async (status) => {
+          vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+          workOrders.byId.mockResolvedValue(
+            approved(status === "rejected" ? { status, project: null } : {}),
+          );
+          await expect(
+            updateWorkOrder(form({ ...DETAILS_ONLY, id: "wo-1", site_survey_on: "2025-02-03" })),
+          ).rejects.toThrow(
+            `REDIRECT:/work-orders/wo-1/edit?error=${encodeURIComponent(SITE_SURVEY_LOCKED_ERROR)}`,
+          );
+          expect(workOrders.update).not.toHaveBeenCalled();
+
+          vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
+          workOrders.byId.mockResolvedValue(
+            approved(status === "rejected" ? { status, project: null } : {}),
+          );
+          await expect(
+            updateWorkOrder(form({ ...BODY, id: "wo-1", site_survey_on: "2025-02-03" })),
+          ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+          expect(workOrders.update).toHaveBeenCalledWith(
+            "wo-1",
+            expect.objectContaining({ site_survey_on: "2025-02-03" }),
+          );
+        },
+      );
+
+      it("a custom plan has none: the field is dropped", async () => {
+        vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+        workOrders.byId.mockResolvedValue(
+          pendingOrder({ plan_type: "custom", feasibility_date: null, site_survey_on: null } as Partial<WorkOrder>),
+        );
+        await expect(
+          updateWorkOrder(
+            form({ ...BODY, plan_type: "custom", plant_capacity: "Inverter + panel", feasibility_date: "", id: "wo-1", site_survey_on: "2025-01-22" }),
+          ),
+        ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+        expect(workOrders.update).toHaveBeenCalledWith(
+          "wo-1",
+          expect.objectContaining({ site_survey_on: null }),
+        );
+      });
+    });
+
     it.each(["approved", "rejected"] as const)(
       "a coordinator is asked to go to the office to change it once the order is %s",
       async (status) => {
@@ -1465,31 +1551,39 @@ describe("the KSEB feasibility date", () => {
       vi.mocked(requireAdmin).mockResolvedValue(ADMIN);
     });
 
-    it("says the feasibility steps are done when the project starts at material dispatch", async () => {
+    it("says only that the project was created: no step is marked done by the approval", async () => {
       workOrders.byId
-        .mockResolvedValueOnce(pendingOrder({ feasibility_date: FEASIBILITY } as Partial<WorkOrder>))
-        .mockResolvedValueOnce(
-          approved({ project: liveProject({ current_stage: "material_dispatch" }) }),
-        );
+        .mockResolvedValueOnce(pendingOrder())
+        .mockResolvedValueOnce(approved({ project: liveProject() }));
       const flash = flashOf(await approveWorkOrder(form({ id: "wo-1" })).catch((e) => e));
-      expect(flash).toMatch(/^Work order approved — project created\. /);
-      expect(flash).toMatch(/survey, KSEB registration and feasibility steps are marked done/);
-      expect(flash).toContain("material dispatch");
+      expect(flash).toBe("Work order approved — project created.");
     });
 
-    it("says only that the project was created without a date, or for a custom plan", async () => {
-      for (const order of [
-        pendingOrder({ feasibility_date: null } as Partial<WorkOrder>),
-        pendingOrder({ plan_type: "custom", feasibility_date: null } as Partial<WorkOrder>),
-      ]) {
-        workOrders.byId
-          .mockResolvedValueOnce(order)
-          .mockResolvedValueOnce(
-            approved({ feasibility_date: null, project: liveProject() }),
-          );
-        const flash = flashOf(await approveWorkOrder(form({ id: "wo-1" })).catch((e) => e));
-        expect(flash).toBe("Work order approved — project created.");
-      }
+    it("a custom plan is approved without either date", async () => {
+      workOrders.byId
+        .mockResolvedValueOnce(
+          pendingOrder({ plan_type: "custom", feasibility_date: null, site_survey_on: null } as Partial<WorkOrder>),
+        )
+        .mockResolvedValueOnce(approved({ feasibility_date: null, project: liveProject() }));
+      const flash = flashOf(await approveWorkOrder(form({ id: "wo-1" })).catch((e) => e));
+      expect(flash).toBe("Work order approved — project created.");
+      expect(projects.createForWorkOrder).toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ site_survey_on: null }, "Record the site survey date before approving this work order."],
+      [{ feasibility_date: null }, "Record the KSEB feasibility date before approving this work order."],
+      [
+        { site_survey_on: null, feasibility_date: null },
+        "Record the site survey date and the KSEB feasibility date before approving this work order.",
+      ],
+    ])("a solar order missing a date (%j) is not approved", async (missing, message) => {
+      workOrders.byId.mockResolvedValue(pendingOrder(missing as Partial<WorkOrder>));
+      const error = await approveWorkOrder(form({ id: "wo-1" })).catch((e) => e);
+      expect(String(error.message)).toBe(`REDIRECT:/work-orders/wo-1?error=${encodeURIComponent(message)}`);
+      expect(workOrders.setStatus).not.toHaveBeenCalled();
+      expect(projects.createForWorkOrder).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
     });
 
     it("claims nothing on a repeated press", async () => {

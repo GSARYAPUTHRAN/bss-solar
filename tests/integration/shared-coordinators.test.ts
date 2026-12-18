@@ -214,7 +214,7 @@ describe("what a member can read", () => {
     work_orders_list: 1,
     projects: 1,
     projects_list: 1,
-    project_milestones: 9,
+    project_milestones: 8,
     payments: 1,
     service_tickets: 1,
     work_order_coordinators: 2,

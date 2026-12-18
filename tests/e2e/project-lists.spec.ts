@@ -349,7 +349,7 @@ test("the board has a lane for custom plans and keeps closed projects off the de
 
   await test.step("active projects sit in their stage, custom plans in their own lane", async () => {
     await expect(
-      admin.getByRole("region", { name: "Site Feasibility Survey" }).getByText(LIVE),
+      admin.getByRole("region", { name: "KSEB Portal Registration / PM Surya Ghar" }).getByText(LIVE),
     ).toBeVisible();
     const custom = admin.getByRole("region", { name: "Custom plans" });
     await expect(custom.getByText(CUSTOM)).toBeVisible();
@@ -361,7 +361,7 @@ test("the board has a lane for custom plans and keeps closed projects off the de
     // The custom lane comes before stage 1.
     const customBox = await custom.boundingBox();
     const firstStageBox = await admin
-      .getByRole("region", { name: "Site Feasibility Survey" })
+      .getByRole("region", { name: "KSEB Portal Registration / PM Surya Ghar" })
       .boundingBox();
     expect(customBox).not.toBeNull();
     expect(firstStageBox).not.toBeNull();
@@ -439,7 +439,7 @@ test("Back from a project returns to the board or list it came from, filters and
   await test.step("the Board tab reads the board once", async () => {
     reads.length = 0;
     await admin.getByRole("tab", { name: "Board" }).click();
-    await expect(admin.getByRole("region", { name: "Site Feasibility Survey" })).toBeVisible();
+    await expect(admin.getByRole("region", { name: "KSEB Portal Registration / PM Surya Ghar" })).toBeVisible();
     // Leaving the list clears its filters: the board opens on active projects.
     await expect(admin.getByText(LIVE, { exact: true })).toBeVisible();
     expect(reads).toHaveLength(1);

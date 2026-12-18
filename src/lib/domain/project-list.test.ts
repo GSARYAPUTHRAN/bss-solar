@@ -741,10 +741,10 @@ describe("listRowProgress", () => {
     });
   });
 
-  it("falls back to the nine standard stages when the count is missing", () => {
+  it("falls back to the eight standard stages when the count is missing", () => {
     expect(listRowProgress({ milestones_done: 0, milestones_total: 0 })).toEqual({
       done: 0,
-      total: 9,
+      total: 8,
       pct: 0,
     });
   });

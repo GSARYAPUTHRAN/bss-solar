@@ -168,7 +168,7 @@ describe("ProjectsBoard — custom plans", () => {
 
     const lanes = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
     expect(lanes[0]).toBe("Custom plans");
-    expect(lanes[1]).toBe("Site Feasibility Survey");
+    expect(lanes[1]).toBe("KSEB Portal Registration / PM Surya Ghar");
   });
 
   it("does not also put a custom plan in the stage it is stored at", () => {
@@ -455,7 +455,7 @@ describe("ProjectsBoard — long lanes", () => {
       projectListRow({
         id: `lane-${overrides.plan_type ?? "solar"}-${i + 1}`,
         client_name: `Client ${i + 1}`,
-        current_stage: "site_feasibility_survey",
+        current_stage: "kseb_portal_registration",
         ...overrides,
       }),
     );
@@ -466,8 +466,8 @@ describe("ProjectsBoard — long lanes", () => {
 
   it(`draws the first ${BOARD_LANE_CAP} cards of a longer lane, and offers the rest`, async () => {
     renderBoard(lane(30));
-    const survey = lane_("Site Feasibility Survey");
-    expect(cardsIn("Site Feasibility Survey")).toHaveLength(BOARD_LANE_CAP);
+    const survey = lane_("KSEB Portal Registration / PM Surya Ghar");
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(BOARD_LANE_CAP);
     // The newest come first; the count is the whole lane's.
     expect(within(survey).getByText("Client 1")).toBeInTheDocument();
     expect(within(survey).queryByText("Client 26")).toBeNull();
@@ -475,7 +475,7 @@ describe("ProjectsBoard — long lanes", () => {
     expect(screen.getByText("30 projects")).toBeInTheDocument();
 
     const more = within(survey).getByRole("button", {
-      name: "Show all 30 in Site Feasibility Survey",
+      name: "Show all 30 in KSEB Portal Registration / PM Surya Ghar",
     });
     expect(more).toHaveTextContent("Show all 30");
     // A phone-sized tap target (44 px), and never under 40 px on a wider screen.
@@ -483,7 +483,7 @@ describe("ProjectsBoard — long lanes", () => {
     expect(more.className).toMatch(/\bsm:h-10\b/);
 
     await userEvent.setup().click(more);
-    expect(cardsIn("Site Feasibility Survey")).toHaveLength(30);
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(30);
     expect(within(survey).getByText("Client 30")).toBeInTheDocument();
     expect(within(survey).queryByRole("button", { name: /show all/i })).toBeNull();
   });
@@ -491,18 +491,18 @@ describe("ProjectsBoard — long lanes", () => {
   it("can be opened from the keyboard", async () => {
     renderBoard(lane(26));
     const user = userEvent.setup();
-    within(lane_("Site Feasibility Survey"))
+    within(lane_("KSEB Portal Registration / PM Surya Ghar"))
       .getByRole("button", { name: /show all 26/i })
       .focus();
     await user.keyboard("{Enter}");
-    expect(cardsIn("Site Feasibility Survey")).toHaveLength(26);
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(26);
     // Focus moves on to the first card it brought in, not back to the page.
-    expect(cardsIn("Site Feasibility Survey")[BOARD_LANE_CAP]).toHaveFocus();
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")[BOARD_LANE_CAP]).toHaveFocus();
   });
 
   it(`draws a lane of ${BOARD_LANE_CAP} whole, with nothing to show`, () => {
     renderBoard(lane(BOARD_LANE_CAP));
-    expect(cardsIn("Site Feasibility Survey")).toHaveLength(BOARD_LANE_CAP);
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(BOARD_LANE_CAP);
     expect(screen.queryByRole("button", { name: /show all/i })).toBeNull();
   });
 
@@ -527,18 +527,18 @@ describe("ProjectsBoard — long lanes", () => {
     renderBoard([...lane(28), projectListRow({ id: "x", client_name: "Someone Else" })]);
     await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search projects" }), "client");
     expect(screen.getByText("28 matches across all statuses")).toBeInTheDocument();
-    expect(cardsIn("Site Feasibility Survey")).toHaveLength(BOARD_LANE_CAP);
-    expect(screen.getByRole("button", { name: "Show all 28 in Site Feasibility Survey" })).toBeVisible();
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(BOARD_LANE_CAP);
+    expect(screen.getByRole("button", { name: "Show all 28 in KSEB Portal Registration / PM Surya Ghar" })).toBeVisible();
   });
 
   it("closes an opened lane again when the filters change", async () => {
     renderBoard(lane(30));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /show all 30/i }));
-    expect(cardsIn("Site Feasibility Survey")).toHaveLength(30);
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(30);
 
     await pickStatus("All projects");
-    expect(cardsIn("Site Feasibility Survey")).toHaveLength(BOARD_LANE_CAP);
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(BOARD_LANE_CAP);
     expect(screen.getByRole("button", { name: /show all 30/i })).toBeVisible();
   });
 
@@ -552,8 +552,8 @@ describe("ProjectsBoard — long lanes", () => {
     ]);
     await userEvent
       .setup()
-      .click(screen.getByRole("button", { name: "Show all 30 in Site Feasibility Survey" }));
-    expect(cardsIn("Site Feasibility Survey")).toHaveLength(30);
+      .click(screen.getByRole("button", { name: "Show all 30 in KSEB Portal Registration / PM Surya Ghar" }));
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(30);
     expect(cardsIn("Panel Installation")).toHaveLength(BOARD_LANE_CAP);
   });
 });

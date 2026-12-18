@@ -143,7 +143,7 @@ describe("IMPORT_TEMPLATE — once the examples are renamed", () => {
 
   it("ships a fresh project that names its coordinator by e-mail", () => {
     const fresh = rows[2];
-    expect(fresh.current_stage).toBe("site_feasibility_survey");
+    expect(fresh.current_stage).toBe("kseb_portal_registration");
     expect(fresh.payments).toEqual([]);
     expect(fresh.coordinator_ids).toEqual([RAHUL.id]);
   });

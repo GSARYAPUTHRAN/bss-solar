@@ -50,6 +50,7 @@ const ROW: ImportRow = {
   is_completed: false,
   commissioned_on: null,
   feasibility_date: null,
+  site_survey_on: null,
   incentives: [],
   cancellation: null,
   cancelled_on: null,
@@ -356,7 +357,7 @@ describe("summarizeImport", () => {
       [5, "failed"],
     ]);
     expect(state.results[0].message).toBe(
-      "Imported at Site Feasibility Survey · Rahul Menon",
+      "Imported at KSEB Portal Registration / PM Surya Ghar · Rahul Menon",
     );
     expect(state.results[1].message).toMatch(/plant_capacity is required/);
     expect(state.results[2].message).toMatch(/already exists/);
@@ -379,8 +380,8 @@ describe("summarizeImport", () => {
       ),
     );
     expect(state.results.map((r) => r.message)).toEqual([
-      "Imported at Site Feasibility Survey · Rahul Menon & Priya Suresh",
-      "Imported at Site Feasibility Survey · Priya Suresh (default coordinator)",
+      "Imported at KSEB Portal Registration / PM Surya Ghar · Rahul Menon & Priya Suresh",
+      "Imported at KSEB Portal Registration / PM Surya Ghar · Priya Suresh (default coordinator)",
     ]);
   });
 
@@ -544,10 +545,10 @@ describe("checkedState", () => {
       [5, "ready"],
     ]);
     expect(state.results[0].message).toBe(
-      "Ready · At Site Feasibility Survey · Rahul Menon",
+      "Ready · At KSEB Portal Registration / PM Surya Ghar · Rahul Menon",
     );
     expect(state.results[3].message).toBe(
-      "Ready · At Site Feasibility Survey · Rahul Menon & Priya Suresh",
+      "Ready · At KSEB Portal Registration / PM Surya Ghar · Rahul Menon & Priya Suresh",
     );
     expect(state.results[2].message).toMatch(/^coordinator "Abhijit" is not a coordinator or office account/);
   });

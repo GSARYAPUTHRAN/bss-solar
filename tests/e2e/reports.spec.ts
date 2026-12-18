@@ -178,9 +178,14 @@ test("still to collect adds up, and its tiles open exactly the rows counted", as
   expect([...csv.bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
   const lines = csv.text.replace(/^\uFEFF/, "").split("\n");
   expect(lines[0]).toBe(
-    "as_of,section,name,coordinators,projects,commissioned_due_now,in_progress,total,last_payment_on",
+    "as_of,section,name,coordinators,projects,commissioned_due_now,in_progress,total,last_payment_on,contract_value,received",
   );
   expect(lines[1]).toContain(",summary,Still to collect,");
+  // The by-stage table: the eight steps and Commissioned, then its total.
+  const byStage = lines.filter((l) => l.includes(",by_stage,"));
+  expect(byStage).toHaveLength(9);
+  expect(byStage[5]).toContain("Meter Installation");
+  expect(lines.some((l) => l.includes(",by_stage_total,"))).toBe(true);
 });
 
 test("choosing a month navigates to it, and a bad month falls back to now", async ({ page }) => {

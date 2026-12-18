@@ -414,7 +414,7 @@ describe("normalizeStage", () => {
     expect(normalizeStage("Plant Commissioning")).toBe("plant_commissioning");
   });
   it("still defaults blank to the first stage for the callers that rely on it", () => {
-    expect(normalizeStage("")).toBe("site_feasibility_survey");
+    expect(normalizeStage("")).toBe("kseb_portal_registration");
   });
   it("returns null for an unknown stage", () => {
     expect(normalizeStage("nonsense")).toBeNull();

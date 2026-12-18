@@ -33,6 +33,12 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * 20261219120100 redefines dashboard_metrics() (one pass over projects_list),
  * so every chain through 20261217120200, which drops and recreates it, ends
  * with it.
+ *
+ * 20261220120100 (milestone dates, the meter step, the survey on the work
+ * order) redefines guard_work_order_update, create_project_on_approval,
+ * seed_project_milestones and import_projects, so every chain that replays an
+ * older definition of one of them ends with it (its data steps are
+ * idempotent: see tests/integration/milestone-dates-and-steps.test.ts).
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -137,7 +143,7 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
  * and of the ones before.
  */
 const AFTER_TEAM_FEEDBACK_VIEWS =
-  "20261217130000+20261218120000+20261218120100+20261218120200+20261219120100";
+  "20261217130000+20261218120000+20261218120100+20261218120200+20261219120100+20261220120100";
 
 describe.each([
   ["20261104120000", "the purposes migration"],
@@ -155,14 +161,16 @@ describe.each([
     "the team-feedback views migration, then the documents-before-tracking, multi-role, service and single-pass KPIs ones",
   ],
   [
-    "20261218120000+20261218120100+20261218120200",
-    "the multi-role migration, then the two service ones",
+    "20261218120000+20261218120100+20261218120200+20261220120100",
+    "the multi-role migration, then the two service ones and the milestone dates and steps one",
   ],
   ["20261218120100", "the service-only plants migration"],
   ["20261218120200", "the service views migration"],
   ["20261218120100+20261218120200", "the two service migrations"],
   ["20261219120000", "the ledger request ids migration"],
   ["20261219120100", "the single-pass KPIs migration"],
+  ["20261220120000", "the meter installation stage migration"],
+  ["20261220120100", "the milestone dates and steps migration"],
 ])("re-running %s", (prefixes, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({

@@ -17,7 +17,7 @@ test.describe.configure({ mode: "serial" });
 const PREFIX = `E2E Lane ${Date.now()}`;
 const COUNT = 27;
 const CAP = 25;
-const LANE = "Site Feasibility Survey";
+const LANE = "KSEB Portal Registration / PM Surya Ghar";
 const client = (i: number) => `${PREFIX} ${String(i).padStart(2, "0")}`;
 
 const CSV = [
@@ -89,13 +89,15 @@ test("a long lane shows 25 cards, Show all opens the rest, and Back returns to t
   await test.step("from the List tab, Back returns to the list", async () => {
     await admin.getByRole("tab", { name: "List" }).click();
     await expect(admin).toHaveURL(/view=list/);
-    const row = admin.getByRole("row").filter({ hasText: client(1) });
-    await row.click();
-    await expect(admin.getByRole("heading", { name: client(1) })).toBeVisible();
+    // The list is paged and sorted by days in stage: open whichever of this run's rows comes first.
+    const first = admin.getByRole("row").filter({ hasText: PREFIX }).first();
+    const opened = (await first.getByRole("cell").first().innerText()).trim();
+    await first.click();
+    await expect(admin.getByRole("heading", { name: opened })).toBeVisible();
     await admin.getByRole("link", { name: "Back" }).click();
     await expect(admin).toHaveURL(/\/projects\?.*view=list/);
     await expect(admin.getByRole("tab", { name: "List" })).toHaveAttribute("aria-selected", "true");
-    await expect(admin.getByRole("row").filter({ hasText: client(1) })).toBeVisible();
+    await expect(admin.getByRole("row").filter({ hasText: opened })).toBeVisible();
   });
   await admin.context().close();
 });

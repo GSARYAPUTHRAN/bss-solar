@@ -37,14 +37,16 @@ export function displayDate(isoDate: string): string {
  * The KSEB feasibility date a spec's new solar sale is logged with: since
  * 2026-12-17 the work order form requires it for a solar plant (KSEB allows 30
  * days from it, never renewed). Five days ago leaves 25 days on the clock, so
- * nothing the spec does next is "expiring". Approving such a sale starts its
- * project at Material Dispatch, with the survey, KSEB registration and
- * feasibility steps already done.
+ * nothing the spec does next is "expiring". Since 2026-12-20 a solar sale is
+ * approved only with its site survey date as well, so this helper fills that
+ * one too (two days before the feasibility date). Approving such a sale starts
+ * its project at KSEB Portal Registration with no step done.
  */
 export const DEFAULT_FEASIBILITY_DAYS_AGO = 5;
 
 /**
- * Fill the work order form's "KSEB feasibility date" (a solar sale needs one):
+ * Fill the work order form's "KSEB feasibility date" (a solar sale needs one)
+ * and, when the form shows it, its "Site survey date" (needed to approve):
  * a number of days before today, or a fixed ISO date (YYYY-MM-DD) — a spec that
  * asserts on the date later passes the one it worked out once, so a run across
  * midnight IST does not log one date and expect another.
@@ -55,4 +57,8 @@ export async function fillFeasibilityDate(
 ): Promise<void> {
   const date = typeof daysAgoOrDate === "string" ? daysAgoOrDate : istDaysAgo(daysAgoOrDate);
   await page.getByLabel(/kseb feasibility date/i).fill(date);
+  const survey = page.getByLabel(/site survey date/i);
+  if ((await survey.count()) > 0 && (await survey.isEnabled())) {
+    await survey.fill(typeof daysAgoOrDate === "string" ? daysAgoOrDate : istDaysAgo(daysAgoOrDate + 2));
+  }
 }

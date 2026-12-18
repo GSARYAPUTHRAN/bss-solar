@@ -12,8 +12,8 @@ import { addDays } from "@/lib/domain/dates";
  *   - a coordinator may add a missing one at any time, but only the office
  *     changes one once the sale is approved or rejected, and a date a
  *     coordinator gives is never in the future;
- *   - a sale approved with its feasibility starts at material dispatch, the
- *     three steps before it completed on the feasibility day;
+ *   - a solar sale is approved only with its feasibility date AND its site
+ *     survey date (20261220120100); approval no longer completes any step;
  *   - the list views and the KPIs give the previous build's columns their
  *     no-renewal meanings, and add the expired flag.
  */
@@ -26,11 +26,16 @@ afterEach(() => fx.cleanup());
 const RAHUL = USERS.rahul.id;
 
 /** A pending solar sale of Rahul's (his membership is added by trigger). */
-async function pendingSale(name: string, values: { feasibility_date?: string | null } = {}) {
+async function pendingSale(
+  name: string,
+  values: { feasibility_date?: string | null; site_survey_on?: string | null } = {},
+) {
   return fx.workOrder({
     client_name: `${name} ${RUN}`,
     coordinator_id: RAHUL,
     status: "pending",
+    // Approvable by default; the gate tests clear it.
+    site_survey_on: "2026-12-01",
     ...values,
   });
 }
@@ -296,47 +301,86 @@ describe("a coordinator and the feasibility date", () => {
   });
 });
 
-describe("approving a sale that has its feasibility", () => {
-  const EARLY = ["site_feasibility_survey", "kseb_portal_registration", "kseb_feasibility_clearance"];
-
+describe("approving a solar sale — both dates first", () => {
   async function milestones(projectId: string) {
     return must(
       await svc
         .from("project_milestones")
-        .select("stage, status, completed_at")
+        .select("stage, status, completed_at, completed_on")
         .eq("project_id", projectId)
         .order("sort_order"),
       "milestones",
     );
   }
 
-  it("completes the three steps before it, on the feasibility day, and starts at material dispatch", async () => {
-    const id = await pendingSale("Auto Complete", { feasibility_date: "2026-12-05" });
+  async function tryApprove(id: string) {
+    return svc.from("work_orders").update({ status: "approved" }).eq("id", id).select("id");
+  }
+
+  it("creates the project at portal registration with all eight steps still to do", async () => {
+    const id = await pendingSale("Both Dates", { feasibility_date: "2026-12-05" });
     const project = await approve(id);
-    expect(project.current_stage).toBe("material_dispatch");
+    expect(project.current_stage).toBe("kseb_portal_registration");
     expect(Date.now() - Date.parse(project.stage_entered_at)).toBeLessThan(10 * 60_000);
 
     const rows = await milestones(project.id);
-    expect(rows).toHaveLength(9);
+    expect(rows.map((r) => r.stage)).toEqual([
+      "kseb_portal_registration",
+      "material_dispatch",
+      "structure_fabrication",
+      "panel_installation",
+      "wcr_submitted",
+      "meter_installation",
+      "kseb_inspection_meter",
+      "plant_commissioning",
+    ]);
     for (const row of rows) {
-      if (EARLY.includes(row.stage)) {
-        expect(row.status, row.stage).toBe("completed");
-        // 00:00 in Kerala on the feasibility day.
-        expect(Date.parse(row.completed_at!), row.stage).toBe(
-          Date.parse("2026-12-05T00:00:00+05:30"),
-        );
-      } else {
-        expect(row.status, row.stage).toBe("pending");
-        expect(row.completed_at, row.stage).toBeNull();
-      }
+      expect(row.status, row.stage).toBe("pending");
+      expect(row.completed_at, row.stage).toBeNull();
+      expect(row.completed_on, row.stage).toBeNull();
     }
   });
 
-  it("changes nothing for a sale approved without one, or for a custom plan", async () => {
-    const plain = await approve(await pendingSale("No Date"));
-    expect(plain.current_stage).toBe("site_feasibility_survey");
-    expect((await milestones(plain.id)).every((m) => m.status === "pending")).toBe(true);
+  it.each([
+    [{ feasibility_date: "2026-12-05", site_survey_on: null }, "Record the site survey date before approving this work order"],
+    [{ feasibility_date: null, site_survey_on: "2026-12-01" }, "Record the KSEB feasibility date before approving this work order"],
+    [
+      { feasibility_date: null, site_survey_on: null },
+      "Record the site survey date and the KSEB feasibility date before approving this work order",
+    ],
+  ])("refuses a solar sale with %j — and nothing is created", async (dates, message) => {
+    const id = await pendingSale("Missing Date", dates);
+    const { error } = await tryApprove(id);
+    expect(error?.code).toBe("23514");
+    expect(error?.message).toBe(message);
+    expect(
+      must(await svc.from("work_orders").select("status").eq("id", id).single(), "order").status,
+    ).toBe("pending");
+    const projects = await svc.from("projects").select("id").eq("work_order_id", id);
+    expect(projects.data ?? []).toHaveLength(0);
+  });
 
+  it("refuses it for the office signed in as well, and lets them approve once both are there", async () => {
+    const id = await pendingSale("Office Approves", { feasibility_date: null, site_survey_on: null });
+    const admin = await signedInAs(USERS.admin);
+    const refused = await admin.from("work_orders").update({ status: "approved" }).eq("id", id).select("id");
+    expect(refused.error?.code).toBe("23514");
+
+    // The coordinator of the sale adds both while it is pending.
+    const rahul = await signedInAs(USERS.rahul);
+    must(
+      await rahul
+        .from("work_orders")
+        .update({ feasibility_date: "2026-12-05", site_survey_on: "2026-12-01" })
+        .eq("id", id)
+        .select("id"),
+      "coordinator adds both dates",
+    );
+    must(await admin.from("work_orders").update({ status: "approved" }).eq("id", id).select("id"), "approve");
+    expect((await projectOf(id)).feasibility_date).toBe("2026-12-05");
+  });
+
+  it("a custom plan needs neither", async () => {
     const custom = await fx.workOrder({
       client_name: `Custom Approve ${RUN}`,
       plan_type: "custom",
@@ -349,9 +393,12 @@ describe("approving a sale that has its feasibility", () => {
     expect((await milestones(project.id)).every((m) => m.status === "pending")).toBe(true);
   });
 
-  it("does it once: re-approving leaves the project alone", async () => {
-    const id = await pendingSale("Approve Twice", { feasibility_date: "2026-12-05" });
-    const first = await approve(id);
+  it("an INSERT as approved (import, seed, fixtures) is not gated; re-approving does nothing", async () => {
+    const id = await fx.workOrder({ client_name: `Insert Approved ${RUN}`, status: "approved" });
+    expect(id).toBeTruthy();
+
+    const sale = await pendingSale("Approve Twice", { feasibility_date: "2026-12-05" });
+    const first = await approve(sale);
     const admin = await signedInAs(USERS.admin);
     must(
       await admin
@@ -361,10 +408,108 @@ describe("approving a sale that has its feasibility", () => {
         .select("id"),
       "move on",
     );
-    must(await svc.from("work_orders").update({ status: "pending" }).eq("id", id).select("id"), "unapprove");
-    const again = await approve(id);
+    // Already approved: writing approved again is not a transition, so not gated even if a date is cleared.
+    must(
+      await svc.from("work_orders").update({ status: "approved", site_survey_on: null }).eq("id", sale).select("id"),
+      "re-write",
+    );
+    const again = await projectOf(sale);
     expect(again.id).toBe(first.id);
     expect(again.current_stage).toBe("structure_fabrication");
+  });
+
+  it("an approval by the app's older code is refused with the database's message, not a crash", async () => {
+    // The older build approves with a bare status update, never sending the dates.
+    const id = await pendingSale("Old Code", { feasibility_date: null, site_survey_on: null });
+    const admin = await signedInAs(USERS.admin);
+    const { error } = await admin.from("work_orders").update({ status: "approved" }).eq("id", id);
+    expect(error?.message).toMatch(/^Record the site survey date and the KSEB feasibility date/);
+  });
+});
+
+describe("a coordinator and the site survey date", () => {
+  const set = (client: Db, id: string, value: string | null) =>
+    client.from("work_orders").update({ site_survey_on: value }).eq("id", id).select("id");
+  const surveyOf = async (id: string) =>
+    must(await svc.from("work_orders").select("site_survey_on").eq("id", id).single(), "order")
+      .site_survey_on;
+
+  it("sets, changes and clears it freely while the sale is pending", async () => {
+    const id = await pendingSale("Survey Pending", { site_survey_on: null });
+    const rahul = await signedInAs(USERS.rahul);
+    for (const value of ["2026-12-01", "2026-12-02", null]) {
+      const { data, error } = await set(rahul, id, value);
+      expect(error, String(value)).toBeNull();
+      expect(data).toEqual([{ id }]);
+      expect(await surveyOf(id)).toBe(value);
+    }
+  });
+
+  it("is refused in the future, for everyone", async () => {
+    const tomorrow = addDays(await istToday(), 1);
+    const id = await pendingSale("Survey Future", { site_survey_on: null });
+    for (const client of [await signedInAs(USERS.rahul), await signedInAs(USERS.admin), svc]) {
+      const { error } = await set(client, id, tomorrow);
+      expect(error?.code).toBe("23514");
+      expect(error?.message).toBe("The site survey date cannot be in the future");
+    }
+    expect(await surveyOf(id)).toBeNull();
+    must(await set(svc, id, await istToday()), "today is fine");
+  });
+
+  it("is for solar plans only", async () => {
+    const custom = await svc.from("work_orders").insert({
+      coordinator_id: RAHUL,
+      client_name: `Custom Survey ${RUN}`,
+      plan_type: "custom",
+      plant_capacity: "Inverter + panel",
+      total_cost: 50000,
+      status: "pending",
+      site_survey_on: "2026-12-01",
+    });
+    expect(custom.error?.code).toBe("23514");
+    expect(custom.error?.message).toMatch(/work_orders_site_survey_solar_only/);
+  });
+
+  it("cannot be changed or cleared by a coordinator once approved or rejected — the office can", async () => {
+    const approved = await fx.approvedProject({
+      workOrder: { client_name: `Survey Locked ${RUN}`, site_survey_on: "2026-12-01" },
+    });
+    const rejected = await fx.workOrder({
+      client_name: `Survey Rejected ${RUN}`,
+      status: "rejected",
+      site_survey_on: "2026-12-01",
+    });
+    const rahul = await signedInAs(USERS.rahul);
+    for (const id of [approved.workOrderId, rejected]) {
+      for (const value of ["2026-12-02", null]) {
+        const { error } = await set(rahul, id, value);
+        expect(error?.code, `${id} -> ${value}`).toBe("42501");
+        expect(error?.message).toBe(
+          "Only the office can change the site survey date of an approved or rejected work order",
+        );
+      }
+      expect(await surveyOf(id)).toBe("2026-12-01");
+    }
+    // Other details stay the coordinator's.
+    const address = await rahul
+      .from("work_orders")
+      .update({ address: "Edited, survey untouched" })
+      .eq("id", approved.workOrderId)
+      .select("id");
+    expect(address.error).toBeNull();
+
+    const admin = await signedInAs(USERS.admin);
+    must(await set(admin, approved.workOrderId, "2026-12-03"), "office change");
+    expect(await surveyOf(approved.workOrderId)).toBe("2026-12-03");
+  });
+
+  it("a coordinator of another sale cannot touch it at all", async () => {
+    const id = await pendingSale("Survey Stranger", { site_survey_on: null });
+    const priya = await signedInAs(USERS.priya);
+    const { data } = await set(priya, id, "2026-12-01");
+    expect(data ?? []).toEqual([]);
+    expect(await surveyOf(id)).toBeNull();
   });
 });
 

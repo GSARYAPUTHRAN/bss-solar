@@ -45,6 +45,14 @@ const TO_COLLECT: ToCollect = {
     ],
     totals: { projects: 3, shared: 1, dueNow: 50000.5, inProgress: 300000, total: 350000.5 },
   },
+  byStage: {
+    rows: [
+      { key: "kseb_portal_registration", label: "KSEB Portal Registration / PM Surya Ghar", projects: 1, contractValue: 200000, received: 100000, toCollect: 100000 },
+      { key: "meter_installation", label: "Meter Installation", projects: 1, contractValue: 250000, received: 50000, toCollect: 200000 },
+      { key: "commissioned", label: "Commissioned", projects: 1, contractValue: 150000, received: 99999.5, toCollect: 50000.5 },
+    ],
+    totals: { projects: 3, contractValue: 600000, received: 249999.5, toCollect: 350000.5 },
+  },
   largest: [
     {
       workOrderId: "wo-1",
@@ -67,6 +75,19 @@ function renderSection(t: ToCollect = TO_COLLECT, isCurrentMonth = true) {
     />,
   );
 }
+
+describe("by-stage table", () => {
+  it("lists each stage with its projects, value, received and still to collect, and totals", () => {
+    renderSection();
+    const table = screen.getByTestId("to-collect-by-stage");
+    expect(screen.getByText(/Live projects by stage · as of/)).toBeInTheDocument();
+    const meter = within(table).getByTestId("by-stage-meter_installation");
+    expect(meter).toHaveTextContent("Meter Installation");
+    expect(meter).toHaveTextContent(formatCurrency(200000));
+    const total = within(table).getByTestId("by-stage-total");
+    expect(total).toHaveTextContent(formatCurrency(350000.5));
+  });
+});
 
 describe("StillToCollectSection", () => {
   it("says it is as of today, and for a past month that it is not as at its end", () => {
@@ -172,6 +193,10 @@ describe("StillToCollectSection", () => {
         totals: { projects: 0, shared: 0, dueNow: 0, inProgress: 0, total: 0 },
       },
       largest: [],
+      byStage: {
+        rows: [],
+        totals: { projects: 0, contractValue: 0, received: 0, toCollect: 0 },
+      },
     });
     expect(
       screen.getByText(/Nothing to collect: every live project is paid up/),

@@ -348,7 +348,7 @@ describe("BulkImportForm — a check's results", () => {
   it("puts each row's warning under its message", async () => {
     await checked("client_name,plant_capacity,total_cost,coordinator\nAnand Kumar,3kW,195000,Rahul");
     expect(screen.getByText(/order_date is blank — today \(.*\) will be used/i)).toBeVisible();
-    expect(screen.getByText(/^Ready · At Site Feasibility Survey · Rahul Menon$/)).toBeVisible();
+    expect(screen.getByText(/^Ready · At KSEB Portal Registration \/ PM Surya Ghar · Rahul Menon$/)).toBeVisible();
   });
 
   it("says how the dates were read, apart from the warnings, when the sheet wrote them day first", async () => {
@@ -442,7 +442,7 @@ describe("BulkImportForm — an import's results", () => {
       "0 skipped",
       "2 failed",
     ]);
-    expect(screen.getByText("Imported at Site Feasibility Survey · Rahul Menon")).toBeVisible();
+    expect(screen.getByText("Imported at KSEB Portal Registration / PM Surya Ghar · Rahul Menon")).toBeVisible();
     expect(screen.queryByText(/nothing has been written/i)).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: /coordinator matches/i })).toBeVisible();
   });

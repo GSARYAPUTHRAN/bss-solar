@@ -6,11 +6,19 @@ vi.mock("@/server/cron/feasibility", () => ({
   cronDeliverer: vi.fn(() => vi.fn()),
 }));
 
+vi.mock("@/server/cron/meter", () => ({
+  runMeterReminders: vi.fn(),
+  loadMeterWaiting: vi.fn(),
+}));
+
 import { NextRequest } from "next/server";
 import { GET } from "./route";
 import { runFeasibilityAlerts } from "@/server/cron/feasibility";
+import { runMeterReminders } from "@/server/cron/meter";
 
 const run = vi.mocked(runFeasibilityAlerts);
+const runMeter = vi.mocked(runMeterReminders);
+const METER = { date: "2026-10-10", waiting: 1, events: 1, delivered: 1, failed: 0, inserted: 2, pushed: 1 };
 const SECRET = "cron-test-secret";
 
 function call(authorization?: string) {
@@ -52,10 +60,11 @@ describe("GET /api/cron/daily", () => {
 
   it("runs the feasibility alerts and returns the report", async () => {
     run.mockResolvedValue(REPORT);
+    runMeter.mockResolvedValue(METER);
     const res = await call(`Bearer ${SECRET}`);
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.json()).toEqual({ ok: true, feasibility: REPORT });
+    expect(await res.json()).toEqual({ ok: true, feasibility: REPORT, meter: METER });
     expect(run).toHaveBeenCalledWith(
       expect.objectContaining({ today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }),
     );
@@ -64,9 +73,25 @@ describe("GET /api/cron/daily", () => {
   it("returns 500 without leaking internals when the job fails", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     run.mockRejectedValue(new Error("SUPABASE_SERVICE_ROLE_KEY is required"));
+    runMeter.mockResolvedValue(METER);
     const res = await call(`Bearer ${SECRET}`);
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toContain("SERVICE_ROLE");
+    error.mockRestore();
+  });
+
+  it("a failing feasibility job does not cost the meter reminders their run, and vice versa", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    run.mockRejectedValue(new Error("boom"));
+    runMeter.mockResolvedValue(METER);
+    expect((await call(`Bearer ${SECRET}`)).status).toBe(500);
+    expect(runMeter).toHaveBeenCalledTimes(1);
+
+    vi.clearAllMocks();
+    run.mockResolvedValue(REPORT);
+    runMeter.mockRejectedValue(new Error("boom"));
+    expect((await call(`Bearer ${SECRET}`)).status).toBe(500);
+    expect(run).toHaveBeenCalledTimes(1);
     error.mockRestore();
   });
 });

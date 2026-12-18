@@ -117,7 +117,7 @@ describe("the stage clock", () => {
     must(
       await admin
         .from("projects")
-        .update({ current_stage: "site_feasibility_survey" })
+        .update({ current_stage: "kseb_portal_registration" })
         .eq("id", projectId)
         .select("id"),
       "same stage",
@@ -129,7 +129,7 @@ describe("the stage clock", () => {
     must(
       await admin
         .from("projects")
-        .update({ current_stage: "kseb_portal_registration" })
+        .update({ current_stage: "material_dispatch" })
         .eq("id", projectId)
         .select("id"),
       "next stage",
@@ -232,7 +232,7 @@ describe("the stage clock", () => {
       order_date: "2026-03-10",
       coordinator_ids: [USERS.rahul.id],
       consumer_number: `STG-${RUN}-${n}`,
-      current_stage: "site_feasibility_survey",
+      current_stage: "kseb_portal_registration",
       is_completed: false,
       incentives: [],
       payments: [],
@@ -295,13 +295,13 @@ describe("the stage clock", () => {
         `update public.project_milestones
             set status = 'completed',
                 completed_at = '2026-02-01T00:00:00Z'::timestamptz + sort_order * interval '1 day'
-          where project_id = $1 and sort_order < 4`,
+          where project_id = $1 and sort_order < 3`,
         [id],
       );
-      // Material dispatch (sort 4) after the steps completed on 2, 3 and 4 Feb.
+      // Structure fabrication (sort 3) after the steps completed on 2 and 3 Feb.
       const { rows: moved } = await db.query<{ same: boolean }>(
-        `update public.projects set current_stage = 'material_dispatch' where id = $1
-         returning stage_entered_at = '2026-02-04T00:00:00Z' as same`,
+        `update public.projects set current_stage = 'structure_fabrication' where id = $1
+         returning stage_entered_at = '2026-02-03T00:00:00Z' as same`,
         [id],
       );
       expect(moved).toEqual([{ same: true }]);
@@ -411,17 +411,17 @@ describe("commissioning a solar plant", () => {
     // The previous build: every step but the last done, then the last one.
     const bare = await fx.approvedProject({ workOrder: { client_name: `Last Step Bare ${RUN}` } });
     const all = await steps(bare.projectId);
-    must(await complete(all.slice(0, -1).map((s) => s.id)), "the first eight");
-    const last = await complete([all[8].id]);
+    must(await complete(all.slice(0, -1).map((s) => s.id)), "the first seven");
+    const last = await complete([all[7].id]);
     expect(last.error?.code).toBe("23514");
     expect(last.error?.message).toBe(MESSAGE);
-    expect((await steps(bare.projectId))[8].status).toBe("pending");
+    expect((await steps(bare.projectId))[7].status).toBe("pending");
     expect((await stored(bare.projectId)).is_completed).toBe(false);
 
-    // All nine in one statement: refused whole.
+    // All eight in one statement: refused whole.
     const atOnce = await fx.approvedProject({ workOrder: { client_name: `Last Step Once ${RUN}` } });
-    const nine = await steps(atOnce.projectId);
-    const once = await complete(nine.map((s) => s.id));
+    const eight = await steps(atOnce.projectId);
+    const once = await complete(eight.map((s) => s.id));
     expect(once.error?.code).toBe("23514");
     expect((await steps(atOnce.projectId)).every((s) => s.status === "pending")).toBe(true);
 
@@ -430,7 +430,7 @@ describe("commissioning a solar plant", () => {
       workOrder: { client_name: `Last Step Early ${RUN}` },
     });
     const early = await steps(outOfOrder.projectId);
-    must(await complete([early[8].id]), "the last step while others are open");
+    must(await complete([early[7].id]), "the last step while others are open");
 
     // With both brands on record (the app records them first): the step, then
     // the project, both go through.
@@ -499,7 +499,7 @@ describe("commissioning a solar plant", () => {
         "update public.project_milestones set status = 'completed' where project_id = $1 returning id",
         [rows[0].id],
       );
-      expect(steps).toHaveLength(9);
+      expect(steps).toHaveLength(8);
       const { rows: done } = await db.query(
         "update public.projects set is_completed = true, current_stage = 'plant_commissioning' where id = $1 returning id",
         [rows[0].id],
