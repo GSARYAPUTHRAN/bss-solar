@@ -21,6 +21,7 @@ import {
   isFeasibilityFilter,
   isIncentiveFilter,
   isPlanFilter,
+  isProjectPaymentFilter,
   isProjectSortColumn,
   isProjectStatusFilter,
   type ProjectBoardRow,
@@ -396,14 +397,23 @@ export const projectsRepository = {
    *
    * The filters mirror the row predicates in lib/domain/project-list.ts
    * (matchesProjectStatus, matchesFeasibilityFilter, matchesCoordinator,
-   * matchesSaleIncentiveFilter), which the board and client-mode tables apply to
+   * matchesSaleIncentiveFilter, matchesProjectPayment), which the board and client-mode tables apply to
    * the same rows; projects.repository.test.ts pins the two together.
    */
   async page(params: PageParams): Promise<PageResult<ProjectListRow>> {
     const supabase = await createClient();
     const [from, to] = rangeFor(params.page, params.pageSize);
-    const { status, stage, coordinator, financing, feasibility, incentive, plan, documents } =
-      params.filters;
+    const {
+      status,
+      stage,
+      coordinator,
+      financing,
+      feasibility,
+      incentive,
+      plan,
+      documents,
+      payment,
+    } = params.filters;
     // A person from the URL: anything that is not a uuid would only make
     // Postgres reject the whole query.
     const [coordinatorId] = normalizeCoordinatorIds([coordinator]);
@@ -481,6 +491,16 @@ export const projectsRepository = {
       // handed over yet — on a day or before the app tracked handovers (the
       // view works it out).
       if (isDocumentsFilter(documents)) query = query.eq("documents_pending", true);
+
+      // The contract balance at any stage, as the work-orders list has it: money
+      // still to collect is a live project's balance above zero (the report's
+      // "Still to collect" counts exactly these); paid in full is nothing left.
+      if (isProjectPaymentFilter(payment)) {
+        query =
+          payment === "pending"
+            ? query.gt("balance_due", 0).is("cancellation", null)
+            : query.lte("balance_due", 0);
+      }
 
       // The incentive columns are the caller's own (RLS): the office sees every
       // coordinator's, so it may narrow to one person; a coordinator only ever

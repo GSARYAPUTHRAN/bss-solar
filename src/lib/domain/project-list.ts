@@ -5,7 +5,7 @@ import {
   classifyFeasibility,
   type FeasibilityStatus,
 } from "./kseb";
-import type { PaymentSource } from "./payment";
+import { paymentSummary, type PaymentSource } from "./payment";
 import { PLAN_TYPES } from "./plan";
 import { TONES, type StatusRegistry } from "./status";
 import { selectColumns } from "@/lib/supabase/select";
@@ -100,6 +100,21 @@ export type IncentiveFilter = (typeof INCENTIVE_FILTERS)[number];
 export const DOCUMENTS_FILTERS = ["pending"] as const;
 export type DocumentsFilter = (typeof DOCUMENTS_FILTERS)[number];
 
+/**
+ * The project's contract balance, as the work-orders list words it:
+ * `pending` ("Balance outstanding"): a live project (not cancelled or
+ * refunded) with a balance due above zero, at any stage — exactly the projects
+ * the monthly report's "Still to collect" counts; `settled` ("Paid in full"):
+ * nothing left to collect (an overpaid project included).
+ */
+export const PROJECT_PAYMENT_FILTERS = ["pending", "settled"] as const;
+export type ProjectPaymentFilter = (typeof PROJECT_PAYMENT_FILTERS)[number];
+
+export const PROJECT_PAYMENT_FILTER_LABELS: Record<ProjectPaymentFilter, string> = {
+  pending: "Balance outstanding",
+  settled: "Paid in full",
+};
+
 /** Every list filter the projects page reads from the URL. */
 export const PROJECT_LIST_FILTER_KEYS = [
   "status",
@@ -110,6 +125,7 @@ export const PROJECT_LIST_FILTER_KEYS = [
   "incentive",
   "plan",
   "documents",
+  "payment",
 ];
 
 /**
@@ -189,6 +205,7 @@ export const isFeasibilityFilter = oneOf(FEASIBILITY_FILTERS);
 export const isIncentiveFilter = oneOf(INCENTIVE_FILTERS);
 export const isPlanFilter = oneOf(PLAN_FILTERS);
 export const isDocumentsFilter = oneOf(DOCUMENTS_FILTERS);
+export const isProjectPaymentFilter = oneOf(PROJECT_PAYMENT_FILTERS);
 
 export const DOCUMENTS_FILTER_LABELS: Record<DocumentsFilter, string> = {
   pending: "Documents to hand over",
@@ -314,6 +331,21 @@ export function matchesProjectStatus(
     case "closed":
       return row.cancellation != null;
   }
+}
+
+/**
+ * The payment filter as a row predicate — the client-side twin of the
+ * repository's `balance_due > 0 and cancellation is null` (pending) and
+ * `balance_due <= 0` (settled). The balance is the app's own formula
+ * (`paymentSummary`: total − advance − contract payments + refunds −
+ * write-offs; KSEB fees never count), the view's `balance_due`.
+ */
+export function matchesProjectPayment(
+  row: PaymentSource & Pick<ProjectListRow, "cancellation">,
+  filter: ProjectPaymentFilter,
+): boolean {
+  const { balanceDue } = paymentSummary(row);
+  return filter === "pending" ? balanceDue > 0 && row.cancellation == null : balanceDue <= 0;
 }
 
 /** Whether `id` is one of the sale's coordinators (the coordinator filter). */

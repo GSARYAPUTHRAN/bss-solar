@@ -3,10 +3,12 @@ import {
   BOARD_COLUMNS,
   DOCUMENTS_FILTERS,
   FEASIBILITY_FILTERS,
+  PROJECT_PAYMENT_FILTERS,
   PROJECT_STATUS_FILTERS,
   matchesCoordinator,
   matchesDocumentsFilter,
   matchesFeasibilityFilter,
+  matchesProjectPayment,
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
   type IncentiveFilter,
@@ -161,6 +163,9 @@ function listRow(id: string, over: Partial<ProjectListRow> = {}): ProjectListRow
     incentive_paid_coordinator_ids: [],
     ...over,
   } as ProjectListRow;
+  // The balance the view works out from the contract and the ledger: a row
+  // given only a balance is a contract of that much with nothing paid.
+  if (over.total_cost === undefined) base.total_cost = Math.max(base.balance_due ?? 0, 0);
   // The view's own rules: only a commissioned, live project can be payment-pending
   // — or have its documents pending (fully paid, not handed over on a day or
   // before the app tracked handovers).
@@ -212,6 +217,31 @@ const ROWS: ProjectListRow[] = [
     is_completed: true,
     cancellation: "refunded",
     balance_due: 5000,
+  }),
+  // Paid more than the contract: nothing to collect, and never "outstanding".
+  listRow("done-overpaid", {
+    is_completed: true,
+    total_cost: 100000,
+    advance_amount: 20000,
+    payments_total: 85000,
+    balance_due: -5000,
+    documents_handed_over_on: "2026-12-02",
+  }),
+  // In progress, part paid; a refund raised the balance again, a write-off lowered it.
+  listRow("active-owing", {
+    total_cost: 300000,
+    advance_amount: 25000,
+    payments_total: 50000,
+    refunded_total: 10000,
+    written_off_total: 5000,
+    balance_due: 230000,
+  }),
+  // Written off to nothing.
+  listRow("active-written-off", {
+    total_cost: 100000,
+    advance_amount: 20000,
+    written_off_total: 80000,
+    balance_due: 0,
   }),
   listRow("custom", { plan_type: "custom", is_completed: false }),
   listRow("custom-cancelled", { plan_type: "custom", cancellation: "cancelled" }),
@@ -275,6 +305,50 @@ describe("projectsRepository.page — filters agree with the row predicates", ()
       "refunded",
       "refunded-after-commissioning",
     ]);
+  });
+
+  it.each(PROJECT_PAYMENT_FILTERS)("payment=%s", async (payment) => {
+    expect(idsOf(await filtered({ payment }))).toEqual(
+      idsOf(ROWS.filter((r) => matchesProjectPayment(r, payment)) as unknown as Row[]),
+    );
+  });
+
+  it("payment: outstanding is a live balance at any stage; cancelled, refunded and overpaid are not", async () => {
+    expect(idsOf(await filtered({ payment: "pending" }))).toEqual(["active-owing", "done-unpaid"]);
+    expect(filtersOf()).toEqual([
+      ["gt", "balance_due", 0],
+      ["is", "cancellation", null],
+    ]);
+    const settled = idsOf(await filtered({ payment: "settled" }));
+    expect(settled).toContain("done-overpaid");
+    expect(settled).toContain("active-written-off");
+    expect(settled).not.toContain("done-unpaid");
+    expect(filtersOf()).toEqual([["lte", "balance_due", 0]]);
+  });
+
+  it("payment combines with the status and the coordinator (the report's drill-downs)", async () => {
+    expect(idsOf(await filtered({ payment: "pending", status: "active" }))).toEqual([
+      "active-owing",
+    ]);
+    expect(idsOf(await filtered({ payment: "pending", coordinator: ABHIJITH }))).toEqual([
+      "done-unpaid",
+    ]);
+    for (const status of PROJECT_STATUS_FILTERS) {
+      for (const payment of PROJECT_PAYMENT_FILTERS) {
+        expect(idsOf(await filtered({ payment, status }))).toEqual(
+          idsOf(
+            ROWS.filter(
+              (r) => matchesProjectStatus(r, status) && matchesProjectPayment(r, payment),
+            ) as unknown as Row[],
+          ),
+        );
+      }
+    }
+  });
+
+  it("ignores an unknown payment value instead of failing the page", async () => {
+    await projectsRepository.page(params({ payment: "overdue" }));
+    expect(filtersOf()).toEqual([]);
   });
 
   it.each(DOCUMENTS_FILTERS)("documents=%s", async (documents) => {
