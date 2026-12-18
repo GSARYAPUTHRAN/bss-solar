@@ -270,6 +270,20 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     by 30 and 31:** 30 and 31 redefine `guard_service_ticket()` and `service_tickets_list`
     after 29, so 29 run on its own would put back its older ticket guard. 30 and 31 are
     each idempotent on their own.
+32. `20261219120000_ledger_request_ids.sql` — **one ledger row per submitted money form.**
+    Adds a nullable `request_id` to `payments` and `coordinator_incentive_payments`, unique
+    when set (partial unique indexes); the office may set it when it records an instalment
+    (column grant), never change it. The new build sends one per opening of the payment,
+    write-off and instalment dialogs, and answers a form sent again (a double tap, a retry
+    after a lost response) with the row its first send recorded. Every existing row keeps
+    NULL; the previous build, imports and backfills send none and record as before.
+33. `20261219120100_dashboard_metrics_single_pass.sql` — `dashboard_metrics()` reads
+    `projects_list` once instead of five times. Same signature, columns, grants and
+    figures (an integration test compares it with the old body as every kind of user).
+
+    **Safe to apply on live data:** each of steps 32–33 is one transaction, idempotent, and
+    waits at most 10 seconds for its table locks (32 adds a column and builds two small
+    indexes; 33 is CREATE OR REPLACE with the same return type).
 
 Steps 17–20 are **expand-only**: the currently-deployed build keeps working against them
 (see *Behaviour changes* below). A later release removes what they deprecate — the
@@ -280,7 +294,8 @@ that gap short too.
 Steps 25–27 are expand-only too; the one thing the previous build can no longer do is
 commission a solar plant without its brands (see *Behaviour changes* below). A later
 release drops the deprecated `feasibility_periods()` and `feasibility_renewal_fee()`.
-Step 28 is expand-only as well, and so are steps 29–31 (see *Behaviour changes* below).
+Step 28 is expand-only as well, and so are steps 29–31 (see *Behaviour changes* below)
+and 32–33.
 
 Or, if the project is linked to the CLI, run `npx supabase db push` (the CLI applies
 each file in its own transaction, so the enum rule takes care of itself).
