@@ -392,6 +392,15 @@ export type TicketSite = Pick<
     | "commissioned_on"
     | "location_url"
     | "site_completed"
+    | "system_type"
+    | "panel_model"
+    | "panel_count"
+    | "inverter_model"
+    | "has_battery"
+    | "battery_brand"
+    | "battery_model"
+    | "battery_capacity"
+    | "battery_count"
   >;
 
 /**
@@ -468,6 +477,16 @@ export interface EngineerTicketRow {
   site_completed: boolean | null;
   /** Every digit of the consumer number field (`digits_only()`): what a number search reads. */
   consumer_digits: string | null;
+  // 2026-12-21 — the site's full details (the project's, else the plant's; all optional).
+  system_type: SystemType | null;
+  panel_model: string | null;
+  panel_count: number | null;
+  inverter_model: string | null;
+  has_battery: boolean | null;
+  battery_brand: string | null;
+  battery_model: string | null;
+  battery_capacity: string | null;
+  battery_count: number | null;
 }
 
 /** What a ticket's site is: a BSS project or a plant BSS services but did not install. */

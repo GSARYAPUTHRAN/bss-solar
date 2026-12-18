@@ -60,6 +60,15 @@ const ENGINEER_TICKET_COLUMNS = Object.keys({
   installer: true,
   site_completed: true,
   consumer_digits: true,
+  system_type: true,
+  panel_model: true,
+  panel_count: true,
+  inverter_model: true,
+  has_battery: true,
+  battery_brand: true,
+  battery_model: true,
+  battery_capacity: true,
+  battery_count: true,
 } satisfies Record<keyof EngineerTicketRow, true>).sort();
 
 /** Marks every row this run creates, so a regressed guard cannot leak one. */

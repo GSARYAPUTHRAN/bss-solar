@@ -73,6 +73,44 @@ describe("sheetPrintFacts — the printed sheet's site boxes", () => {
       freeCheckUp: true,
       sysMake: "Growatt",
       spvMake: "Waaree",
+      sysModel: "",
+      batMake: "",
+      batModel: "",
+      batCapacity: "",
+      batQty: "",
+      spvModule: "",
+      spvTotalNos: "",
+    });
+  });
+
+  it("fills the model, battery and panel boxes from the site's details where the sheet has none", () => {
+    const site = {
+      ...PLANT,
+      inverter_model: "5 kW 1-ph",
+      panel_model: "540 Wp",
+      panel_count: 10,
+      has_battery: true,
+      battery_brand: "Exide",
+      battery_capacity: "150Ah",
+      battery_count: 4,
+    };
+    expect(sheetPrintFacts(ROUTINE, site)).toMatchObject({
+      sysModel: "5 kW 1-ph",
+      spvModule: "540 Wp",
+      spvTotalNos: "10",
+      batMake: "Exide",
+      batCapacity: "150Ah",
+      batQty: "4",
+    });
+    // What the visit recorded wins.
+    expect(sheetPrintFacts({ ...ROUTINE, bat_make: "Amaron", spv_total_nos: 12 }, site)).toMatchObject({
+      batMake: "Amaron",
+      spvTotalNos: "12",
+    });
+    // A plant with no battery prints no battery details.
+    expect(sheetPrintFacts(ROUTINE, { ...site, has_battery: false })).toMatchObject({
+      batMake: "",
+      batQty: "",
     });
   });
 

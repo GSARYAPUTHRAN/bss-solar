@@ -22,6 +22,7 @@ vi.mock("@/server/data", () => ({
   equipmentRepository: { brands: vi.fn() },
   servicePlantsRepository: { create: vi.fn() },
   ticketsRepository: {
+    siteCard: vi.fn(),
     summary: vi.fn(),
     findings: vi.fn(),
     engineerTicket: vi.fn(),
@@ -54,6 +55,7 @@ import {
 import {
   createTicket,
   deleteTicket,
+  loadPickedSite,
   moveTicket,
   recordSiteBrands,
   setTicketStatus,
@@ -1096,5 +1098,32 @@ describe("recordSiteBrands — a brand the site has no record of", () => {
       ok: true,
       data: { message: "The panel brand was already recorded as Adani Solar — it was kept." },
     });
+  });
+});
+
+describe("loadPickedSite", () => {
+  const PLANT_ID = "00000000-0000-4000-8000-0000000000a1";
+
+  it("refuses anyone who may not raise a ticket, before reading anything", async () => {
+    vi.mocked(requireTicketRaiser).mockRejectedValue(new Error("REDIRECT:/tickets"));
+    await expect(loadPickedSite("project", PLANT_ID)).rejects.toThrow("REDIRECT:/tickets");
+    expect(ticketsRepository.siteCard).not.toHaveBeenCalled();
+  });
+
+  it("refuses a kind or id that is not one", async () => {
+    vi.mocked(requireTicketRaiser).mockResolvedValue(ADMIN);
+    expect(await loadPickedSite("work_order", PLANT_ID)).toMatchObject({ ok: false });
+    expect(await loadPickedSite("project", "1 or 1=1")).toMatchObject({ ok: false });
+    expect(ticketsRepository.siteCard).not.toHaveBeenCalled();
+  });
+
+  it("reads the site the database lets the caller see, and nothing for one it does not", async () => {
+    vi.mocked(requireTicketRaiser).mockResolvedValue(ADMIN);
+    vi.mocked(ticketsRepository.siteCard).mockResolvedValueOnce(null);
+    expect(await loadPickedSite("service_plant", PLANT_ID)).toEqual({
+      ok: false,
+      error: "This site could not be found.",
+    });
+    expect(ticketsRepository.siteCard).toHaveBeenCalledWith({ kind: "service_plant", id: PLANT_ID });
   });
 });

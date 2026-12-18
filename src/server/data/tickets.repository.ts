@@ -1,3 +1,5 @@
+import { plantDetailsOf } from "@/lib/domain/plant-details";
+import type { PickedSite } from "@/lib/domain/ticket-site";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { selectColumns } from "@/lib/supabase/select";
@@ -80,7 +82,7 @@ const LIST_COLUMNS_WITHOUT_CHARGES = [
 
 /** What a ticket's detail page reads from the list view (see `byId`). */
 const SITE_COLUMNS =
-  "project_id, assigned_to, client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, assignee_name, created_by_name, service_plant_id, site_kind, plan_type, installer, commissioned_on, location_url, site_completed";
+  "project_id, assigned_to, client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, assignee_name, created_by_name, service_plant_id, site_kind, plan_type, installer, commissioned_on, location_url, site_completed, system_type, panel_model, panel_count, inverter_model, has_battery, battery_brand, battery_model, battery_capacity, battery_count";
 
 /**
  * The most sites the ticket form's picker is given — read page by page past
@@ -138,6 +140,8 @@ export function toSiteOption(row: SiteOptionRow): SiteOption | null {
 
 /** Where a ticket is: a BSS project or a service-only plant (never both). */
 export type TicketSiteRef = { kind: TicketSiteKind; id: string };
+
+export type { PickedSite, PickedSiteTicket } from "@/lib/domain/ticket-site";
 
 export interface TicketPageOptions {
   /**
@@ -216,6 +220,7 @@ export function withSite(ticket: ServiceTicket, site: SiteRow | null): ServiceTi
           commissioned_on: site.commissioned_on ?? null,
           location_url: site.location_url ?? null,
           site_completed: site.site_completed ?? null,
+          ...plantDetailsOf(site),
         }
       : null,
   };
@@ -591,6 +596,57 @@ export const ticketsRepository = {
     return {
       sites: uniqueBy(sites, (site) => `${site.kind}:${site.id}`),
       truncated: rows.length >= SITE_OPTIONS_LIMIT,
+    };
+  },
+
+  /**
+   * A picked site's full card for the ticket form (`ticket_site_card()`) and
+   * its latest tickets (`ticket_site_tickets()`, the last 10, no charges) —
+   * read only once a site is picked, so the picker's list stays small. The
+   * functions answer only for a site the caller may raise a ticket for (the
+   * desk: any; a coordinator: their own projects): anything else is null. A
+   * failed read throws.
+   */
+  async siteCard(site: TicketSiteRef): Promise<PickedSite | null> {
+    const supabase = await createClient();
+    const args = { p_kind: site.kind, p_id: site.id };
+    const [card, tickets] = await Promise.all([
+      supabase.rpc("ticket_site_card", args).maybeSingle(),
+      supabase.rpc("ticket_site_tickets", args),
+    ]);
+    if (card.error) throw new Error(`Could not load the site: ${card.error.message}`);
+    if (tickets.error) throw new Error(`Could not load the site's tickets: ${tickets.error.message}`);
+    const row = card.data;
+    if (!row) return null;
+    return {
+      site: {
+        client_name: row.client_name ?? null,
+        client_phone: row.client_phone ?? null,
+        address: row.address ?? null,
+        location_url: row.location_url ?? null,
+        consumer_number: row.consumer_number ?? null,
+        kseb_section: row.kseb_section ?? null,
+        plant_capacity: row.plant_capacity ?? null,
+        panel_brand: row.panel_brand ?? null,
+        inverter_brand: row.inverter_brand ?? null,
+        site_kind: isSiteKind(row.kind) ? row.kind : null,
+        installer: row.installer ?? null,
+        commissioned_on: row.commissioned_on ?? null,
+        site_completed: row.site_completed ?? null,
+        plan_type: (row.plan_type ?? null) as PlanType | null,
+        notes: row.notes ?? null,
+        ...plantDetailsOf(row),
+      },
+      tickets: (tickets.data ?? []).map((t) => ({
+        id: t.id,
+        ticket_no: t.ticket_no ?? null,
+        ticket_type: t.ticket_type,
+        status: t.status,
+        created_at: t.created_at,
+        scheduled_date: t.scheduled_date ?? null,
+        service_date: t.service_date ?? null,
+        nature_of_complaint: t.nature_of_complaint ?? null,
+      })),
     };
   },
 

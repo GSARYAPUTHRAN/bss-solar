@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
@@ -14,6 +15,7 @@ const NOW = Date.parse("2026-12-17T06:30:00Z");
 
 function job(overrides: Partial<EngineerTicketRow> = {}): EngineerTicketRow {
   return {
+    ...NO_PLANT_DETAILS,
     id: "t9",
     ticket_no: "BSS-2606-1009",
     ticket_type: "adhoc",

@@ -1,3 +1,4 @@
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -488,6 +489,9 @@ describe("ticketsRepository — the ticket's site, for the site card", () => {
     commissioned_on: "2023-05-01",
     location_url: "https://maps.app.goo.gl/x1",
     site_completed: true,
+    ...NO_PLANT_DETAILS,
+    has_battery: true,
+    battery_capacity: "5 kWh",
   };
 
   it("byId reads the site's kind, installer, start date and map pin from the list view", async () => {
@@ -506,6 +510,10 @@ describe("ticketsRepository — the ticket's site, for the site card", () => {
         "site_completed",
         "panel_brand",
         "inverter_brand",
+        "system_type",
+        "panel_count",
+        "has_battery",
+        "battery_capacity",
       ]),
     );
   });
@@ -523,6 +531,8 @@ describe("ticketsRepository — the ticket's site, for the site card", () => {
       location_url: "https://maps.app.goo.gl/x1",
       plan_type: null,
       site_completed: true,
+      has_battery: true,
+      battery_capacity: "5 kWh",
     });
     // A plant's ticket has no project to read a work order from.
     expect(ticket.project).toBeNull();
