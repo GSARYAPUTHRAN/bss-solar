@@ -103,6 +103,38 @@ describe("SiteBrandsForm", () => {
     await user.click(screen.getByRole("button", { name: /not recorded/i }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("button", { name: "Panel brand not recorded — add it" })).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Record the plant's brands" })).toBeNull();
+  });
+
+  it("keeps keyboard and screen-reader focus: into the form on opening, back to the prompt on Cancel", async () => {
+    const user = userEvent.setup();
+    render(<SiteBrandsForm ticketId="t1" missing={["panel", "inverter"]} suggestions={SUGGESTIONS} />);
+    const prompt = screen.getByRole("button", { name: "Brands not recorded — add them" });
+    expect(prompt).toHaveAttribute("aria-expanded", "false");
+    expect(prompt).not.toHaveAttribute("aria-controls");
+
+    // Opened from the keyboard.
+    prompt.focus();
+    await user.keyboard("{Enter}");
+    const form = screen.getByRole("form", { name: "Record the plant's brands" });
+    expect(prompt).toHaveAttribute("aria-expanded", "true");
+    expect(prompt).toHaveAttribute("aria-controls", form.id);
+    await waitFor(() => expect(screen.getByLabelText(/^panel brand/i)).toHaveFocus());
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(prompt).toHaveFocus();
+    expect(prompt).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("hands focus back to the prompt after a save", async () => {
+    const user = userEvent.setup();
+    actions.recordSiteBrands.mockResolvedValue({ ok: true, data: { message: "Brands recorded." } });
+    render(<SiteBrandsForm ticketId="t1" missing={["panel"]} suggestions={SUGGESTIONS} />);
+    await user.click(screen.getByRole("button", { name: /not recorded/i }));
+    await user.type(screen.getByLabelText(/^panel brand/i), "Waaree");
+    await user.click(screen.getByRole("button", { name: "Save brands" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: /not recorded/i })).toHaveFocus();
   });
 
   it("shows nothing when no brand is missing", () => {

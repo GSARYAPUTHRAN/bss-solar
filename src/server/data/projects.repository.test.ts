@@ -425,7 +425,7 @@ describe("projectsRepository.page — search and order", () => {
 
   it("finds a consumer number or a phone however it was typed, through the view's keys", async () => {
     await projectsRepository.page(params({}, { q: "11456 7890-1234" }));
-    expect(callsNamed("or")[0][1]).toContain("consumer_key.like.%1145678901234%");
+    expect(callsNamed("or")[0][1]).toContain("consumer_digits.like.%1145678901234%");
     await projectsRepository.page(params({}, { q: "0 98470 11111" }));
     expect(callsNamed("or")[0][1]).toContain("client_phone_digits.like.%9847011111%");
   });
@@ -490,7 +490,26 @@ describe("projectsRepository.board", () => {
       ["order", "created_at", { ascending: false }],
       ["order", "id", { ascending: true }],
     ]);
-    expect(callsNamed("limit")).toEqual([["limit", 25]]);
+    expect(callsNamed("range")).toEqual([["range", 0, 24]]);
+  });
+
+  it("reads past PostgREST's 1000 rows a request, up to the board's limit", async () => {
+    // Every page comes back full: the read goes on until the limit.
+    response = { data: Array.from({ length: 1000 }, (_, i) => ({ id: String(i) })), error: null };
+    const rows = await projectsRepository.board(2500);
+    expect(queries.flatMap((q) => q.calls.filter(([name]) => name === "range"))).toEqual([
+      ["range", 0, 999],
+      ["range", 1000, 1999],
+      ["range", 2000, 2499],
+    ]);
+    expect(rows.length).toBeGreaterThanOrEqual(2500);
+  });
+
+  it("shows an empty board when the read fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    response = { data: null, error: { message: "boom" } };
+    expect(await projectsRepository.board()).toEqual([]);
+    expect(error).toHaveBeenCalled();
   });
 });
 

@@ -203,3 +203,17 @@ export function toCsv(rows: readonly (readonly string[])[]): string {
 export function spreadsheetText(value: string): string {
   return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
 }
+
+/**
+ * A reference made only of digits (a KSEB consumer number typed straight),
+ * kept whole in a report CSV opened in Excel: Excel reads such a cell as a
+ * number, so 1145459024941 shows as 1.14546E+12 and 0471… loses its zero. A
+ * leading tab keeps it text (digits after a tab never run as a formula).
+ * Only for a run of 12 or more digits or one starting with 0 — the ones Excel
+ * changes; anything else is free text and goes through `spreadsheetText`.
+ */
+export function spreadsheetReference(value: string): string {
+  return /^\d+$/.test(value) && (value.length >= 12 || value.startsWith("0"))
+    ? `\t${value}`
+    : spreadsheetText(value);
+}

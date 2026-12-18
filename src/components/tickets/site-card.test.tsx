@@ -119,9 +119,21 @@ describe("SiteCard", () => {
     expect(value("Commissioned on")).toHaveTextContent("12 Mar 2024 · 2 years");
   });
 
-  it("says a project is not commissioned yet", () => {
-    render(<SiteCard site={{ ...SITE, commissioned_on: null }} today={TODAY} />);
+  it("says a project is not commissioned yet — only when it is not", () => {
+    render(<SiteCard site={{ ...SITE, commissioned_on: null, site_completed: false }} today={TODAY} />);
     expect(value("Commissioned on")).toHaveTextContent("Not commissioned yet");
+  });
+
+  it("never calls a commissioned project with no date on record not commissioned", () => {
+    // An imported plant marked completed, its commissioning date not given.
+    render(<SiteCard site={{ ...SITE, commissioned_on: null, site_completed: true }} today={TODAY} />);
+    expect(value("Commissioned on")).toHaveTextContent("Commissioned — date not recorded");
+    expect(screen.queryByText("Not commissioned yet")).toBeNull();
+  });
+
+  it("claims nothing when it is not known whether a project is commissioned", () => {
+    render(<SiteCard site={{ ...SITE, commissioned_on: null }} today={TODAY} />);
+    expect(value("Commissioned on")).toHaveTextContent("Not recorded");
   });
 
   it("names another installer of a service-only plant, and when it was installed", () => {

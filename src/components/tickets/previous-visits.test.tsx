@@ -101,6 +101,17 @@ describe("PreviousVisits", () => {
     ).toBeInTheDocument();
   });
 
+  it("never calls a ticket with no site the first ticket at this site", () => {
+    // Its project was deleted: no site, so no history to read.
+    render(<PreviousVisits visits={[]} linkable hasSite={false} />);
+    expect(
+      screen.getByText(
+        "This ticket is not linked to a project or plant, so there are no earlier visits to show.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/first ticket at this site/)).toBeNull();
+  });
+
   it("says when the visits could not be read", () => {
     render(<PreviousVisits visits={null} linkable />);
     expect(

@@ -39,6 +39,11 @@ export interface TicketSiteFacts {
   site_kind: TicketSiteKind | null;
   installer: string | null;
   commissioned_on: string | null;
+  /**
+   * Whether the site is commissioned (a plant always is): a commissioned
+   * project's date may not be on record. Unknown when absent.
+   */
+  site_completed?: boolean | null;
   plan_type?: PlanType | null;
 }
 
@@ -73,6 +78,21 @@ export function installedByLabel(
 /** What the site's start date is called: a project is commissioned, a plant installed. */
 export function startedOnLabel(site: Pick<TicketSiteFacts, "site_kind">): string {
   return site.site_kind === "service_plant" ? "Installed on" : "Commissioned on";
+}
+
+/**
+ * What the card says beside "Commissioned on" / "Installed on" when no date is
+ * on record: a project not yet commissioned says so; one commissioned without
+ * a date (an imported plant often is) must not read as not commissioned. Null
+ * for a plant with no installation date, or a ticket with no site.
+ */
+export function undatedStartLabel(
+  site: Pick<TicketSiteFacts, "site_kind" | "site_completed">,
+): string | null {
+  if (site.site_kind !== "project") return null;
+  if (site.site_completed === false) return "Not commissioned yet";
+  if (site.site_completed === true) return "Commissioned — date not recorded";
+  return "Not recorded";
 }
 
 /** A calendar date's parts, or null when it is not one ("YYYY-MM-DD…"). */

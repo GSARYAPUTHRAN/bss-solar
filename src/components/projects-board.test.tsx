@@ -352,6 +352,26 @@ describe("ProjectsBoard — search", () => {
   });
 });
 
+describe("ProjectsBoard — when the board stops at its limit", () => {
+  it("says so, and sends a search to the list, which reads every project", async () => {
+    renderBoard([LIVE, COMMISSIONED], { truncated: true });
+    expect(screen.getByText(/The board shows the newest 2 projects\./)).toBeInTheDocument();
+    expect(screen.getByText(/Search the List tab for an older one\./)).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search projects" }), "Old Client");
+    expect(screen.getByRole("link", { name: "Search every project in the list" })).toHaveAttribute(
+      "href",
+      "/projects?view=list&q=Old+Client",
+    );
+  });
+
+  it("says nothing while the board holds every project", () => {
+    renderBoard([LIVE, COMMISSIONED]);
+    expect(screen.queryByText(/The board shows the newest/)).toBeNull();
+  });
+});
+
 /** Names of the given projects that are on the board. */
 function onBoardOf(projects: ProjectListRow[]): string[] {
   return projects.map((p) => p.client_name as string).filter((name) => screen.queryByText(name));

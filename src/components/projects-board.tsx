@@ -25,7 +25,8 @@ import {
   matchesProjectStatus,
 } from "@/lib/domain/project-list";
 import { sanitizeSearch } from "@/lib/pagination";
-import { PROJECT_SEARCH, matchesSearch } from "@/lib/search";
+import Link from "next/link";
+import { PROJECT_SEARCH, matchesSearch, searchHref } from "@/lib/search";
 import type { Coordinator } from "@/server/data";
 import type { ProjectListRow, ProjectStage } from "@/lib/types";
 
@@ -77,6 +78,7 @@ export function ProjectsBoard({
   isAdmin,
   viewerId,
   initialQuery = "",
+  truncated = false,
 }: {
   projects: ProjectListRow[];
   coordinators: Coordinator[];
@@ -85,6 +87,8 @@ export function ProjectsBoard({
   viewerId: string;
   /** The search the page was opened with (`?q=`). */
   initialQuery?: string;
+  /** The board stopped at its limit: older projects are only in the List tab. */
+  truncated?: boolean;
 }) {
   const [coordinator, setCoordinator] = useState(ALL);
   const [status, setStatus] = useState<string>("active");
@@ -186,6 +190,25 @@ export function ProjectsBoard({
             : `${filtered.length} ${filtered.length === 1 ? "project" : "projects"}`}
         </p>
       </div>
+
+      {truncated && (
+        <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+          The board shows the newest {projects.length.toLocaleString("en-IN")} projects.{" "}
+          {searching ? (
+            <>
+              <Link
+                href={searchHref("/projects?view=list", query)}
+                className="font-medium text-foreground underline underline-offset-4"
+              >
+                Search every project in the list
+              </Link>{" "}
+              to find an older one.
+            </>
+          ) : (
+            "Search the List tab for an older one."
+          )}
+        </p>
+      )}
 
       {/* One column per swipe on phones; the scroll stays inside the board. */}
       <div className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4 sm:snap-none">

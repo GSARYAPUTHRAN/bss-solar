@@ -9,6 +9,7 @@ import {
   missingSiteBrands,
   plantAge,
   startedOnLabel,
+  undatedStartLabel,
   type TicketSiteFacts,
 } from "@/lib/domain/ticket-site";
 import { formatDate } from "@/lib/format";
@@ -59,9 +60,7 @@ export function SiteCard({
   const age = plantAge(site.commissioned_on, today);
   const started = site.commissioned_on
     ? `${formatDate(site.commissioned_on)}${age ? ` · ${age}` : ""}`
-    : site.site_kind === "project"
-      ? "Not commissioned yet"
-      : null;
+    : undatedStartLabel(site);
 
   return (
     <Section title="Site" icon={Home} className={className} contentClassName="space-y-4">

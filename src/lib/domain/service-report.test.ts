@@ -532,6 +532,17 @@ describe("servicesCsv", () => {
     expect(SERVICES_CSV_HEADER.slice(6)).toEqual(["consumer_number", "site"]);
   });
 
+  it("keeps a consumer number typed as digits alone whole in Excel", () => {
+    const list = completedServices(
+      [ticket({ consumerNumber: "1145459024941" })],
+      ENGINEERS,
+      NOV,
+    );
+    const parsed = parseCsv(servicesCsv(list));
+    if ("error" in parsed) throw new Error(parsed.error);
+    expect(parsed.rows[1][6]).toBe("\t1145459024941");
+  });
+
   it("keeps a consumer number typed as a formula from running in Excel", () => {
     const list = completedServices(
       [ticket({ consumerNumber: "=1+1" })],

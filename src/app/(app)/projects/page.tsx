@@ -1,6 +1,7 @@
 import { requireWorkOrderRole } from "@/lib/auth";
 import { profilesRepository, projectsRepository } from "@/server/data";
 import { parsePageParams } from "@/lib/pagination";
+import { BOARD_LIMIT } from "@/lib/constants";
 import { Page, PageHeader } from "@/components/layout";
 import { ProjectsBoard } from "@/components/projects-board";
 import { ProjectsTable } from "@/components/projects-table";
@@ -74,6 +75,7 @@ export default async function ProjectsPage({
               isAdmin={isOffice}
               viewerId={profile.id}
               initialQuery={params.q}
+              truncated={boardProjects.length >= BOARD_LIMIT}
             />
           )
         }

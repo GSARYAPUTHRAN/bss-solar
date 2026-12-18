@@ -37,15 +37,20 @@ export function visitEquipment(
  *   - `visits`: null when they could not be read (the page still works);
  *   - `linkable`: each visit opens its ticket — for viewers who may read every
  *     ticket of the site (the desk; a coordinator, whose project it is). An
- *     engineer may only open their own, so for them the visits are text.
+ *     engineer may only open their own, so for them the visits are text;
+ *   - `hasSite`: false for a ticket linked to no project or plant (its project
+ *     was deleted) — it has no site, so no history to show, which must not
+ *     read as "the first ticket at this site".
  */
 export function PreviousVisits({
   visits,
   linkable,
+  hasSite = true,
   className,
 }: {
   visits: SiteVisit[] | null;
   linkable: boolean;
+  hasSite?: boolean;
   className?: string;
 }) {
   return (
@@ -55,7 +60,12 @@ export function PreviousVisits({
       icon={History}
       className={className}
     >
-      {visits === null ? (
+      {!hasSite ? (
+        <p className="text-sm text-muted-foreground">
+          This ticket is not linked to a project or plant, so there are no earlier visits to
+          show.
+        </p>
+      ) : visits === null ? (
         <p className="text-sm text-muted-foreground">
           The earlier visits could not be loaded. Reload the page to try again.
         </p>
