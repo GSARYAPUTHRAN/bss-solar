@@ -94,7 +94,7 @@ describe("StillToCollectSection", () => {
       "/projects?view=list&status=payment_pending&sort=balance_due&dir=desc",
     );
     expect(tile(/commissioned · due now/i)).toHaveTextContent(
-      "1 plant · the dashboard's Outstanding Collections",
+      "1 plant · Outstanding Collections",
     );
     expect(tile(/^in progress/i)).toHaveAttribute(
       "href",
@@ -126,7 +126,7 @@ describe("StillToCollectSection", () => {
 
   it("lists coordinators with links, the No coordinator row without one, and the total", () => {
     renderSection();
-    const table = screen.getByRole("table", { name: "Still to collect by coordinator" });
+    const table = screen.getByRole("table", { name: "Still to collect per coordinator" });
     expect(within(table).getByRole("link", { name: "Rahul Menon" })).toHaveAttribute(
       "href",
       "/projects?view=list&payment=pending&coordinator=c-rahul&sort=balance_due&dir=desc",
@@ -149,6 +149,9 @@ describe("StillToCollectSection", () => {
     expect(call).toHaveClass("h-10", "w-10");
     expect(within(table).getAllByText(/None since the advance/).length).toBeGreaterThan(0);
     expect(table).toHaveTextContent("Rahul Menon + Priya Suresh");
+    expect(
+      screen.getByText("Every commissioned plant with a balance, largest first."),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /See all 1 commissioned plant with a balance/ }),
     ).toHaveAttribute(

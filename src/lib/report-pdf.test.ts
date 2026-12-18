@@ -182,7 +182,7 @@ describe("buildReportDoc", () => {
     // Three in progress at Rs. 1,15,000 each, plus the commissioned one.
     expect(text).toContain("Rs. 6,65,000.50");
     expect(text).toContain("Sales awaiting approval");
-    expect(text).toContain("Still to collect by coordinator");
+    expect(text).toContain("Still to collect per coordinator");
     expect(text).toContain("Largest balances on commissioned plants");
     expect(text).toContain("Anil Kumar");
     expect(text).toContain("10 Apr 2026");

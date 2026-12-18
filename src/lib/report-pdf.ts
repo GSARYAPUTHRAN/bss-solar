@@ -387,7 +387,7 @@ function toCollectTables(report: MonthlyReport, table: TableFn, startY: number):
 
   const c = t.coordinators;
   y = table(
-    "Still to collect by coordinator",
+    "Still to collect per coordinator",
     {
       head: [["Coordinator", "Projects", "Due now", "In progress", "Total"]],
       body: c.rows.map((r) => [

@@ -80,7 +80,9 @@ export function StillToCollectSection({
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      {/* Side by side only where amounts in crores with paise fit (xl); min-w-0:
+          a long hint truncates inside its tile, never widens the page. */}
+      <div className="grid gap-4 xl:grid-cols-3 [&>*]:min-w-0">
         <StatCard
           label="Still to collect"
           value={formatCurrency(t.total.amount)}
@@ -93,7 +95,8 @@ export function StillToCollectSection({
           value={formatCurrency(t.commissioned.amount)}
           icon={AlertTriangle}
           accent="bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300"
-          hint={`${plural(t.commissioned.count, "plant")} · the dashboard's Outstanding Collections`}
+          // The dashboard's tile of the same name and figure (kept short: a phone).
+          hint={`${plural(t.commissioned.count, "plant")} · Outstanding Collections`}
           href={TO_COLLECT_LINKS.commissioned}
         />
         <StatCard
@@ -140,11 +143,11 @@ function ByCoordinator({ toCollect: t }: { toCollect: ToCollect }) {
   const { rows, totals } = t.coordinators;
   return (
     <Section
-      title="Still to collect by coordinator"
+      title="Still to collect per coordinator"
       description="A shared sale's balance is split evenly so the rows add up; the list each name opens shows every sale's whole balance."
       contentClassName="px-0"
     >
-      <Table aria-label="Still to collect by coordinator" className={EDGE}>
+      <Table aria-label="Still to collect per coordinator" className={EDGE}>
         <TableHeader>
           <TableRow>
             <TableHead>Coordinator</TableHead>
@@ -196,7 +199,11 @@ function Largest({ toCollect: t }: { toCollect: ToCollect }) {
   return (
     <Section
       title="Largest balances on commissioned plants"
-      description={`The ${t.largest.length} largest of ${plural(t.commissioned.count, "commissioned plant")} with a balance.`}
+      description={
+        t.largest.length < t.commissioned.count
+          ? `The ${t.largest.length} largest of ${t.commissioned.count} commissioned plants with a balance.`
+          : "Every commissioned plant with a balance, largest first."
+      }
       contentClassName="px-0"
     >
       {t.largest.length === 0 ? (
