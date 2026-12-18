@@ -43,6 +43,7 @@ export type Database = {
           note: string | null;
           paid_on: string;
           recorded_by: string | null;
+          request_id: string | null;
           updated_at: string;
           work_order_id: string;
         };
@@ -55,6 +56,7 @@ export type Database = {
           note?: string | null;
           paid_on: string;
           recorded_by?: string | null;
+          request_id?: string | null;
           updated_at?: string;
           work_order_id: string;
         };
@@ -66,6 +68,7 @@ export type Database = {
           note?: string | null;
           paid_on?: string;
           recorded_by?: string | null;
+          request_id?: string | null;
           updated_at?: string;
           work_order_id?: string;
         };
@@ -259,6 +262,7 @@ export type Database = {
           purpose: Database["public"]["Enums"]["payment_purpose"];
           recorded_by: string | null;
           reference: string | null;
+          request_id: string | null;
           updated_at: string;
           work_order_id: string;
         };
@@ -275,6 +279,7 @@ export type Database = {
           purpose?: Database["public"]["Enums"]["payment_purpose"];
           recorded_by?: string | null;
           reference?: string | null;
+          request_id?: string | null;
           updated_at?: string;
           work_order_id: string;
         };
@@ -290,6 +295,7 @@ export type Database = {
           purpose?: Database["public"]["Enums"]["payment_purpose"];
           recorded_by?: string | null;
           reference?: string | null;
+          request_id?: string | null;
           updated_at?: string;
           work_order_id?: string;
         };
