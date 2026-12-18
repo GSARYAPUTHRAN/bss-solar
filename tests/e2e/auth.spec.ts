@@ -19,7 +19,8 @@ test("unauthenticated visit redirects to login", async ({ page }) => {
 test("admin signs in and lands on the dashboard", async ({ page }) => {
   await signIn(page, ADMIN.email, ADMIN.password);
   await expect(page).toHaveURL(/\/$|\/\?/);
-  await expect(page.getByText(/welcome/i)).toBeVisible();
+  // The heading itself: Next's route announcer repeats it after a client navigation.
+  await expect(page.getByRole("heading", { level: 1, name: /welcome/i })).toBeVisible();
 });
 
 test("coordinator signs in and lands on work orders", async ({ page }) => {
