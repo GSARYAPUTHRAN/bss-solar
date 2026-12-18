@@ -12,6 +12,8 @@ export function FormSelect({
   name,
   options,
   defaultValue,
+  value,
+  onValueChange,
   placeholder,
   className,
   id,
@@ -21,6 +23,9 @@ export function FormSelect({
   name: string;
   options: { value: string; label: string }[];
   defaultValue?: string;
+  /** Controlled: the chosen value, with `onValueChange`. */
+  value?: string;
+  onValueChange?: (value: string) => void;
   placeholder?: string;
   className?: string;
   /** Associates a <label htmlFor> with the trigger for click-to-focus. */
@@ -30,7 +35,13 @@ export function FormSelect({
   "aria-label"?: string;
 }) {
   return (
-    <Select name={name} defaultValue={defaultValue} required={required}>
+    <Select
+      name={name}
+      defaultValue={defaultValue}
+      value={value}
+      onValueChange={onValueChange}
+      required={required}
+    >
       <SelectTrigger id={id} aria-label={ariaLabel} className={className ?? "w-full"}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>

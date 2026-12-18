@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NotificationEvent } from "@/lib/domain/notifications";
-import type { EngineerTicketRow, Profile, TicketStatus } from "@/lib/types";
+import type { EngineerTicketRow, Profile, SiteOption, TicketStatus } from "@/lib/types";
 import type { TicketSummary } from "@/server/data/tickets.repository";
 
 // redirect() throws in Next; emulate that so the target can be asserted.
@@ -19,6 +19,8 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/server/notifications", () => ({ notify: vi.fn() }));
 vi.mock("@/server/data", () => ({
   profilesRepository: { byId: vi.fn() },
+  equipmentRepository: { brands: vi.fn() },
+  servicePlantsRepository: { create: vi.fn() },
   ticketsRepository: {
     summary: vi.fn(),
     findings: vi.fn(),
@@ -27,8 +29,11 @@ vi.mock("@/server/data", () => ({
     update: vi.fn(),
     setStatus: vi.fn(),
     remove: vi.fn(),
-    projectOptions: vi.fn(),
+    siteOption: vi.fn(),
+    sitesWithConsumerKey: vi.fn(),
+    moveToSite: vi.fn(),
     coordinatorIdsFor: vi.fn(),
+    fillSiteEquipment: vi.fn(),
   },
 }));
 
@@ -40,10 +45,54 @@ import {
   requireTicketRole,
 } from "@/lib/auth";
 import { notify } from "@/server/notifications";
-import { profilesRepository, ticketsRepository } from "@/server/data";
-import { createTicket, deleteTicket, setTicketStatus, updateTicket } from "./actions";
+import {
+  equipmentRepository,
+  profilesRepository,
+  servicePlantsRepository,
+  ticketsRepository,
+} from "@/server/data";
+import {
+  createTicket,
+  deleteTicket,
+  moveTicket,
+  recordSiteBrands,
+  setTicketStatus,
+  submitTicket,
+  updateTicket,
+} from "./actions";
+import { BRANDS_NOT_YOURS, BRANDS_REQUIRED } from "@/lib/domain/ticket-site";
 
 const tickets = vi.mocked(ticketsRepository);
+const plants = vi.mocked(servicePlantsRepository);
+
+function site(overrides: Partial<SiteOption> = {}): SiteOption {
+  return {
+    kind: "project",
+    id: "p1",
+    client_name: "Anand Kumar",
+    client_phone: "9847012345",
+    address: "Kowdiar, Thiruvananthapuram",
+    consumer_number: "1145600012345",
+    kseb_section: "Kowdiar",
+    plant_capacity: "3kW",
+    cancellation: null,
+    is_completed: true,
+    open_tickets: 0,
+    open_ticket_no: null,
+    ...overrides,
+  };
+}
+
+/** What each viewer may raise a ticket for (the view scopes it by role). */
+const ANAND = site();
+const BABU = site({
+  kind: "service_plant",
+  id: "sp1",
+  client_name: "Babu Raj",
+  client_phone: "9847098765",
+  consumer_number: "11456 7890-1234",
+  plant_capacity: "5kW",
+});
 
 const ADMIN = { id: "admin-1", role: "admin", full_name: "BSS Office" } as Profile;
 const SUPERVISOR = { id: "sup-1", role: "supervisor", full_name: "Shyam" } as Profile;
@@ -64,6 +113,7 @@ function summary(overrides: Partial<TicketSummary> = {}): TicketSummary {
     assigned_to: "eng-1",
     assignee_name: "Suresh",
     project_id: "p1",
+    service_plant_id: null,
     ...overrides,
   };
 }
@@ -100,6 +150,7 @@ beforeEach(() => {
   vi.mocked(profilesRepository.byId).mockResolvedValue({
     id: "eng-2",
     role: "service_engineer",
+    roles: ["service_engineer"],
     full_name: "Anil",
   } as Profile);
   tickets.summary.mockResolvedValue(summary());
@@ -107,10 +158,14 @@ beforeEach(() => {
   tickets.create.mockResolvedValue({ id: "t9", error: null });
   tickets.update.mockResolvedValue({ error: null });
   tickets.setStatus.mockResolvedValue({ error: null });
-  tickets.projectOptions.mockResolvedValue([
-    { id: "p1", client_name: "Anand Kumar", plant_capacity: "3kW", cancellation: null },
-  ]);
+  tickets.siteOption.mockImplementation(
+    async (ref) => [ANAND, BABU].find((s) => s.kind === ref.kind && s.id === ref.id) ?? null,
+  );
+  tickets.sitesWithConsumerKey.mockResolvedValue([]);
+  tickets.moveToSite.mockResolvedValue({ error: null });
   tickets.coordinatorIdsFor.mockResolvedValue(["coord-1", "coord-2"]);
+  plants.create.mockResolvedValue({ id: "sp9", error: null });
+  vi.mocked(equipmentRepository.brands).mockResolvedValue([]);
 });
 
 function form(fields: Record<string, string>): FormData {
@@ -146,6 +201,7 @@ describe("createTicket — a coordinator's request for their client", () => {
     );
     expect(tickets.create).toHaveBeenCalledExactlyOnceWith({
       project_id: "p1",
+      service_plant_id: null,
       ticket_type: "adhoc",
       status: "open",
       assigned_to: null,
@@ -155,6 +211,8 @@ describe("createTicket — a coordinator's request for their client", () => {
     });
     expect(profilesRepository.byId).not.toHaveBeenCalled();
     expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
+    // One lookup of that project among their own sites — not the whole list.
+    expect(tickets.siteOption).toHaveBeenCalledExactlyOnceWith({ kind: "project", id: "p1" });
   });
 
   it("tells the office, the supervisors and the sale's coordinators — not an engineer", async () => {
@@ -183,6 +241,18 @@ describe("createTicket — a coordinator's request for their client", () => {
     await expect(request(fields)).rejects.toThrow(encodeURIComponent(message));
     expect(tickets.create).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ project_id: "", service_plant_id: "sp1" }],
+    [{ service_plant_id: "sp1" }],
+    [{ project_id: "", new_plant: "1", client_name: "Babu Raj" }],
+  ])("refuses a service-only plant, which is the service desk's (%j)", async (fields) => {
+    await expect(request(fields)).rejects.toThrow(
+      encodeURIComponent("Only the service desk can raise a ticket for a service-only plant."),
+    );
+    expect(tickets.create).not.toHaveBeenCalled();
+    expect(plants.create).not.toHaveBeenCalled();
   });
 
   it("falls back to an ad-hoc request for an unknown type", async () => {
@@ -225,6 +295,7 @@ describe("createTicket — the service desk (office and supervisors)", () => {
     );
     expect(tickets.create).toHaveBeenCalledExactlyOnceWith({
       project_id: "p1",
+      service_plant_id: null,
       ticket_type: "routine_6m",
       status: "scheduled",
       assigned_to: "eng-2",
@@ -251,11 +322,311 @@ describe("createTicket — the service desk (office and supervisors)", () => {
     await expect(raise({ assigned_to: "" })).rejects.toThrow(
       encodeURIComponent("Choose the service engineer who will handle this ticket."),
     );
-    vi.mocked(profilesRepository.byId).mockResolvedValue({ id: "c", role: "coordinator" } as Profile);
+    vi.mocked(profilesRepository.byId).mockResolvedValue({
+      id: "c",
+      role: "coordinator",
+      roles: ["coordinator"],
+    } as Profile);
+    await expect(raise({ assigned_to: "c" })).rejects.toThrow(
+      encodeURIComponent("Tickets can only be assigned to a service engineer."),
+    );
+    // Working as an engineer is not enough: it is the roles held that count.
+    vi.mocked(profilesRepository.byId).mockResolvedValue({
+      id: "c",
+      role: "service_engineer",
+      roles: ["coordinator"],
+    } as Profile);
     await expect(raise({ assigned_to: "c" })).rejects.toThrow(
       encodeURIComponent("Tickets can only be assigned to a service engineer."),
     );
     expect(tickets.create).not.toHaveBeenCalled();
+  });
+
+  it("assigns a member who also coordinates, while they work as a coordinator", async () => {
+    vi.mocked(requireTicketRaiser).mockResolvedValue(SUPERVISOR);
+    vi.mocked(profilesRepository.byId).mockResolvedValue({
+      id: "eng-2",
+      role: "coordinator",
+      roles: ["coordinator", "service_engineer"],
+      full_name: "Faisal",
+    } as Profile);
+    await expect(raise({ assigned_to: "eng-2" })).rejects.toThrow(/^REDIRECT:/);
+    expect(tickets.create).toHaveBeenCalled();
+  });
+});
+
+describe("createTicket — the service desk, for a site", () => {
+  const raise = (fields: Record<string, string> = {}) =>
+    createTicket(
+      form({
+        assigned_to: "eng-2",
+        nature_of_complaint: "Inverter shows a grid fault",
+        ...fields,
+      }),
+    );
+
+  beforeEach(() => {
+    tickets.summary.mockResolvedValue(
+      summary({
+        id: "t9",
+        ticket_no: "BSS-2612-1009",
+        client_name: "Babu Raj",
+        project_id: null,
+        service_plant_id: "sp1",
+        assigned_to: "eng-2",
+        assignee_name: "Anil",
+        status: "open",
+      }),
+    );
+  });
+
+  it("raises a service-only plant's ticket on the plant, ad-hoc unless chosen", async () => {
+    await expect(raise({ service_plant_id: "sp1" })).rejects.toThrow(
+      "REDIRECT:/tickets/t9?flash=Ticket%20created%20and%20assigned.",
+    );
+    expect(tickets.siteOption).toHaveBeenCalledExactlyOnceWith({ kind: "service_plant", id: "sp1" });
+    expect(tickets.create).toHaveBeenCalledExactlyOnceWith({
+      project_id: null,
+      service_plant_id: "sp1",
+      ticket_type: "adhoc",
+      status: "open",
+      assigned_to: "eng-2",
+      scheduled_date: null,
+      nature_of_complaint: "Inverter shows a grid fault",
+      created_by: "admin-1",
+    });
+    expect(plants.create).not.toHaveBeenCalled();
+    expect(vi.mocked(revalidatePath).mock.calls.map(([path]) => path)).toEqual(
+      expect.arrayContaining(["/tickets", "/projects/service-plants", "/projects/service-plants/sp1"]),
+    );
+  });
+
+  it("keeps the type the desk chose for a plant", async () => {
+    await expect(raise({ service_plant_id: "sp1", ticket_type: "routine_6m" })).rejects.toThrow(
+      /flash=/,
+    );
+    expect(tickets.create).toHaveBeenCalledWith(
+      expect.objectContaining({ ticket_type: "routine_6m" }),
+    );
+  });
+
+  it("tells the engineer, the office and the supervisors — no coordinator: a plant has no sale", async () => {
+    vi.mocked(requireTicketRaiser).mockResolvedValue(SUPERVISOR);
+    await expect(raise({ service_plant_id: "sp1" })).rejects.toThrow(/flash=/);
+    expect(tickets.coordinatorIdsFor).not.toHaveBeenCalled();
+    expect(announced().map((e) => e.type)).toEqual(["ticket.assigned", "ticket.created"]);
+    expect(announcedOf("ticket.created")).toEqual([
+      expect.objectContaining({
+        clientName: "Babu Raj",
+        coordinatorIds: [],
+        notifyOffice: true,
+      }),
+    ]);
+  });
+
+  it.each([
+    [{}, "Choose the client or plant this ticket is for — or record a plant BSS did not install."],
+    [{ project_id: "p1", service_plant_id: "sp1" }, "Choose one client or plant for the ticket."],
+    [{ service_plant_id: "sp-gone" }, "That client or plant is no longer on the list. Choose it again."],
+    [{ project_id: "p-gone" }, "That client or plant is no longer on the list. Choose it again."],
+  ])("refuses %j before writing anything", async (fields, message) => {
+    await expect(raise(fields)).rejects.toThrow(encodeURIComponent(message));
+    expect(tickets.create).not.toHaveBeenCalled();
+    expect(plants.create).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("sends a refusal back to the form with the plant still picked", async () => {
+    tickets.create.mockResolvedValue({ id: null, error: "permission denied" });
+    await expect(raise({ service_plant_id: "sp1" })).rejects.toThrow(
+      "REDIRECT:/tickets/new?service_plant_id=sp1&error=permission%20denied",
+    );
+  });
+});
+
+describe("createTicket — a plant not installed by BSS, recorded with its ticket", () => {
+  const PLANT = {
+    new_plant: "1",
+    client_name: "Mohammed Rafi",
+    client_phone: "98470 11223",
+    consumer_number: "1155 1234 5678",
+    address: "Pattom",
+    installer_choice: "other",
+    installer_name: "SunTech Installers",
+    panel_brand: "",
+    inverter_brand: "",
+  };
+  const raise = (fields: Record<string, string> = {}) =>
+    createTicket(
+      form({ assigned_to: "eng-2", nature_of_complaint: "No generation", ...PLANT, ...fields }),
+    );
+
+  it("records the plant, then raises the ticket on it", async () => {
+    await expect(raise()).rejects.toThrow(
+      "REDIRECT:/tickets/t9?flash=Plant%20recorded%2C%20and%20the%20ticket%20created%20and%20assigned.",
+    );
+    expect(plants.create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        client_name: "Mohammed Rafi",
+        client_phone: "98470 11223",
+        consumer_number: "1155 1234 5678",
+        installer: "SunTech Installers",
+      }),
+    );
+    expect(tickets.create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ project_id: null, service_plant_id: "sp9", ticket_type: "adhoc" }),
+    );
+    // A posted site is ignored while recording one.
+    expect(tickets.siteOption).not.toHaveBeenCalled();
+    expect(tickets.coordinatorIdsFor).not.toHaveBeenCalled();
+  });
+
+  it("refuses a consumer number a BSS project has, naming it, before recording anything", async () => {
+    tickets.sitesWithConsumerKey.mockResolvedValue([ANAND]);
+    await expect(raise()).rejects.toThrow(
+      encodeURIComponent(
+        "This consumer number belongs to Anand Kumar, a BSS project — raise the ticket on that project instead.",
+      ),
+    );
+    expect(plants.create).not.toHaveBeenCalled();
+    expect(tickets.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses one another plant has, naming it", async () => {
+    tickets.sitesWithConsumerKey.mockResolvedValue([BABU]);
+    await expect(raise()).rejects.toThrow(
+      encodeURIComponent("Babu Raj is already recorded with this consumer number — pick that plant instead."),
+    );
+    expect(plants.create).not.toHaveBeenCalled();
+  });
+
+  it("lets a cancelled sale's consumer number be recorded on a plant", async () => {
+    tickets.sitesWithConsumerKey.mockResolvedValue([site({ cancellation: "cancelled" })]);
+    await expect(raise()).rejects.toThrow(/flash=/);
+    expect(plants.create).toHaveBeenCalled();
+  });
+
+  it("refuses a plant with no way to find it, or with no name", async () => {
+    await expect(raise({ client_phone: "", consumer_number: "" })).rejects.toThrow(
+      encodeURIComponent("Enter the consumer number or a phone number"),
+    );
+    await expect(raise({ client_name: " " })).rejects.toThrow(
+      encodeURIComponent("Enter the client's name."),
+    );
+    expect(plants.create).not.toHaveBeenCalled();
+  });
+
+  it("checks the engineer before recording the plant", async () => {
+    await expect(raise({ assigned_to: "" })).rejects.toThrow(
+      encodeURIComponent("Choose the service engineer who will handle this ticket."),
+    );
+    expect(plants.create).not.toHaveBeenCalled();
+  });
+
+  it("shows the database's refusal of the plant", async () => {
+    plants.create.mockResolvedValue({ id: null, error: "Only the service desk can record or change a service-only plant." });
+    await expect(raise()).rejects.toThrow(
+      encodeURIComponent("Only the service desk can record or change a service-only plant."),
+    );
+    expect(tickets.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("submitTicket — the desk's form keeps what was typed", () => {
+  const PLANT = {
+    new_plant: "1",
+    client_name: "Mohammed Rafi",
+    client_phone: "9847011223",
+    installer_choice: "unknown",
+  };
+
+  it("answers a refusal to the form instead of redirecting", async () => {
+    await expect(
+      submitTicket(null, form({ assigned_to: "eng-2", ...PLANT, client_name: "" })),
+    ).resolves.toEqual({ ok: false, error: "Enter the client's name." });
+  });
+
+  it("hands back the plant when it was recorded but the ticket was not, so a retry picks it", async () => {
+    tickets.create.mockResolvedValue({ id: null, error: "permission denied" });
+    const state = await submitTicket(null, form({ assigned_to: "eng-2", ...PLANT }));
+    expect(state).toMatchObject({
+      ok: false,
+      error:
+        "The plant was recorded, but the ticket was not created: permission denied. The plant is now picked — try again.",
+      recordedPlant: {
+        kind: "service_plant",
+        id: "sp9",
+        client_name: "Mohammed Rafi",
+        client_phone: "9847011223",
+      },
+    });
+  });
+
+  it("redirects to the ticket once raised", async () => {
+    await expect(
+      submitTicket(null, form({ assigned_to: "eng-2", project_id: "p1" })),
+    ).rejects.toThrow("REDIRECT:/tickets/t9?flash=Ticket%20created%20and%20assigned.");
+  });
+
+  it("answers a coordinator's refusal too", async () => {
+    vi.mocked(requireTicketRaiser).mockResolvedValue(COORDINATOR);
+    await expect(submitTicket(null, form({ project_id: "p1" }))).resolves.toEqual({
+      ok: false,
+      error: "Describe the complaint, or what the visit is for.",
+    });
+  });
+});
+
+describe("moveTicket — the service desk", () => {
+  const move = (fields: Record<string, string>) => moveTicket(form({ id: "t1", ...fields }));
+  const revalidated = () => vi.mocked(revalidatePath).mock.calls.map(([path]) => path);
+
+  it("moves a project's ticket to a service-only plant", async () => {
+    vi.mocked(requireTicketManager).mockResolvedValue(SUPERVISOR);
+    await expect(move({ service_plant_id: "sp1" })).rejects.toThrow(
+      "REDIRECT:/tickets/t1?flash=Ticket%20moved%20to%20Babu%20Raj.",
+    );
+    expect(tickets.moveToSite).toHaveBeenCalledExactlyOnceWith("t1", {
+      kind: "service_plant",
+      id: "sp1",
+    });
+    // The old site's page and the new one's both list it differently now.
+    expect(revalidated()).toEqual(
+      expect.arrayContaining(["/tickets", "/tickets/t1", "/projects/p1", "/projects/service-plants/sp1"]),
+    );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("is the desk's: a refused guard moves nothing", async () => {
+    vi.mocked(requireTicketManager).mockRejectedValue(new Error("REDIRECT:/work-orders"));
+    await expect(move({ service_plant_id: "sp1" })).rejects.toThrow("REDIRECT:/work-orders");
+    expect(tickets.moveToSite).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{}, "Choose the client or plant to move the ticket to."],
+    [{ project_id: "p1" }, "The ticket is already on that site — choose another."],
+    [{ project_id: "p1", service_plant_id: "sp1" }, "Choose one client or plant for the ticket."],
+    [{ service_plant_id: "sp-gone" }, "That client or plant is no longer on the list. Choose it again."],
+  ])("refuses %j on the move page", async (fields, message) => {
+    await expect(move(fields)).rejects.toThrow(
+      `REDIRECT:/tickets/t1/move?error=${encodeURIComponent(message)}`,
+    );
+    expect(tickets.moveToSite).not.toHaveBeenCalled();
+  });
+
+  it("says so when the ticket is gone", async () => {
+    tickets.summary.mockResolvedValue(null);
+    await expect(move({ service_plant_id: "sp1" })).rejects.toThrow(
+      "REDIRECT:/tickets?flash=This%20ticket%20no%20longer%20exists.&flashType=error",
+    );
+  });
+
+  it("shows the database's refusal", async () => {
+    tickets.moveToSite.mockResolvedValue({ error: "permission denied" });
+    await expect(move({ service_plant_id: "sp1" })).rejects.toThrow(
+      "REDIRECT:/tickets/t1/move?error=permission%20denied",
+    );
   });
 });
 
@@ -554,7 +925,7 @@ describe("deleteTicket", () => {
   }
 
   beforeEach(() => {
-    remove.mockResolvedValue({ projectId: "p1", error: null });
+    remove.mockResolvedValue({ projectId: "p1", servicePlantId: null, error: null });
   });
 
   it("is office-only: a refused guard deletes nothing", async () => {
@@ -578,14 +949,26 @@ describe("deleteTicket", () => {
   });
 
   it("refreshes no project for a ticket that had none", async () => {
-    remove.mockResolvedValue({ projectId: null, error: null });
+    remove.mockResolvedValue({ projectId: null, servicePlantId: null, error: null });
     await expect(deleteTicket(body())).rejects.toThrow(/flash=/);
     expect(revalidated().filter((path) => path.startsWith("/projects"))).toEqual([]);
     expect(revalidated()).toEqual(expect.arrayContaining(["/tickets", "/"]));
   });
 
+  it("refreshes a service-only plant's pages for a plant's ticket", async () => {
+    remove.mockResolvedValue({ projectId: null, servicePlantId: "sp1", error: null });
+    await expect(deleteTicket(body())).rejects.toThrow(/flash=/);
+    expect(revalidated()).toEqual(
+      expect.arrayContaining(["/projects/service-plants", "/projects/service-plants/sp1"]),
+    );
+  });
+
   it("says so when the ticket was already deleted, on the list (it has no page)", async () => {
-    remove.mockResolvedValue({ projectId: null, error: "That ticket was already deleted." });
+    remove.mockResolvedValue({
+      projectId: null,
+      servicePlantId: null,
+      error: "That ticket was already deleted.",
+    });
     await expect(deleteTicket(body())).rejects.toThrow(
       "REDIRECT:/tickets?flash=That%20ticket%20was%20already%20deleted.&flashType=error",
     );
@@ -593,10 +976,126 @@ describe("deleteTicket", () => {
   });
 
   it("shows any other refusal on the ticket's page", async () => {
-    remove.mockResolvedValue({ projectId: null, error: "permission denied" });
+    remove.mockResolvedValue({ projectId: null, servicePlantId: null, error: "permission denied" });
     await expect(deleteTicket(body())).rejects.toThrow(
       "REDIRECT:/tickets/t1?error=permission%20denied",
     );
     expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("recordSiteBrands — a brand the site has no record of", () => {
+  const brands = (fields: Record<string, string>) =>
+    recordSiteBrands(null, form({ ticket_id: "t1", ...fields }));
+
+  beforeEach(() => {
+    vi.mocked(requireTicketRole).mockResolvedValue(SUPERVISOR);
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: { panel_brand: "Waaree", inverter_brand: null },
+      error: null,
+    });
+  });
+
+  it("the desk records it in the spelling on record, and the site's pages are refreshed", async () => {
+    vi.mocked(equipmentRepository.brands).mockResolvedValue([{ kind: "panel", brand: "Waaree" }]);
+    tickets.summary.mockResolvedValue(summary({ project_id: null, service_plant_id: "sp1" }));
+
+    expect(await brands({ panel_brand: "  waaree ", inverter_brand: "" })).toEqual({
+      ok: true,
+      data: { message: "Brands recorded." },
+    });
+    expect(tickets.fillSiteEquipment).toHaveBeenCalledWith("t1", { panel: "Waaree", inverter: null });
+    const paths = vi.mocked(revalidatePath).mock.calls.map(([path]) => path);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "/tickets/t1",
+        "/tickets",
+        "/reports/services",
+        "/projects/service-plants/sp1",
+      ]),
+    );
+  });
+
+  it("refreshes a BSS project's page for a project's ticket", async () => {
+    await brands({ panel_brand: "Waaree" });
+    expect(vi.mocked(revalidatePath).mock.calls.map(([path]) => path)).toContain("/projects/p1");
+  });
+
+  it("the engineer on the ticket records it — without reading every brand on record", async () => {
+    vi.mocked(requireTicketRole).mockResolvedValue(ENGINEER);
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: { panel_brand: null, inverter_brand: "Growatt" },
+      error: null,
+    });
+    expect(await brands({ inverter_brand: "Growatt" })).toMatchObject({ ok: true });
+    expect(equipmentRepository.brands).not.toHaveBeenCalled();
+    expect(tickets.fillSiteEquipment).toHaveBeenCalledWith("t1", {
+      panel: null,
+      inverter: "Growatt",
+    });
+  });
+
+  it("an engineer's ticket that is not theirs is refused in plain words", async () => {
+    vi.mocked(requireTicketRole).mockResolvedValue(ENGINEER);
+    tickets.summary.mockResolvedValue(null);
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({
+      ok: false,
+      error: "This ticket is not assigned to you.",
+    });
+    expect(tickets.fillSiteEquipment).not.toHaveBeenCalled();
+  });
+
+  it("the database's refusal reads as who may record brands", async () => {
+    vi.mocked(requireTicketRole).mockResolvedValue(ENGINEER);
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: null,
+      error: "Only the service desk or the engineer on this ticket can record the plant's brands",
+    });
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({ ok: false, error: BRANDS_NOT_YOURS });
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("passes the database's other refusals on", async () => {
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: null,
+      error: "This ticket is not linked to a plant",
+    });
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({
+      ok: false,
+      error: "This ticket is not linked to a plant",
+    });
+  });
+
+  it("a coordinator is refused, whatever the ticket", async () => {
+    vi.mocked(requireTicketRole).mockResolvedValue(COORDINATOR);
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({ ok: false, error: BRANDS_NOT_YOURS });
+    expect(tickets.fillSiteEquipment).not.toHaveBeenCalled();
+  });
+
+  it("asks for a brand when none was typed", async () => {
+    expect(await brands({ panel_brand: "  ", inverter_brand: "" })).toEqual({
+      ok: false,
+      error: BRANDS_REQUIRED,
+    });
+    expect(tickets.fillSiteEquipment).not.toHaveBeenCalled();
+  });
+
+  it("refuses a brand longer than the database keeps", async () => {
+    const result = await brands({ inverter_brand: "x".repeat(81) });
+    expect(result).toEqual({
+      ok: false,
+      error: "Inverter brand is too long — 80 characters at most.",
+    });
+  });
+
+  it("says so when someone recorded another brand first — theirs is kept", async () => {
+    tickets.fillSiteEquipment.mockResolvedValue({
+      brands: { panel_brand: "Adani Solar", inverter_brand: null },
+      error: null,
+    });
+    expect(await brands({ panel_brand: "Waaree" })).toEqual({
+      ok: true,
+      data: { message: "The panel brand was already recorded as Adani Solar — it was kept." },
+    });
   });
 });

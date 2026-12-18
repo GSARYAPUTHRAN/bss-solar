@@ -30,11 +30,13 @@ type ProjectValues = Partial<TablesInsert<"projects">>;
  * removed by `cleanup()` — the seed that every other suite relies on stays
  * exactly as `supabase db reset` left it. Deleting a work order cascades to its
  * project, milestones and payments; tickets (`on delete set null`),
+ * service-only plants (after their tickets: `on delete restrict`),
  * notifications and push subscriptions are removed explicitly.
  */
 export function createFixtures(db: Db = serviceClient()) {
   const workOrders = new Set<string>();
   const tickets = new Set<string>();
+  const plants = new Set<string>();
   const notifications = new Set<string>();
   const pushEndpoints = new Set<string>();
 
@@ -239,6 +241,29 @@ export function createFixtures(db: Db = serviceClient()) {
     return id;
   }
 
+  /**
+   * A service-only plant (a plant BSS services but did not install). A name
+   * and a phone by default; pass a consumer number to find it by that.
+   */
+  async function plant(
+    values: Partial<TablesInsert<"service_plants">> = {},
+  ): Promise<string> {
+    const { id } = must(
+      await db
+        .from("service_plants")
+        .insert({
+          client_name: `Fixture Plant ${uniqueTag()}`,
+          client_phone: "+91 90000 00000",
+          ...values,
+        })
+        .select("id")
+        .single(),
+      "fixture service plant",
+    );
+    plants.add(id);
+    return id;
+  }
+
   async function notification(
     values: Pick<TablesInsert<"notifications">, "recipient_id"> &
       Partial<TablesInsert<"notifications">>,
@@ -276,6 +301,12 @@ export function createFixtures(db: Db = serviceClient()) {
         .from("service_tickets")
         .delete()
         .in("id", [...tickets]);
+    if (plants.size) {
+      await db
+        .from("service_plants")
+        .delete()
+        .in("id", [...plants]);
+    }
     if (notifications.size) {
       await db
         .from("notifications")
@@ -294,6 +325,7 @@ export function createFixtures(db: Db = serviceClient()) {
         .delete()
         .in("id", [...workOrders]);
     tickets.clear();
+    plants.clear();
     notifications.clear();
     pushEndpoints.clear();
     workOrders.clear();
@@ -308,10 +340,15 @@ export function createFixtures(db: Db = serviceClient()) {
     clearIncentive,
     payment,
     ticket,
+    plant,
     notification,
     pushEndpoint,
     /** Adopt a work order created some other way (an RPC, an RLS-scoped insert). */
     trackWorkOrder: (id: string) => void workOrders.add(id),
+    /** Adopt a ticket created some other way (an RLS-scoped insert). */
+    trackTicket: (id: string) => void tickets.add(id),
+    /** Adopt a service-only plant created some other way (an RLS-scoped insert). */
+    trackPlant: (id: string) => void plants.add(id),
     /** Adopt a notification created some other way (e.g. an upsert). */
     trackNotification: (id: string) => void notifications.add(id),
     cleanup,
@@ -320,18 +357,25 @@ export function createFixtures(db: Db = serviceClient()) {
 
 export type Fixtures = ReturnType<typeof createFixtures>;
 
+type AccountRole = "coordinator" | "service_engineer" | "admin" | "supervisor";
+
 /**
  * Throwaway sign-ins for suites that delete people, created through the auth
  * admin API (as the team page does) and removed by `cleanup()` whatever a test
- * left of them. The role is set by the service role (no auth.uid()), the
- * provisioning path guard_profile_role allows — never 'superadmin'.
+ * left of them. The roles are set by the service role (no auth.uid()), the
+ * provisioning path guard_profile_role allows — never 'superadmin'. One role,
+ * or the roles held (`["coordinator", "service_engineer"]`), working in
+ * `active` (default: the first one given).
  */
 export function createAccounts(db: Db = serviceClient()) {
   const ids = new Set<string>();
 
   async function account(
-    role: "coordinator" | "service_engineer" | "admin" | "supervisor" = "coordinator",
+    roles: AccountRole | AccountRole[] = "coordinator",
+    active?: AccountRole,
   ): Promise<{ id: string; email: string; password: string; fullName: string }> {
+    const held = Array.isArray(roles) ? roles : [roles];
+    const role = active ?? held[0];
     const tag = uniqueTag();
     const email = `disposable-${tag}@bsssolar.test`;
     const password = "Disposable@12345";
@@ -347,10 +391,10 @@ export function createAccounts(db: Db = serviceClient()) {
     }
     const id = created.data.user.id;
     ids.add(id);
-    if (role !== "coordinator") {
+    if (role !== "coordinator" || held.length !== 1 || held[0] !== "coordinator") {
       must(
-        await db.from("profiles").update({ role }).eq("id", id).select("id"),
-        "disposable account role",
+        await db.from("profiles").update({ role, roles: held }).eq("id", id).select("id"),
+        "disposable account roles",
       );
     }
     return { id, email, password, fullName };

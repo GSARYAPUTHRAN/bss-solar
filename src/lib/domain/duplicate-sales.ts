@@ -114,6 +114,29 @@ export function normaliseConsumerNumber(value: string | null | undefined): strin
   return /[1-9]/.test(key) ? key : null;
 }
 
+/**
+ * What separates two consumer numbers typed into one field: "…941, …942" (a
+ * sale of two connections), "…941,,,,," (a sheet's empty cells). Spaces,
+ * dashes, slashes and dots are not separators: numbers are typed with them.
+ * The same class as guard_service_plant()'s split in SQL.
+ */
+export const CONSUMER_NUMBER_SEPARATORS = /[,;&|\r\n]+/;
+
+/**
+ * Every consumer number in a field, each as compared
+ * ({@link normaliseConsumerNumber}), once each; placeholders left out. A
+ * plant's number is checked against each number of a sale's field, so
+ * "1145459024941,,,,," or "1145459024941, 1145459024942" still names
+ * 1145459024941 — the field as a whole would not.
+ */
+export function consumerKeys(value: string | null | undefined): string[] {
+  const keys = (value ?? "")
+    .split(CONSUMER_NUMBER_SEPARATORS)
+    .map((piece) => normaliseConsumerNumber(piece))
+    .filter((key): key is string => key !== null);
+  return [...new Set(keys)];
+}
+
 /** Both sales have a consumer number and they differ: two connections, so two sales. */
 function otherConnection(a: CleanupSale, b: CleanupSale): boolean {
   const na = normaliseConsumerNumber(a.consumerNumber);

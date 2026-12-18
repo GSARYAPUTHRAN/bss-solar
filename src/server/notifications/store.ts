@@ -29,9 +29,13 @@ const USERS_PER_LOOKUP = MAX_ROWS_PER_REQUEST / MAX_DEVICES_PER_USER;
  * on their own inbox — see migration 20261010120500). Server-only.
  */
 export interface NotificationStore {
-  /** Every admin + the SuperAdmin. */
+  /** Every account holding an office role: the admins and the SuperAdmin. */
   officeIds(): Promise<string[]>;
-  /** Every supervisor (the service desk). */
+  /**
+   * Every account holding the supervisor role (the service desk), whichever
+   * role they work in now: someone who is also a coordinator still hears of
+   * every ticket.
+   */
   supervisorIds(): Promise<string[]>;
   /**
    * Insert rows; a row whose (recipient, dedupe_key) was ever sent before is
@@ -51,7 +55,7 @@ export function serviceRoleStore(): NotificationStore {
       const { data, error } = await db
         .from("profiles")
         .select("id")
-        .in("role", OFFICE_ROLES);
+        .overlaps("roles", OFFICE_ROLES);
       if (error) throw new Error(`office lookup failed: ${error.message}`);
       return (data ?? []).map((r) => r.id);
     },
@@ -60,7 +64,7 @@ export function serviceRoleStore(): NotificationStore {
       const { data, error } = await db
         .from("profiles")
         .select("id")
-        .eq("role", "supervisor");
+        .contains("roles", ["supervisor"]);
       if (error) throw new Error(`supervisor lookup failed: ${error.message}`);
       return (data ?? []).map((r) => r.id);
     },

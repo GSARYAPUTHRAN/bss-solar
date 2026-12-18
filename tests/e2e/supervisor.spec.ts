@@ -34,18 +34,20 @@ const field = (page: Page, label: string) =>
   page.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd");
 
 test.describe("supervisor", () => {
-  test("lands on every ticket, with only tickets, the service report and notifications to hand", async ({
+  test("lands on every ticket, with only tickets, the service report, plants and notifications to hand", async ({
     page,
   }) => {
     await signIn(page, ACCOUNTS.supervisor);
     await expect(page.getByRole("heading", { name: "Service Tickets", exact: true })).toBeVisible();
 
-    // The whole navigation: the tickets and the service report. The bell is in the header.
+    // The whole navigation: the tickets, the service report and the plants BSS
+    // services but did not install. The bell is in the header.
     const nav = page.locator("aside");
     await expect(nav.getByRole("link", { name: "Service Tickets" })).toBeVisible();
     expect(await nav.getByRole("link").allTextContents()).toEqual([
       "Service Tickets",
       "Service report",
+      "Service-only plants",
     ]);
     await expect(page.getByRole("button", { name: /^notifications(, \d+ unread)?$/i })).toBeVisible();
 

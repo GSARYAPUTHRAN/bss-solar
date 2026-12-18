@@ -23,6 +23,8 @@ function ticket(over: Partial<ServiceTicketFact>): ServiceTicketFact {
     engineerName: "Anil Kumar",
     clientName: null,
     projectId: null,
+    siteKind: null,
+    consumerNumber: null,
     panelBrand: null,
     inverterBrand: null,
     scheduledDate: null,

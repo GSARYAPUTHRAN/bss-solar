@@ -80,6 +80,7 @@ report as (
     ('work_order_coordinators', (select count(*) from public.work_order_coordinators)),
     ('payments', (select count(*) from public.payments)),
     ('service_tickets', (select count(*) from public.service_tickets)),
+    ('service_plants', (select count(*) from public.service_plants)),
     ('project_milestones', (select count(*) from public.project_milestones)),
     ('projects', (select count(*) from public.projects)),
     ('work_orders', (select count(*) from public.work_orders)),

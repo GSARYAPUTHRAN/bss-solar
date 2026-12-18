@@ -3,10 +3,10 @@ import { LIST_QUERY_LIMIT } from "@/lib/constants";
 import {
   fetchCountedPage,
   rangeFor,
-  sanitizeSearch,
   type PageParams,
   type PageResult,
 } from "@/lib/pagination";
+import { WORK_ORDER_SEARCH, searchFilter } from "@/lib/search";
 import type { AdvanceDetails } from "@/lib/domain/advance";
 import { normalizeCoordinatorIds } from "@/lib/domain/coordinators";
 import { isFinancingType } from "@/lib/domain/payment";
@@ -51,7 +51,7 @@ const SELECT = `id, coordinator_id, client_name, client_phone, address,
   plan_type, plant_capacity, plant_capacity_kw, advance_amount, advance_method,
   advance_paid_on, advance_reference, total_cost, order_date,
   status, consumer_number, notes, kseb_section, financing_type, loan_bank_name,
-  feasibility_date, created_at, updated_at,
+  feasibility_date, location_url, created_at, updated_at,
   coordinators:work_order_coordinators!work_order_coordinators_work_order_id_fkey(
     coordinator_id, sort_order, created_at,
     profile:profiles!work_order_coordinators_coordinator_id_fkey(id, full_name)
@@ -144,6 +144,11 @@ export interface WorkOrderDetailsInput {
    * custom plan). Copied to the project, and from it, by trigger.
    */
   feasibility_date: string | null;
+  /**
+   * An optional Google Maps link to the site (https only — the database checks
+   * it). Left out, the stored link is kept (a form from before the field).
+   */
+  location_url?: string | null;
 }
 
 /**
@@ -223,13 +228,10 @@ export const workOrdersRepository = {
         .from("work_orders_list")
         .select("*", { count: "exact", head });
 
-      const q = sanitizeSearch(params.q);
-      if (q) {
-        const like = `%${q}%`;
-        query = query.or(
-          `client_name.ilike.${like},client_phone.ilike.${like},address.ilike.${like},coordinator_name.ilike.${like},consumer_number.ilike.${like}`,
-        );
-      }
+      // Client, phone, address, any coordinator's name or consumer number —
+      // and a number however it was typed (lib/search.ts).
+      const search = searchFilter(params.q, WORK_ORDER_SEARCH);
+      if (search) query = query.or(search);
 
       // An unknown value is ignored rather than handed to Postgres as a bad
       // enum (or a bad uuid).

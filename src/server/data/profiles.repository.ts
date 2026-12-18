@@ -9,7 +9,7 @@ import { OFFICE_ROLES, WORK_ORDER_OWNER_ROLES } from "@/lib/domain/role";
 import { ACTIVE_TICKET_STATUSES } from "@/lib/domain/ticket-workflow";
 import type { DirectoryAccount } from "@/lib/domain/coordinator-match";
 import type { OwnedWork } from "@/lib/domain/team";
-import type { Profile, UserRole } from "@/lib/types";
+import { PROFILE_COLUMNS, type Profile, type UserRole } from "@/lib/types";
 
 /** A member as a picker/filter option. */
 export type Coordinator = Pick<Profile, "id" | "full_name">;
@@ -24,22 +24,24 @@ export const profilesRepository = {
     const supabase = await createClient();
     const { data } = await supabase
       .from("profiles")
-      .select("*")
+      .select(PROFILE_COLUMNS)
       .order("created_at", { ascending: true });
-    return (data as Profile[]) ?? [];
+    return data ?? [];
   },
 
   /**
    * Members who can own a work order — backs every "coordinator" picker and
-   * filter. Service engineers are deliberately excluded (the DB rejects them as
-   * owners too).
+   * filter: everyone who HOLDS a role that can own one, whatever role they are
+   * working in now (a coordinator who is out as an engineer still owns their
+   * sales). Someone who holds only field-service roles is excluded (the DB
+   * rejects them as owners too).
    */
   async coordinators(): Promise<Coordinator[]> {
     const supabase = await createClient();
     const { data } = await supabase
       .from("profiles")
       .select("id, full_name")
-      .in("role", WORK_ORDER_OWNER_ROLES)
+      .overlaps("roles", WORK_ORDER_OWNER_ROLES)
       .order("full_name", { ascending: true });
     return (data as Coordinator[]) ?? [];
   },
@@ -87,27 +89,56 @@ export const profilesRepository = {
     };
   },
 
-  /** Members a service ticket may be assigned to. */
+  /**
+   * Members a service ticket may be assigned to: everyone who HOLDS the
+   * service engineer role, even while working in another (the database's
+   * assignee check reads the roles held too).
+   */
   async serviceEngineers(): Promise<ServiceEngineer[]> {
     const supabase = await createClient();
     const { data } = await supabase
       .from("profiles")
       .select("id, full_name")
-      .eq("role", "service_engineer")
+      .contains("roles", ["service_engineer"])
       .order("full_name", { ascending: true });
     return (data as ServiceEngineer[]) ?? [];
   },
 
-  async setRole(
+  /**
+   * Write a member's roles held — and, when creating them, their phone — with
+   * the signed-in admin's OWN session, so the database's guard
+   * (`guard_profile_role`) rules on it exactly as it would on any other write:
+   * who may change whose roles, the Super Admin seat, and what a member with
+   * sales or open tickets must keep. The guard also moves the role they work
+   * in when it is taken away (the first role left, coordinator before
+   * supervisor before service engineer). A write that reaches no row (gone, or
+   * not this session's to change) is an error, never a silent success.
+   */
+  async updateMember(
     id: string,
-    role: UserRole,
+    patch: { roles?: UserRole[]; phone?: string | null },
   ): Promise<{ error: string | null }> {
     const supabase = await createClient();
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("profiles")
-      .update({ role })
-      .eq("id", id);
-    return { error: error?.message ?? null };
+      .update(patch)
+      .eq("id", id)
+      .select("id");
+    if (error) return { error: error.message };
+    if (!data || data.length === 0) return { error: "That team member no longer exists." };
+    return { error: null };
+  },
+
+  /**
+   * Work in another role the signed-in person holds (`switch_role()`). The
+   * database refuses a role they do not hold — including one the office took
+   * away a moment before — with 42501.
+   */
+  async switchRole(role: UserRole): Promise<{ error: string | null; notHeld: boolean }> {
+    const supabase = await createClient();
+    const { error } = await supabase.rpc("switch_role", { p_role: role });
+    if (!error) return { error: null, notHeld: false };
+    return { error: error.message, notHeld: error.code === "42501" };
   },
 
   /** Server-side paginated/filtered/sorted page of team members. */
@@ -115,15 +146,16 @@ export const profilesRepository = {
     const supabase = await createClient();
     const [from, to] = rangeFor(params.page, params.pageSize);
 
-    let query = supabase.from("profiles").select("*", { count: "exact" });
+    let query = supabase.from("profiles").select(PROFILE_COLUMNS, { count: "exact" });
 
     const q = sanitizeSearch(params.q);
     if (q) {
       const like = `%${q}%`;
       query = query.or(`full_name.ilike.${like},phone.ilike.${like}`);
     }
+    // The role filter lists everyone who HOLDS the role, whichever they work in.
     if (params.filters.role) {
-      query = query.eq("role", params.filters.role as UserRole);
+      query = query.contains("roles", [params.filters.role as UserRole]);
     }
 
     const sortCol = PROFILE_SORT_COLUMNS.has(params.sort ?? "")
@@ -138,7 +170,7 @@ export const profilesRepository = {
 
     const { data, count } = await query;
     return {
-      rows: (data as Profile[]) ?? [],
+      rows: data ?? [],
       total: count ?? 0,
       page: params.page,
       pageSize: params.pageSize,
@@ -147,15 +179,15 @@ export const profilesRepository = {
 
   /**
    * Number of accounts with org-wide admin rights — `admin` *and* `superadmin`,
-   * since the SuperAdmin is a strict superset. Used to prevent locking out the
-   * last administrator.
+   * since the SuperAdmin is a strict superset — counted by the roles HELD.
+   * Used to prevent locking out the last administrator.
    */
   async adminCount(): Promise<number> {
     const supabase = await createClient();
     const { count } = await supabase
       .from("profiles")
       .select("id", { count: "exact", head: true })
-      .in("role", OFFICE_ROLES);
+      .overlaps("roles", OFFICE_ROLES);
     return count ?? 0;
   },
 
@@ -199,9 +231,9 @@ export const profilesRepository = {
     const supabase = await createClient();
     const { data } = await supabase
       .from("profiles")
-      .select("id, full_name, phone, role, created_at")
+      .select(PROFILE_COLUMNS)
       .eq("id", id)
       .maybeSingle();
-    return (data as Profile) ?? null;
+    return data ?? null;
   },
 };

@@ -33,21 +33,31 @@ function builder(first: Call, result: () => unknown) {
   return proxy;
 }
 
+/** What a read of `profiles` answers (its rows). */
+let rows: unknown;
+/** What a write to `profiles` answers. */
+let updateReply: () => unknown;
+/** What `switch_role()` answers. */
+let switchReply: () => unknown;
+
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({
     from: (table: string) => ({
       select: (columns: string, options?: unknown) =>
         builder(["select", table, columns, options], () => ({
           count: counts[table] ?? 0,
-          data: null,
+          data: rows,
           error: null,
         })),
+      update: (patch: unknown) => builder(["update", table, patch], () => updateReply()),
     }),
-    rpc: (fn: string) =>
-      builder(["rpc", fn], () =>
+    rpc: (fn: string, args?: unknown) =>
+      builder(args === undefined ? ["rpc", fn] : ["rpc", fn, args], () =>
         fn === "account_directory"
           ? accountsReply()
-          : { data: fn === "coordinator_directory" ? directory : null, error: null },
+          : fn === "switch_role"
+            ? switchReply()
+            : { data: fn === "coordinator_directory" ? directory : null, error: null },
       ),
   })),
 }));
@@ -60,7 +70,10 @@ beforeEach(() => {
   recorded = [];
   counts = {};
   directory = [];
+  rows = null;
   accountsReply = () => ({ data: [], error: null });
+  updateReply = () => ({ data: [{ id: PRIYA }], error: null });
+  switchReply = () => ({ data: null, error: null });
 });
 
 describe("profilesRepository.ownedWorkCount", () => {
@@ -187,5 +200,94 @@ describe("profilesRepository.page", () => {
     expect(orders[0]).toEqual(["profiles.order", "created_at", { ascending: false }]);
     expect(orders[orders.length - 1]).toEqual(["profiles.order", "id", { ascending: true }]);
     expect(recorded).toContainEqual(["profiles.range", 10, 19]);
+  });
+});
+
+// --- Held roles: every "people who can do X" list asks who HOLDS the role ----------
+
+describe("lists of people, by the roles they hold", () => {
+  it("lists everyone who may own a sale — coordinators and admins — whatever they work in", async () => {
+    rows = [{ id: PRIYA, full_name: "Priya Suresh" }];
+    expect(await profilesRepository.coordinators()).toEqual([{ id: PRIYA, full_name: "Priya Suresh" }]);
+    expect(recorded).toContainEqual(["profiles.overlaps", "roles", ["coordinator", "admin", "superadmin"]]);
+    expect(recorded.some(([name]) => name === "profiles.eq" || name === "profiles.in")).toBe(false);
+  });
+
+  it("lists everyone who holds the service engineer role, for the engineer pickers", async () => {
+    rows = [{ id: PRIYA, full_name: "Priya Suresh" }];
+    expect(await profilesRepository.serviceEngineers()).toEqual([{ id: PRIYA, full_name: "Priya Suresh" }]);
+    expect(recorded).toContainEqual(["profiles.contains", "roles", ["service_engineer"]]);
+  });
+
+  it("counts everyone who holds an office role, for the last-admin rule", async () => {
+    counts = { profiles: 2 };
+    expect(await profilesRepository.adminCount()).toBe(2);
+    expect(recorded).toContainEqual(["profiles.overlaps", "roles", ["admin", "superadmin"]]);
+  });
+
+  it("filters the Team page by the role held, not the one worked in", async () => {
+    await profilesRepository.page({
+      page: 1,
+      pageSize: 10,
+      q: "",
+      sort: "full_name",
+      dir: "asc",
+      filters: { role: "service_engineer" },
+    });
+    expect(recorded).toContainEqual(["profiles.contains", "roles", ["service_engineer"]]);
+    expect(recorded.some(([name, column]) => name === "profiles.eq" && column === "role")).toBe(false);
+  });
+});
+
+describe("profilesRepository.updateMember", () => {
+  it("writes the roles held through the session's own client, and checks a row was reached", async () => {
+    await expect(
+      profilesRepository.updateMember(PRIYA, { roles: ["coordinator", "service_engineer"] }),
+    ).resolves.toEqual({ error: null });
+    expect(recorded).toEqual([
+      ["update", "profiles", { roles: ["coordinator", "service_engineer"] }],
+      ["profiles.eq", "id", PRIYA],
+      ["profiles.select", "id"],
+    ]);
+  });
+
+  it("reports the database's refusal as it is", async () => {
+    updateReply = () => ({
+      data: null,
+      error: { message: "Only the Super Admin can change an admin's role", code: "42501" },
+    });
+    await expect(profilesRepository.updateMember(PRIYA, { roles: ["coordinator"] })).resolves.toEqual({
+      error: "Only the Super Admin can change an admin's role",
+    });
+  });
+
+  it("never passes off a write that reached nobody as saved", async () => {
+    updateReply = () => ({ data: [], error: null });
+    await expect(profilesRepository.updateMember(PRIYA, { phone: "9847000010" })).resolves.toEqual({
+      error: "That team member no longer exists.",
+    });
+  });
+});
+
+describe("profilesRepository.switchRole", () => {
+  it("asks the database to switch the signed-in person's role", async () => {
+    await expect(profilesRepository.switchRole("service_engineer")).resolves.toEqual({
+      error: null,
+      notHeld: false,
+    });
+    expect(recorded).toEqual([["rpc", "switch_role", { p_role: "service_engineer" }]]);
+  });
+
+  it("tells a role no longer held (42501) from any other failure", async () => {
+    switchReply = () => ({ data: null, error: { message: "You do not hold that role", code: "42501" } });
+    await expect(profilesRepository.switchRole("supervisor")).resolves.toEqual({
+      error: "You do not hold that role",
+      notHeld: true,
+    });
+    switchReply = () => ({ data: null, error: { message: "fetch failed", code: "" } });
+    await expect(profilesRepository.switchRole("supervisor")).resolves.toEqual({
+      error: "fetch failed",
+      notHeld: false,
+    });
   });
 });

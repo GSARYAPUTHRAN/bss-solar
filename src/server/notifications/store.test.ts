@@ -17,7 +17,7 @@ function recordedQuery(result: Result) {
     then: (resolve: (r: Result) => unknown, reject: (e: unknown) => unknown) =>
       Promise.resolve(result).then(resolve, reject),
   };
-  for (const method of ["select", "in", "eq", "order", "limit", "delete"]) {
+  for (const method of ["select", "in", "eq", "overlaps", "contains", "order", "limit", "delete"]) {
     builder[method] = (...args: unknown[]) => {
       calls.push([method, ...args]);
       return builder;
@@ -42,7 +42,7 @@ function row(recipient: string, dedupeKey: string | null): NewNotification {
 beforeEach(() => vi.resetAllMocks());
 
 describe("officeIds / supervisorIds", () => {
-  it("reads every admin and the Super Admin as the office", async () => {
+  it("reads everyone who holds an office role as the office, whatever they work in", async () => {
     const query = recordedQuery(ok([{ id: "admin-1" }, { id: "super-1" }]));
     db.from.mockReturnValue(query.builder);
 
@@ -50,11 +50,11 @@ describe("officeIds / supervisorIds", () => {
     expect(db.from).toHaveBeenCalledWith("profiles");
     expect(query.calls).toEqual([
       ["select", "id"],
-      ["in", "role", ["admin", "superadmin"]],
+      ["overlaps", "roles", ["admin", "superadmin"]],
     ]);
   });
 
-  it("reads every supervisor — and only them — as the service desk", async () => {
+  it("reads everyone who holds the supervisor role — and only them — as the service desk", async () => {
     const query = recordedQuery(ok([{ id: "sup-1" }, { id: "sup-2" }]));
     db.from.mockReturnValue(query.builder);
 
@@ -62,7 +62,7 @@ describe("officeIds / supervisorIds", () => {
     expect(db.from).toHaveBeenCalledWith("profiles");
     expect(query.calls).toEqual([
       ["select", "id"],
-      ["eq", "role", "supervisor"],
+      ["contains", "roles", ["supervisor"]],
     ]);
   });
 

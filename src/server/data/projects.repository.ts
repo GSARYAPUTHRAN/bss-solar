@@ -1,16 +1,12 @@
 import { createClient } from "@/lib/supabase/server";
-import {
-  LIST_QUERY_LIMIT,
-  PROJECT_PICKER_LIMIT,
-  STAGE_LABELS,
-} from "@/lib/constants";
+import { BOARD_LIMIT, STAGE_LABELS } from "@/lib/constants";
 import {
   fetchCountedPage,
   rangeFor,
-  sanitizeSearch,
   type PageParams,
   type PageResult,
 } from "@/lib/pagination";
+import { PROJECT_SEARCH, searchFilter } from "@/lib/search";
 import { normalizeCoordinatorIds } from "@/lib/domain/coordinators";
 import { FEASIBILITY_WARNING_DAYS } from "@/lib/domain/kseb";
 import { incentivePaid } from "@/lib/domain/incentives";
@@ -30,6 +26,7 @@ import {
 } from "@/lib/domain/project-list";
 import { deleteRolesLabel } from "@/lib/domain/role";
 import { oneToOne } from "./embeds";
+import { readAllPages } from "./read-all";
 import type { PlantEquipment } from "@/lib/domain/equipment";
 import type { DocumentsHandoverInput } from "@/lib/domain/documents-handover";
 import type {
@@ -64,7 +61,7 @@ const PROJECT_COLUMNS = `id, work_order_id, current_stage, is_completed,
 const WORK_ORDER_COLUMNS = `id, coordinator_id, client_name, client_phone, address,
   plant_capacity, plan_type, plant_capacity_kw, advance_amount, total_cost, order_date, status,
   consumer_number, notes, kseb_section, financing_type, loan_bank_name,
-  created_at, updated_at`;
+  location_url, created_at, updated_at`;
 
 /**
  * Everyone on the sale with the incentive the caller may read: the office gets
@@ -170,14 +167,6 @@ export interface ProjectBrief
   total_cost: number;
   advance_amount: number | null;
   coordinators: SaleCoordinator[];
-}
-
-export interface ProjectOption {
-  id: string;
-  client_name: string;
-  plant_capacity: string;
-  /** Set when the project was cancelled or refunded (so a picker can say so). */
-  cancellation: ProjectCancellation | null;
 }
 
 export type MilestoneSlice = Pick<
@@ -328,21 +317,34 @@ type BriefRow = Omit<
  */
 export const projectsRepository = {
   /**
-   * Rows for the board (bounded, newest first). The board reads the flattened
-   * view: payment state comes from the payments ledger and the feasibility
-   * clock from SQL, neither of which a plain projects select can provide.
+   * Rows for the board, newest first: every project the caller may see — read
+   * a page at a time, past PostgREST's 1000 rows a request, since the board's
+   * search looks across all of them — up to `limit` ({@link BOARD_LIMIT}; the
+   * board says when it stopped there). The board reads the flattened view:
+   * payment state comes from the payments ledger and the feasibility clock
+   * from SQL, neither of which a plain projects select can provide. A failed
+   * read is logged and shows an empty board, as before.
    */
-  async board(limit: number = LIST_QUERY_LIMIT): Promise<ProjectListRow[]> {
+  async board(limit: number = BOARD_LIMIT): Promise<ProjectListRow[]> {
     const supabase = await createClient();
-    const { data } = await supabase
-      .from("projects_list")
-      .select("*")
-      .order("created_at", { ascending: false })
-      // Unique last (an import's rows share one created_at): the same rows make
-      // the cut every time.
-      .order("id", { ascending: true })
-      .limit(limit);
-    return (data as ProjectListRow[] | null) ?? [];
+    try {
+      return await readAllPages<ProjectListRow>(
+        (from, to) =>
+          supabase
+            .from("projects_list")
+            .select("*")
+            .order("created_at", { ascending: false })
+            // Unique last (an import's rows share one created_at): the pages
+            // neither skip nor repeat a row, and the same rows make the cut.
+            .order("id", { ascending: true })
+            .range(from, to),
+        (message) => new Error(message),
+        limit,
+      );
+    } catch (error) {
+      console.error("[projects] board unavailable:", error);
+      return [];
+    }
   },
 
   /** Most-recent slice (flattened rows) for dashboard/overview contexts. */
@@ -383,14 +385,11 @@ export const projectsRepository = {
         .from("projects_list")
         .select("*", { count: "exact", head });
 
-      const q = sanitizeSearch(params.q);
-      if (q) {
-        const like = `%${q}%`;
-        // coordinator_name lists every coordinator of the sale.
-        query = query.or(
-          `client_name.ilike.${like},coordinator_name.ilike.${like},consumer_number.ilike.${like}`,
-        );
-      }
+      // Client, phone, address, consumer number, and every coordinator of the
+      // sale (coordinator_name lists them all) — a number however it was typed
+      // (lib/search.ts; the board filters with the same spec).
+      const search = searchFilter(params.q, PROJECT_SEARCH);
+      if (search) query = query.or(search);
 
       if (isProjectStatusFilter(status)) {
         switch (status) {
@@ -564,25 +563,6 @@ export const projectsRepository = {
         work_order.advance_amount === null ? null : amount(work_order.advance_amount),
       coordinators: mapCoordinators(work_order.coordinators),
     };
-  },
-
-  async options(): Promise<ProjectOption[]> {
-    const supabase = await createClient();
-    const { data } = await supabase
-      .from("projects")
-      .select(
-        `id, cancellation,
-         work_order:work_orders!projects_work_order_id_fkey(client_name, plant_capacity)`,
-      )
-      .order("created_at", { ascending: false })
-      .limit(PROJECT_PICKER_LIMIT);
-
-    return (data ?? []).map((p) => ({
-      id: p.id,
-      client_name: p.work_order?.client_name ?? "Project",
-      plant_capacity: p.work_order?.plant_capacity ?? "",
-      cancellation: p.cancellation ?? null,
-    }));
   },
 
   async existsForWorkOrder(workOrderId: string): Promise<boolean> {

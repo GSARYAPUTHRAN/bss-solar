@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import { buildServiceDoc } from "./pdf";
-import type { ServiceTicket } from "./types";
+import type { ServiceTicket, TicketSite } from "./types";
 
 function ticket(overrides: Partial<ServiceTicket> = {}): ServiceTicket {
   return {
@@ -75,5 +75,75 @@ describe("buildServiceDoc", () => {
     );
     expect(doc).toBeTruthy();
     expect(typeof doc.output("datauristring")).toBe("string");
+  });
+});
+
+/** A ticket's site as the list view gives it: here a service-only plant. */
+function site(overrides: Partial<TicketSite> = {}): TicketSite {
+  return {
+    client_name: "Babu Raj",
+    client_phone: "98470 98765",
+    address: "Pattom",
+    plant_capacity: "5kW",
+    consumer_number: "11456 7890-1234",
+    kseb_section: "Pattom",
+    panel_brand: "Demo Panels C",
+    inverter_brand: "Demo Inverters X",
+    assignee_name: null,
+    created_by_name: null,
+    service_plant_id: "sp1",
+    site_kind: "service_plant",
+    plan_type: null,
+    installer: "SunTech Installers",
+    commissioned_on: null,
+    location_url: null,
+    site_completed: true,
+    ...overrides,
+  };
+}
+
+/** The sheet's text as jsPDF writes it (uncompressed: "(…) Tj" per string). */
+function printed(t: ServiceTicket): string {
+  return buildServiceDoc(t).output();
+}
+
+describe("buildServiceDoc — the site's boxes", () => {
+  it("prints a plant's client, its consumer number as Customer ID and its installer as Supplied by", () => {
+    const text = printed(ticket({ project_id: null, project: null, site: site() }));
+    expect(text).toContain("(Babu Raj)");
+    expect(text).toContain("(11456 7890-1234)");
+    expect(text).toContain("(SunTech Installers)");
+  });
+
+  it("falls back to the site's brands when the sheet's makes are empty", () => {
+    const text = printed(
+      ticket({
+        sys_make: null,
+        spv_make: "  ",
+        site: site({ site_kind: "project", installer: "BSS" }),
+      }),
+    );
+    expect(text).toContain("(Make : Demo Inverters X)");
+    expect(text).toContain("(Make : Demo Panels C)");
+  });
+
+  it("prints the sheet's own makes first", () => {
+    const text = printed(ticket({ site: site({ site_kind: "project", installer: "BSS" }) }));
+    expect(text).toContain("(Make : Luminous)");
+    expect(text).toContain("(Make : Adani)");
+    expect(text).not.toContain("(Make : Demo Inverters X)");
+  });
+
+  it("keeps the joined work order's client when the ticket has no site read", () => {
+    expect(printed(ticket({ site: null }))).toContain("(Test Client)");
+  });
+
+  it("prints the client passed in over the site's", () => {
+    const doc = buildServiceDoc(ticket({ site: site() }), {
+      client_name: "Passed Client",
+      address: null,
+      client_phone: null,
+    });
+    expect(doc.output()).toContain("(Passed Client)");
   });
 });

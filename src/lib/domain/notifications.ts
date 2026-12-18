@@ -300,6 +300,8 @@ export type NotificationEvent = Actor &
         coordinatorIds: readonly string[];
         /** Raised outside the office (a coordinator or a supervisor): the office hears too. */
         notifyOffice: boolean;
+        /** Told about this ticket by a message of their own in the same batch (`withoutRepeats`). */
+        exceptIds?: readonly string[];
       }
     | {
         type: "ticket.progress";
@@ -314,6 +316,8 @@ export type NotificationEvent = Actor &
         engineerName?: string | null;
         /** The visit date after the change. */
         scheduledDate?: string | null;
+        /** Told about this ticket by a message of their own in the same batch (`withoutRepeats`). */
+        exceptIds?: readonly string[];
       }
     | {
         type: "feasibility.expiring";
@@ -347,6 +351,8 @@ export interface Audience {
   /** Every supervisor (the service desk). */
   supervisors: boolean;
   users: string[];
+  /** Left out whatever else names them: they hear about it another way. */
+  except?: string[];
 }
 
 export function audienceFor(event: NotificationEvent): Audience {
@@ -385,10 +391,53 @@ export function audienceFor(event: NotificationEvent): Audience {
         office: event.notifyOffice,
         supervisors: true,
         users: [...event.coordinatorIds],
+        ...exceptFor(event),
       };
     case "ticket.progress":
-      return { office: false, supervisors: true, users: [...event.coordinatorIds] };
+      return {
+        office: false,
+        supervisors: true,
+        users: [...event.coordinatorIds],
+        ...exceptFor(event),
+      };
   }
+}
+
+function exceptFor(event: { exceptIds?: readonly string[] }): Pick<Audience, "except"> {
+  return event.exceptIds?.length ? { except: [...event.exceptIds] } : {};
+}
+
+/** The events that tell one engineer about a ticket of theirs. */
+const ENGINEER_TICKET_EVENTS = new Set<NotificationEvent["type"]>([
+  "ticket.assigned",
+  "ticket.unassigned",
+  "ticket.updated",
+]);
+
+/**
+ * One action's events, each person told about a ticket once. A person may
+ * hold several roles, so the engineer an action assigns (or moves, or takes
+ * off) a ticket can also be a supervisor, or a coordinator of the client — and
+ * hear "New service ticket" or the ticket's progress as well as the message
+ * meant for them, in two inbox rows and two pushes. Their own message is the
+ * one kept: they are left out of the same ticket's `ticket.created` and
+ * `ticket.progress` in the batch.
+ */
+export function withoutRepeats(events: readonly NotificationEvent[]): NotificationEvent[] {
+  const told = new Map<string, Set<string>>();
+  for (const event of events) {
+    if (ENGINEER_TICKET_EVENTS.has(event.type) && "engineerId" in event && "ticketId" in event) {
+      const ids = told.get(event.ticketId) ?? new Set<string>();
+      ids.add(event.engineerId);
+      told.set(event.ticketId, ids);
+    }
+  }
+  return events.map((event) => {
+    if (event.type !== "ticket.created" && event.type !== "ticket.progress") return event;
+    const ids = told.get(event.ticketId);
+    if (!ids) return event;
+    return { ...event, exceptIds: [...new Set([...(event.exceptIds ?? []), ...ids])] };
+  });
 }
 
 /** Unique recipient ids for an audience, never including the actor. */
@@ -403,6 +452,7 @@ export function resolveRecipients(
   const ids = new Set<string>(audience.users.filter(Boolean));
   if (audience.office) context.officeIds.forEach((id) => ids.add(id));
   if (audience.supervisors) context.supervisorIds.forEach((id) => ids.add(id));
+  audience.except?.forEach((id) => ids.delete(id));
   if (context.actorId) ids.delete(context.actorId);
   return [...ids];
 }

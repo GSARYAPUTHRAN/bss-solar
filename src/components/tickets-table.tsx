@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Wrench, Plus } from "lucide-react";
+import { Plus, SearchX, Wrench } from "lucide-react";
 import { DataTable, ServerDataTable } from "@/components/data-table";
 import type { ColumnDef, FilterDef, SearchDef } from "@/components/data-table";
 import { EmptyState } from "@/components/layout";
@@ -19,6 +19,7 @@ import {
 import { TICKET_STATUS, statusOptions } from "@/lib/domain/status";
 import { UNASSIGNED_ENGINEER_FILTER } from "@/lib/domain/ticket-workflow";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { TICKET_SEARCH, matchesSearch, searchHref } from "@/lib/search";
 import type { ServiceEngineer } from "@/server/data/profiles.repository";
 import type { TicketListRow, TicketType } from "@/lib/types";
 
@@ -46,13 +47,23 @@ function AgeChip({ ticket: t, now }: { ticket: TicketListRow; now: number }) {
 }
 
 /**
+ * What the client is known by besides the name — the consumer number, else the
+ * phone — so a search by either shows why the row matched.
+ */
+function clientKey(t: TicketListRow): string | null {
+  return t.consumer_number ?? t.client_phone ?? null;
+}
+
+/**
  * The ticket on a phone: the client, the kind of visit and who holds it, then
  * its status and age — what the hidden columns say on a wider screen.
  */
 function MobileSummary({ ticket: t, now }: { ticket: TicketListRow; now: number }) {
+  const key = clientKey(t);
   return (
     <div className="mt-1 space-y-1.5 whitespace-normal md:hidden">
       <p className="break-words text-sm">{t.client_name ?? "No project linked"}</p>
+      {key && <p className="break-words text-xs text-muted-foreground">{key}</p>}
       <p className="break-words text-xs text-muted-foreground">
         {TICKET_TYPE_LABELS[t.ticket_type]} ·{" "}
         <AssigneeLabel name={t.assignee_name} status={t.status} />
@@ -113,7 +124,15 @@ export function TicketsTable({
       header: "Client",
       className: FROM_MD,
       headerClassName: FROM_MD,
-      cell: (t) => t.client_name ?? "—",
+      cell: (t) => {
+        const key = clientKey(t);
+        return (
+          <>
+            {t.client_name ?? "—"}
+            {key && <div className="text-xs text-muted-foreground">{key}</div>}
+          </>
+        );
+      },
     },
     {
       id: "engineer",
@@ -235,12 +254,29 @@ export function TicketsTable({
     brandFilter("inverter_brand"),
   ];
 
+  // The repository searches the server list with the same spec.
   const search: SearchDef<TicketListRow> = {
-    placeholder: "Search ticket no. or client…",
-    columns: ["ticket_no", "client_name"],
-    predicate: (t, q) =>
-      (t.ticket_no ?? "").toLowerCase().includes(q) ||
-      (t.client_name ?? "").toLowerCase().includes(q),
+    placeholder: TICKET_SEARCH.placeholder,
+    predicate: (t, q) => matchesSearch(t, q, TICKET_SEARCH),
+    // A caller the list does not know yet is a new complaint: raise it from
+    // here, the search carried to the form's site picker.
+    noMatches: (q) => (
+      <EmptyState
+        icon={SearchX}
+        title={`No tickets match “${q}”`}
+        description={`Search by ticket no., client, phone or consumer no. ${
+          manager ? "A new complaint?" : "A new problem for your client?"
+        } Raise a ticket for it.`}
+        action={
+          <Button asChild className="h-10 max-w-full md:h-8">
+            <Link href={searchHref("/tickets/new", q)}>
+              <Plus className="mr-2 h-4 w-4" />
+              <span className="truncate">Raise a ticket for “{q}”</span>
+            </Link>
+          </Button>
+        }
+      />
+    ),
   };
 
   const emptyState = manager ? (

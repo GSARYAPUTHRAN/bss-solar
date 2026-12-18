@@ -25,21 +25,31 @@ vi.mock("@/server/data/profiles.repository", () => ({
     accounts: vi.fn(),
     adminCount: vi.fn(),
     ownedWorkCount: vi.fn(),
-    setRole: vi.fn(),
+    updateMember: vi.fn(),
   },
 }));
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin, requireDeleter } from "@/lib/auth";
 import { profilesRepository } from "@/server/data";
-import { deleteTeamMember, updateTeamMember, updateUserRole } from "./actions";
+import { createTeamMember, deleteTeamMember, updateTeamMember, updateUserRoles } from "./actions";
 
 const profiles = vi.mocked(profilesRepository);
 
-const ADMIN = { id: "admin-1", role: "admin", full_name: "BSS Admin" } as Profile;
-const SUPERADMIN = { id: "super-1", role: "superadmin", full_name: "Boss" } as Profile;
+const ADMIN = { id: "admin-1", role: "admin", roles: ["admin"], full_name: "BSS Admin" } as Profile;
+const SUPERADMIN = {
+  id: "super-1",
+  role: "superadmin",
+  roles: ["superadmin"],
+  full_name: "Boss",
+} as Profile;
 /** Priya never logged a work order — she only joined Rahul's sale. */
-const PRIYA = { id: "priya-1", role: "coordinator", full_name: "Priya Suresh" } as Profile;
+const PRIYA = {
+  id: "priya-1",
+  role: "coordinator",
+  roles: ["coordinator"],
+  full_name: "Priya Suresh",
+} as Profile;
 
 const NOTHING = { workOrders: 0, projects: 0, activeTickets: 0 };
 const SHARES_ONE_SALE = { workOrders: 1, projects: 1, activeTickets: 0 };
@@ -54,9 +64,10 @@ beforeEach(() => {
   profiles.byId.mockResolvedValue(PRIYA);
   profiles.adminCount.mockResolvedValue(2);
   profiles.ownedWorkCount.mockResolvedValue(NOTHING);
-  profiles.setRole.mockResolvedValue({ error: null });
+  profiles.updateMember.mockResolvedValue({ error: null });
   adminClient.auth.admin.deleteUser.mockResolvedValue({ error: null });
   adminClient.auth.admin.updateUserById.mockResolvedValue({ error: null });
+  adminClient.auth.admin.createUser.mockResolvedValue({ data: { user: { id: "new-1" } }, error: null });
   createAdminClient.mockReturnValue(adminClient);
   adminClient.from.mockReturnValue({
     update: (patch: unknown) => ({
@@ -67,111 +78,299 @@ beforeEach(() => {
   profiles.accounts.mockResolvedValue({ accounts: DIRECTORY, error: null });
 });
 
-describe("updateUserRole", () => {
-  it("makes a coordinator with no sales an engineer", async () => {
-    await expect(updateUserRole("priya-1", "service_engineer")).resolves.toEqual({
-      ok: true,
-      data: undefined,
+// --- createTeamMember --------------------------------------------------------------
+
+describe("createTeamMember", () => {
+  /** The /team/new form, with the roles ticked. */
+  function newMember(roles: string[], fields: Record<string, string> = {}): FormData {
+    const data = form({
+      full_name: "Faisal Hameed",
+      email: "faisal@bsssolar.in",
+      password: "a-long-enough-secret",
+      ...fields,
     });
-    expect(profiles.setRole).toHaveBeenCalledWith("priya-1", "service_engineer");
+    for (const role of roles) data.append("roles", role);
+    return data;
+  }
+  const refused = (message: string) => `REDIRECT:/team/new?error=${encodeURIComponent(message)}`;
+  const ADDED = `REDIRECT:/team?flash=${encodeURIComponent("Team member added.")}`;
+
+  it("creates the account with the service role and writes the roles with the admin's own session", async () => {
+    await expect(
+      createTeamMember(newMember(["service_engineer", "coordinator"], { phone: "9847000010" })),
+    ).rejects.toThrow(ADDED);
+    expect(adminClient.auth.admin.createUser).toHaveBeenCalledWith({
+      email: "faisal@bsssolar.in",
+      password: "a-long-enough-secret",
+      email_confirm: true,
+      user_metadata: { full_name: "Faisal Hameed" },
+    });
+    expect(profiles.updateMember).toHaveBeenCalledWith("new-1", {
+      phone: "9847000010",
+      roles: ["coordinator", "service_engineer"],
+    });
+    // The service role never writes the profile: the database's guard rules on the roles.
+    expect(adminClient.from).not.toHaveBeenCalled();
+    expect(revalidatePath).toHaveBeenCalledWith("/team");
   });
 
-  it("will not make a member of a shared sale an engineer, and says how to fix it", async () => {
+  it("writes nothing more for a plain coordinator with no phone (the account starts as one)", async () => {
+    await expect(createTeamMember(newMember(["coordinator"]))).rejects.toThrow(ADDED);
+    expect(profiles.updateMember).not.toHaveBeenCalled();
+  });
+
+  it("makes an admin, who holds that role alone", async () => {
+    await expect(createTeamMember(newMember(["admin"]))).rejects.toThrow(ADDED);
+    expect(profiles.updateMember).toHaveBeenCalledWith("new-1", { roles: ["admin"] });
+  });
+
+  it("still takes the single role a page loaded before the change posts", async () => {
+    await expect(createTeamMember(newMember([], { role: "supervisor" }))).rejects.toThrow(ADDED);
+    expect(profiles.updateMember).toHaveBeenCalledWith("new-1", { roles: ["supervisor"] });
+  });
+
+  it.each([
+    ["no role", [], "Choose at least one role."],
+    ["Admin with another role", ["admin", "coordinator"], "Admin is held on its own — untick the other roles, or untick Admin."],
+    ["the Super Admin seat", ["superadmin"], "The Super Admin role cannot be changed here. It is set directly on the database."],
+    ["an unknown role", ["owner"], "Invalid role."],
+  ])("refuses %s before creating anything", async (_what, roles, message) => {
+    await expect(createTeamMember(newMember(roles))).rejects.toThrow(refused(message));
+    expect(adminClient.auth.admin.createUser).not.toHaveBeenCalled();
+    expect(profiles.updateMember).not.toHaveBeenCalled();
+  });
+
+  it("refuses a short password before creating anything", async () => {
+    await expect(createTeamMember(newMember(["coordinator"], { password: "short" }))).rejects.toThrow(
+      /^REDIRECT:\/team\/new\?error=Password%20must%20be%20at%20least/,
+    );
+    expect(adminClient.auth.admin.createUser).not.toHaveBeenCalled();
+  });
+
+  it("removes the new account again when the roles are refused, so the e-mail can be reused", async () => {
+    profiles.updateMember.mockResolvedValue({ error: "Only an administrator can change a user role" });
+    await expect(createTeamMember(newMember(["service_engineer"]))).rejects.toThrow(
+      refused("Could not add the member: Only an administrator can change a user role"),
+    );
+    expect(adminClient.auth.admin.deleteUser).toHaveBeenCalledWith("new-1");
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("reports Auth's refusal and writes no profile", async () => {
+    adminClient.auth.admin.createUser.mockResolvedValue({
+      data: { user: null },
+      error: { message: "A user with this email address has already been registered" },
+    });
+    await expect(createTeamMember(newMember(["coordinator", "supervisor"]))).rejects.toThrow(
+      refused("A user with this email address has already been registered"),
+    );
+    expect(profiles.updateMember).not.toHaveBeenCalled();
+  });
+
+  it("is for the office only: a refused guard creates nothing", async () => {
+    vi.mocked(requireAdmin).mockRejectedValue(new Error("REDIRECT:/work-orders"));
+    await expect(createTeamMember(newMember(["coordinator"]))).rejects.toThrow("REDIRECT:/work-orders");
+    expect(adminClient.auth.admin.createUser).not.toHaveBeenCalled();
+  });
+});
+
+// --- updateUserRoles ---------------------------------------------------------------
+
+describe("updateUserRoles", () => {
+  const SAVED = { ok: true, data: undefined };
+
+  it("makes a coordinator with no sales an engineer", async () => {
+    await expect(updateUserRoles("priya-1", ["service_engineer"])).resolves.toEqual(SAVED);
+    expect(profiles.updateMember).toHaveBeenCalledWith("priya-1", { roles: ["service_engineer"] });
+    expect(revalidatePath).toHaveBeenCalledWith("/team");
+  });
+
+  it("gives a coordinator more roles, written in rank order", async () => {
+    await expect(
+      updateUserRoles("priya-1", ["service_engineer", "coordinator", "supervisor"]),
+    ).resolves.toEqual(SAVED);
+    expect(profiles.updateMember).toHaveBeenCalledWith("priya-1", {
+      roles: ["coordinator", "supervisor", "service_engineer"],
+    });
+  });
+
+  it("lets a coordinator who shares a sale also become an engineer, keeping Coordinator", async () => {
     profiles.ownedWorkCount.mockResolvedValue(SHARES_ONE_SALE);
-    await expect(updateUserRole("priya-1", "service_engineer")).resolves.toEqual({
+    await expect(updateUserRoles("priya-1", ["coordinator", "service_engineer"])).resolves.toEqual(SAVED);
+  });
+
+  it("will not take Coordinator from a member of a shared sale, and says how to fix it", async () => {
+    profiles.ownedWorkCount.mockResolvedValue(SHARES_ONE_SALE);
+    await expect(updateUserRoles("priya-1", ["service_engineer"])).resolves.toEqual({
       ok: false,
       error:
-        "Priya Suresh owns or shares 1 work order and 1 project. Service engineers cannot own sales work — take them off those sales first.",
+        "Priya Suresh owns or shares 1 work order and 1 project. Only coordinators and admins can own sales work — keep Coordinator, or take them off those sales first.",
     });
-    expect(profiles.setRole).not.toHaveBeenCalled();
+    expect(profiles.ownedWorkCount).toHaveBeenCalledWith("priya-1");
+    expect(profiles.updateMember).not.toHaveBeenCalled();
   });
 
-  it("counts the sales before it changes anything (the count is the shared one)", async () => {
-    profiles.ownedWorkCount.mockResolvedValue(SHARES_ONE_SALE);
-    await updateUserRole("priya-1", "service_engineer");
-    expect(profiles.ownedWorkCount).toHaveBeenCalledWith("priya-1");
+  it("will not take Service Engineer from someone with open tickets", async () => {
+    profiles.byId.mockResolvedValue({
+      ...PRIYA,
+      role: "service_engineer",
+      roles: ["coordinator", "service_engineer"],
+    } as Profile);
+    profiles.ownedWorkCount.mockResolvedValue({ ...NOTHING, activeTickets: 2 });
+    await expect(updateUserRoles("priya-1", ["coordinator"])).resolves.toEqual({
+      ok: false,
+      error:
+        "Priya Suresh still has 2 open service tickets. Only service engineers can hold tickets — keep Service Engineer, or reassign them first.",
+    });
+    expect(profiles.updateMember).not.toHaveBeenCalled();
   });
 
   it("lets a member of a shared sale move between the roles that may own one", async () => {
     profiles.ownedWorkCount.mockResolvedValue(SHARES_ONE_SALE);
-    await expect(updateUserRole("priya-1", "admin")).resolves.toEqual({
-      ok: true,
-      data: undefined,
+    await expect(updateUserRoles("priya-1", ["admin"])).resolves.toEqual(SAVED);
+    expect(profiles.updateMember).toHaveBeenCalledWith("priya-1", { roles: ["admin"] });
+  });
+
+  it("writes nothing when the roles held are unchanged", async () => {
+    await expect(updateUserRoles("priya-1", ["coordinator"])).resolves.toEqual(SAVED);
+    expect(profiles.ownedWorkCount).not.toHaveBeenCalled();
+    expect(profiles.updateMember).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no role", [], "Choose at least one role."],
+    ["Admin with another role", ["admin", "service_engineer"], "Admin is held on its own — untick the other roles, or untick Admin."],
+    ["an unknown role", ["owner"], "Invalid role."],
+  ])("refuses %s without reading the member", async (_what, roles, error) => {
+    await expect(updateUserRoles("priya-1", roles)).resolves.toEqual({ ok: false, error });
+    expect(profiles.byId).not.toHaveBeenCalled();
+    expect(profiles.updateMember).not.toHaveBeenCalled();
+  });
+
+  it("never lets anyone change their own roles", async () => {
+    await expect(updateUserRoles("admin-1", ["coordinator"])).resolves.toEqual({
+      ok: false,
+      error: "You cannot change your own roles.",
     });
-    expect(profiles.setRole).toHaveBeenCalledWith("priya-1", "admin");
+    expect(profiles.updateMember).not.toHaveBeenCalled();
+  });
+
+  it("refuses a member whose roles could not be read rather than guess", async () => {
+    profiles.byId.mockResolvedValue({ ...PRIYA, roles: [] } as unknown as Profile);
+    await expect(updateUserRoles("priya-1", ["service_engineer"])).resolves.toEqual({
+      ok: false,
+      error: "This member's roles could not be read. Reload the page and try again.",
+    });
+    expect(profiles.updateMember).not.toHaveBeenCalled();
+  });
+
+  it("reports the database's refusal as it is", async () => {
+    profiles.updateMember.mockResolvedValue({ error: "Only an administrator can change a user role" });
+    await expect(updateUserRoles("priya-1", ["supervisor"])).resolves.toEqual({
+      ok: false,
+      error: "Only an administrator can change a user role",
+    });
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   describe("an admin's role", () => {
-    const MEERA_ADMIN = { id: "admin-2", role: "admin", full_name: "Meera Pillai" } as Profile;
+    const MEERA_ADMIN = {
+      id: "admin-2",
+      role: "admin",
+      roles: ["admin"],
+      full_name: "Meera Pillai",
+    } as Profile;
 
     beforeEach(() => {
       profiles.byId.mockResolvedValue(MEERA_ADMIN);
     });
 
-    it.each(["coordinator", "service_engineer"] as const)(
+    it.each([["coordinator"], ["service_engineer"], ["coordinator", "supervisor"]])(
       "is not another admin's to change (to %s): demote-then-delete is closed",
-      async (to) => {
-        await expect(updateUserRole("admin-2", to)).resolves.toEqual({
+      async (...to) => {
+        await expect(updateUserRoles("admin-2", to)).resolves.toEqual({
           ok: false,
           error: "Only the Super Admin can change an admin's role.",
         });
-        expect(profiles.setRole).not.toHaveBeenCalled();
+        expect(profiles.updateMember).not.toHaveBeenCalled();
       },
     );
 
     it("is refused even though the Super Admin keeps the office staffed", async () => {
       // Two office accounts besides the target, so the last-admin rule would allow it.
       profiles.adminCount.mockResolvedValue(3);
-      await expect(updateUserRole("admin-2", "coordinator")).resolves.toMatchObject({ ok: false });
-      expect(profiles.setRole).not.toHaveBeenCalled();
+      await expect(updateUserRoles("admin-2", ["coordinator"])).resolves.toMatchObject({ ok: false });
+      expect(profiles.updateMember).not.toHaveBeenCalled();
     });
 
-    it("is the Super Admin's to change", async () => {
+    it("is the Super Admin's to change, into several field roles too", async () => {
       vi.mocked(requireAdmin).mockResolvedValue(SUPERADMIN);
-      await expect(updateUserRole("admin-2", "coordinator")).resolves.toEqual({
-        ok: true,
-        data: undefined,
+      await expect(updateUserRoles("admin-2", ["coordinator", "service_engineer"])).resolves.toEqual(SAVED);
+      expect(profiles.updateMember).toHaveBeenCalledWith("admin-2", {
+        roles: ["coordinator", "service_engineer"],
       });
-      expect(profiles.setRole).toHaveBeenCalledWith("admin-2", "coordinator");
     });
 
-    it("judges by the role the database holds now", async () => {
+    it("never leaves the office without an administrator", async () => {
+      vi.mocked(requireAdmin).mockResolvedValue(SUPERADMIN);
+      profiles.adminCount.mockResolvedValue(1);
+      await expect(updateUserRoles("admin-2", ["coordinator"])).resolves.toEqual({
+        ok: false,
+        error: "At least one administrator is required.",
+      });
+    });
+
+    it("judges by the roles the database holds now", async () => {
       // Priya was promoted since the page loaded: she is an admin now.
-      profiles.byId.mockResolvedValue({ ...PRIYA, role: "admin" } as Profile);
-      await expect(updateUserRole("priya-1", "service_engineer")).resolves.toEqual({
+      profiles.byId.mockResolvedValue({ ...PRIYA, role: "admin", roles: ["admin"] } as Profile);
+      await expect(updateUserRoles("priya-1", ["service_engineer"])).resolves.toEqual({
         ok: false,
         error: "Only the Super Admin can change an admin's role.",
       });
-      expect(profiles.setRole).not.toHaveBeenCalled();
+      expect(profiles.updateMember).not.toHaveBeenCalled();
     });
+  });
+
+  it("judges a member who works in a field role by every role they hold", async () => {
+    // Faisal is out on a ticket: he works as an engineer but also coordinates.
+    profiles.byId.mockResolvedValue({
+      id: "faisal-1",
+      role: "service_engineer",
+      roles: ["coordinator", "service_engineer"],
+      full_name: "Faisal Hameed",
+    } as Profile);
+    await expect(updateUserRoles("faisal-1", ["coordinator", "supervisor", "service_engineer"])).resolves.toEqual(
+      SAVED,
+    );
   });
 
   it("keeps the Super Admin seat immutable, whoever asks", async () => {
     profiles.byId.mockResolvedValue(SUPERADMIN);
-    await expect(updateUserRole("super-1", "admin")).resolves.toEqual({
+    await expect(updateUserRoles("super-1", ["admin"])).resolves.toEqual({
       ok: false,
       error: "The Super Admin role cannot be changed here. It is set directly on the database.",
     });
     profiles.byId.mockResolvedValue(PRIYA);
     vi.mocked(requireAdmin).mockResolvedValue(SUPERADMIN);
-    await expect(updateUserRole("priya-1", "superadmin")).resolves.toEqual({
+    await expect(updateUserRoles("priya-1", ["superadmin"])).resolves.toEqual({
       ok: false,
       error: "The Super Admin role cannot be changed here. It is set directly on the database.",
     });
-    expect(profiles.setRole).not.toHaveBeenCalled();
+    expect(profiles.updateMember).not.toHaveBeenCalled();
   });
 
   it("refuses a viewer who is not office even if the guard let them through", async () => {
     vi.mocked(requireAdmin).mockResolvedValue({
       id: "coord-9",
       role: "coordinator",
+      roles: ["coordinator"],
       full_name: "Sneha Das",
     } as Profile);
-    await expect(updateUserRole("priya-1", "service_engineer")).resolves.toEqual({
+    await expect(updateUserRoles("priya-1", ["service_engineer"])).resolves.toEqual({
       ok: false,
       error: "Only office staff can change roles.",
     });
-    expect(profiles.setRole).not.toHaveBeenCalled();
+    expect(profiles.updateMember).not.toHaveBeenCalled();
   });
 });
 
@@ -181,9 +380,19 @@ describe("deleteTeamMember", () => {
   const logDelete = vi.fn();
   /** The check, after Auth reports an error, of whether the member is still there. */
   const profileLookup = vi.fn();
-  const ENGINEER = { id: "eng-1", role: "service_engineer", full_name: "Vineeth Nair" } as Profile;
-  const OTHER_ADMIN = { id: "admin-2", role: "admin", full_name: "Meera Pillai" } as Profile;
-  const SEAT = { id: "super-1", role: "superadmin", full_name: "Boss" } as Profile;
+  const ENGINEER = {
+    id: "eng-1",
+    role: "service_engineer",
+    roles: ["service_engineer"],
+    full_name: "Vineeth Nair",
+  } as Profile;
+  const OTHER_ADMIN = {
+    id: "admin-2",
+    role: "admin",
+    roles: ["admin"],
+    full_name: "Meera Pillai",
+  } as Profile;
+  const SEAT = { id: "super-1", role: "superadmin", roles: ["superadmin"], full_name: "Boss" } as Profile;
   /** Priya as the database has her, every column. */
   const PRIYA_ROW = {
     ...PRIYA,
@@ -251,6 +460,7 @@ describe("deleteTeamMember", () => {
           full_name: "Priya Suresh",
           phone: "9847000003",
           role: "coordinator",
+          roles: ["coordinator"],
           created_at: "2026-06-01T04:30:00+00:00",
         },
         deleted_by: me.id,
@@ -265,6 +475,31 @@ describe("deleteTeamMember", () => {
     );
     expect(logDelete).not.toHaveBeenCalled();
     expect(revalidatePath).toHaveBeenCalledWith("/team");
+  });
+
+  it("names every role a deleted member held", async () => {
+    vi.mocked(requireDeleter).mockResolvedValue(ADMIN);
+    profiles.byId.mockResolvedValue({
+      id: "faisal-1",
+      role: "service_engineer",
+      roles: ["coordinator", "service_engineer"],
+      full_name: "Faisal Hameed",
+    } as Profile);
+    await expect(deleteTeamMember(form({ user_id: "faisal-1" }))).rejects.toThrow(
+      `REDIRECT:/team?flash=${encodeURIComponent("Faisal Hameed (Coordinator and Service Engineer) was deleted.")}`,
+    );
+    expect(logInsert.mock.calls[0][0]).toMatchObject({
+      snapshot: { role: "service_engineer", roles: ["coordinator", "service_engineer"] },
+    });
+  });
+
+  it("never lets an admin delete a member who holds the admin role, whatever they work as", async () => {
+    vi.mocked(requireDeleter).mockResolvedValue(ADMIN);
+    profiles.byId.mockResolvedValue({ ...OTHER_ADMIN, role: "coordinator" } as Profile);
+    await expect(deleteTeamMember(form({ user_id: "admin-2" }))).rejects.toThrow(
+      refused("Only the Super Admin can delete an admin."),
+    );
+    expectNothingDeleted();
   });
 
   it("lets an admin delete a service engineer", async () => {
@@ -430,12 +665,25 @@ describe("deleteTeamMember", () => {
 const RAVEE = {
   id: "ravee-1",
   role: "coordinator",
+  roles: ["coordinator"],
   full_name: "Ravee Kumar",
   phone: "9048001332",
 } as Profile;
 /** Another admin: the viewer may fix their name, but not their login. */
-const MEERA = { id: "admin-2", role: "admin", full_name: "Meera Pillai", phone: null } as Profile;
-const BOSS = { id: "super-1", role: "superadmin", full_name: "Boss", phone: null } as Profile;
+const MEERA = {
+  id: "admin-2",
+  role: "admin",
+  roles: ["admin"],
+  full_name: "Meera Pillai",
+  phone: null,
+} as Profile;
+const BOSS = {
+  id: "super-1",
+  role: "superadmin",
+  roles: ["superadmin"],
+  full_name: "Boss",
+  phone: null,
+} as Profile;
 
 const DIRECTORY = [
   { id: "ravee-1", fullName: "Ravee Kumar", email: "ravi@bsssolar.invalid", role: "coordinator" as const },
@@ -640,10 +888,33 @@ describe("updateTeamMember", () => {
       expectNothingWritten();
     });
 
+    it("lets an admin fix the login of a member who holds several field roles", async () => {
+      profiles.byId.mockResolvedValue({
+        ...RAVEE,
+        role: "service_engineer",
+        roles: ["coordinator", "service_engineer"],
+      } as Profile);
+      await expect(
+        updateTeamMember(null, edit("ravee-1", { email: "ravi@bsssolar.in" })),
+      ).resolves.toEqual({ ok: true, data: { message: "Saved." } });
+    });
+
+    it("refuses an admin's edit of a member whose roles could not be read", async () => {
+      profiles.byId.mockResolvedValue({ ...RAVEE, roles: [] } as unknown as Profile);
+      await expect(
+        updateTeamMember(null, edit("ravee-1", { full_name: "Ravi Kumar" })),
+      ).resolves.toEqual({
+        ok: false,
+        error: "This member's roles could not be read. Reload the page and try again.",
+      });
+      expectNothingWritten();
+    });
+
     it("refuses a viewer who is not office even if the guard let them through", async () => {
       vi.mocked(requireAdmin).mockResolvedValue({
         id: "coord-9",
         role: "coordinator",
+        roles: ["coordinator"],
         full_name: "Sneha Das",
       } as Profile);
       await expect(

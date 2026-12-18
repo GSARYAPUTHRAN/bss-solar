@@ -4,11 +4,11 @@ import { Trash2 } from "lucide-react";
 import { DataTable, ServerDataTable } from "@/components/data-table";
 import type { ColumnDef, FilterDef, SearchDef } from "@/components/data-table";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { RoleBadge, RoleEditor } from "@/components/role-editor";
+import { RoleBadges, RolesEditor } from "@/components/role-editor";
 import { ConfirmSubmit } from "@/components/confirm-submit";
 import { TeamMemberDialog } from "@/components/team-member-dialog";
 import { deleteTeamMember } from "@/app/(app)/team/actions";
-import { ROLE_LABELS, canDeleteRole } from "@/lib/domain/role";
+import { ROLE_LABELS, canDeleteRole, holdsRole } from "@/lib/domain/role";
 import {
   hasPlaceholderEmail,
   roleChangeAuthority,
@@ -34,9 +34,11 @@ export function TeamTable({
 }: {
   profiles: TeamMember[];
   /**
-   * Who is looking: sets whose role they may change, and who they may edit and
-   * delete (`roleChangeAuthority`, `teamEditAuthority`, `teamDeleteAuthority` —
-   * the server re-checks all three) and marks their own row.
+   * Who is looking, by the role they work in: sets whose roles they may change,
+   * and who they may edit and delete (`roleChangeAuthority`,
+   * `teamEditAuthority`, `teamDeleteAuthority` — the server re-checks all
+   * three, each judging the member by every role they hold) and marks their
+   * own row.
    */
   viewer: { id: string; role: UserRole };
   server?: { total: number; page: number; pageSize: number };
@@ -83,16 +85,17 @@ export function TeamTable({
     },
     {
       id: "role",
-      header: "Role",
-      // A picker only where the viewer may change the role (the server asks the
-      // same question): an admin sees another admin's role, and their own, as
-      // a plain badge — a demoted admin could otherwise be deleted.
+      header: "Roles",
+      // Every role held, as badges. An editor only where the viewer may change
+      // them (the server asks the same question): an admin sees another
+      // admin's role, and their own, as a plain badge — an admin made a
+      // coordinator could otherwise be deleted.
       cell: (p) => {
         const change = roleChangeAuthority(viewer, p);
         return change.allowed ? (
-          <RoleEditor userId={p.id} role={p.role} />
+          <RolesEditor userId={p.id} name={p.full_name} roles={p.roles} role={p.role} />
         ) : (
-          <RoleBadge role={p.role} reason={change.reason} />
+          <RoleBadges roles={p.roles} role={p.role} reason={change.reason} />
         );
       },
     },
@@ -102,7 +105,7 @@ export function TeamTable({
       headerClassName: "w-10",
       hidden: !canDeleteRole(viewer.role),
       // Only where the viewer may: never themself nor the Super Admin, and an
-      // admin only the field roles (coordinators, engineers, supervisors).
+      // admin only members whose roles are all field roles.
       cell: (p) =>
         !teamDeleteAuthority(viewer, p).allowed ? null : (
           <ConfirmSubmit
@@ -131,13 +134,13 @@ export function TeamTable({
           (role) => ({ value: role, label: ROLE_LABELS[role] }),
         ),
       ],
-      predicate: (p, v) => p.role === v,
+      // Everyone who holds the role, whichever they work in now.
+      predicate: (p, v) => holdsRole(p.roles, v as UserRole),
     },
   ];
 
   const search: SearchDef<TeamMember> = {
     placeholder: "Search name or phone…",
-    columns: ["full_name", "phone"],
     predicate: (p, q) =>
       p.full_name.toLowerCase().includes(q) ||
       (p.phone ?? "").toLowerCase().includes(q),

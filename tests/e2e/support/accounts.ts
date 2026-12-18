@@ -84,6 +84,17 @@ export const ACCOUNTS = {
     fullName: "Shyam Prakash",
     landing: SUPERVISOR_LANDING,
   },
+  /**
+   * Holds two roles, coordinator and service engineer. Where he lands depends
+   * on the role he last worked in — the seed leaves him a coordinator, and a
+   * spec that switches him switches him back when it is done.
+   */
+  faisal: {
+    email: "faisal@bsssolar.test",
+    password: "Faisal@12345",
+    fullName: "Faisal Hameed",
+    landing: COORDINATOR_LANDING,
+  },
 } as const satisfies Record<string, Account>;
 
 export type AccountKey = keyof typeof ACCOUNTS;

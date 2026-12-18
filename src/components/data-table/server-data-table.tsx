@@ -107,6 +107,8 @@ export function ServerDataTable<T>({
 
   const clickable = Boolean(getRowHref);
   const hasToolbar = Boolean(search) || visibleFilters.length > 0;
+  // The search the rows were read with (the box may be ahead of it).
+  const searched = (sp.get("q") ?? "").trim();
 
   return (
     <Card className="p-4">
@@ -197,11 +199,14 @@ export function ServerDataTable<T>({
             {rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={visibleColumns.length} className="p-0">
-                  {total === 0 && emptyState ? (
+                  {total === 0 && searched && search?.noMatches ? (
+                    <div className="py-6">{search.noMatches(searched)}</div>
+                  ) : total === 0 && emptyState && !searched ? (
+                    // "Nothing yet" only when nothing was searched for.
                     <div className="py-6">{emptyState}</div>
                   ) : (
                     <div className="flex h-24 items-center justify-center text-muted-foreground">
-                      {total === 0
+                      {total === 0 && !searched
                         ? emptyMessage
                         : "No matches for your search or filters."}
                     </div>

@@ -27,8 +27,13 @@ import { deleteRolesLabel } from "@/lib/domain/role";
 import type { Profile } from "@/lib/types";
 import TeamPage from "./page";
 
-const ADMIN = { id: "admin-1", role: "admin", full_name: "BSS Admin" } as Profile;
-const SUPERADMIN = { id: "super-1", role: "superadmin", full_name: "BSS SuperAdmin" } as Profile;
+const ADMIN = { id: "admin-1", role: "admin", roles: ["admin"], full_name: "BSS Admin" } as Profile;
+const SUPERADMIN = {
+  id: "super-1",
+  role: "superadmin",
+  roles: ["superadmin"],
+  full_name: "BSS SuperAdmin",
+} as Profile;
 
 async function renderPage(profile: Profile) {
   requireAdmin.mockResolvedValue(profile);
@@ -38,7 +43,16 @@ async function renderPage(profile: Profile) {
 beforeEach(() => {
   vi.clearAllMocks();
   page.mockResolvedValue({
-    rows: [{ id: "c1", full_name: "Rahul Menon", role: "coordinator", phone: null, created_at: "" }],
+    rows: [
+      {
+        id: "c1",
+        full_name: "Rahul Menon",
+        role: "coordinator",
+        roles: ["coordinator"],
+        phone: null,
+        created_at: "",
+      },
+    ],
     total: 1,
     page: 1,
     pageSize: 10,
@@ -78,6 +92,12 @@ describe("the Team page", () => {
   it("says an admin's role is the Super Admin's to change", async () => {
     await renderPage(ADMIN);
     expect(screen.getByText(/Only the\s+Super Admin can change an admin's role\./)).toBeInTheDocument();
+  });
+
+  it("explains several roles, switching between them, and that nobody changes their own", async () => {
+    await renderPage(ADMIN);
+    expect(screen.getByText(/switch between them from the\s+header/)).toBeInTheDocument();
+    expect(screen.getByText(/You cannot change your own roles/)).toBeInTheDocument();
   });
 
   it("no longer says deleting is the Super Admin's alone", async () => {

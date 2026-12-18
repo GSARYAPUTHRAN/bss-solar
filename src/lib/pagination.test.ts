@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { RANGE_NOT_SATISFIABLE, fetchCountedPage, rangeFor } from "./pagination";
+import {
+  RANGE_NOT_SATISFIABLE,
+  fetchCountedPage,
+  rangeFor,
+  sanitizeSearch,
+} from "./pagination";
 
 /** A supabase-js page response (the builders are thenables resolving to this). */
 function response<T>(
@@ -15,6 +20,21 @@ const PAST_THE_END = {
   code: RANGE_NOT_SATISFIABLE,
   message: "Requested range not satisfiable",
 };
+
+describe("sanitizeSearch", () => {
+  it("turns what would break a PostgREST or() or an ilike into spaces", () => {
+    expect(sanitizeSearch('a,b(c)d%e*f\\g"h')).toBe("a b c d e f g h");
+  });
+
+  it("keeps what a consumer number or a phone is typed with", () => {
+    expect(sanitizeSearch(" 1156 30-4/012.5 ")).toBe("1156 30-4/012.5");
+    expect(sanitizeSearch("+91 98470-11111")).toBe("+91 98470-11111");
+  });
+
+  it("is empty for quotes alone", () => {
+    expect(sanitizeSearch('""')).toBe("");
+  });
+});
 
 describe("rangeFor", () => {
   it("turns a 1-based page into an inclusive range", () => {

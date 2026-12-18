@@ -47,6 +47,7 @@ import {
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
 } from "@/lib/domain/project-list";
+import { PROJECT_SEARCH, matchesSearch } from "@/lib/search";
 import type { Coordinator } from "@/server/data";
 import type { ProjectListRow } from "@/lib/types";
 
@@ -129,6 +130,7 @@ export function ProjectsTable({
   viewerId,
   noun = "projects",
   server,
+  searchAllHref,
 }: {
   projects: ProjectListRow[];
   coordinators: Coordinator[];
@@ -138,6 +140,11 @@ export function ProjectsTable({
   /** What the pagination footer calls the rows ("Showing 1–10 of 25 {noun}"). */
   noun?: string;
   server?: { total: number; page: number; pageSize: number };
+  /**
+   * The full list these rows are a slice of (the dashboard's latest): Enter in
+   * the search box opens it searched.
+   */
+  searchAllHref?: string;
 }) {
   const columns: ColumnDef<ProjectListRow>[] = [
     {
@@ -358,13 +365,10 @@ export function ProjectsTable({
     },
   ];
 
+  // The repository searches the server list with the same spec.
   const search: SearchDef<ProjectListRow> = {
-    placeholder: "Search client, coordinator or consumer no.…",
-    columns: ["client_name", "coordinator_name", "consumer_number"],
-    predicate: (p, q) =>
-      (p.client_name ?? "").toLowerCase().includes(q) ||
-      (p.coordinator_name ?? "").toLowerCase().includes(q) ||
-      (p.consumer_number ?? "").toLowerCase().includes(q),
+    placeholder: PROJECT_SEARCH.placeholder,
+    predicate: (p, q) => matchesSearch(p, q, PROJECT_SEARCH),
   };
 
   if (server) {
@@ -398,6 +402,7 @@ export function ProjectsTable({
       columns={columns}
       filters={filters}
       search={search}
+      searchAll={searchAllHref ? { href: searchAllHref, label: "all projects" } : undefined}
       initialSort={{ id: "created", asc: false }}
       noun={noun}
       emptyMessage="No projects found."

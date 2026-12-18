@@ -18,8 +18,9 @@ import {
 import type { ProjectListRow } from "@/lib/types";
 import { ProjectsTable } from "./projects-table";
 
+const { push } = vi.hoisted(() => ({ push: vi.fn<(url: string) => void>() }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push, replace: vi.fn() }),
   usePathname: () => "/projects",
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -666,5 +667,63 @@ describe("ProjectsTable — footer", () => {
   it("names the rows as the caller says, so a capped slice never reads as the total", () => {
     renderTable([projectListRow()], { noun: "latest projects" });
     expect(screen.getByText("Showing 1–1 of 1 latest projects")).toBeInTheDocument();
+  });
+});
+
+describe("ProjectsTable — search by consumer number and phone", () => {
+  const ANAND = projectListRow({
+    id: "p-anand",
+    client_name: "Anand Kumar",
+    client_phone: "+91 98470 11111",
+    consumer_number: "11456 7890-1234",
+  });
+  const MEERA = projectListRow({
+    id: "p-meera",
+    client_name: "Meera Nair",
+    client_phone: "0471-2439322",
+    consumer_number: "1156304012",
+    address: "Kowdiar, Thiruvananthapuram",
+  });
+
+  /** The client names of the rows shown. */
+  const shown = () =>
+    screen
+      .queryAllByRole("row")
+      .filter((r) => within(r).queryAllByRole("cell").length > 1)
+      .map((r) => (r.textContent?.includes("Anand") ? "Anand Kumar" : "Meera Nair"));
+
+  async function search(text: string) {
+    await userEvent.setup().type(screen.getByPlaceholderText(/consumer no\./i), text);
+  }
+
+  it("says it searches the phone and consumer number", () => {
+    renderTable([ANAND]);
+    expect(screen.getByPlaceholderText("Search client, phone, consumer no.…")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the consumer number without its spaces and dashes", "1145678901234", "Anand Kumar"],
+    ["the phone without +91", "9847011111", "Anand Kumar"],
+    ["the landline with its STD code", "0471 2439322", "Meera Nair"],
+    ["the address", "kowdiar", "Meera Nair"],
+  ])("finds a project by %s", async (_what, typed, client) => {
+    renderTable([ANAND, MEERA]);
+    await search(typed);
+    expect(shown()).toEqual([client]);
+  });
+
+  it("on the dashboard, Enter searches every project in the list view", async () => {
+    push.mockClear();
+    renderTable([ANAND, MEERA], {
+      isAdmin: true,
+      noun: "latest projects",
+      searchAllHref: "/projects?view=list",
+    });
+    await search("1145678901234");
+    expect(
+      screen.getByRole("link", { name: /search all projects for “1145678901234”/i }),
+    ).toHaveAttribute("href", "/projects?view=list&q=1145678901234");
+    await userEvent.setup().keyboard("{Enter}");
+    expect(push).toHaveBeenCalledWith("/projects?view=list&q=1145678901234", undefined);
   });
 });

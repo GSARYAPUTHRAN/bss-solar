@@ -156,6 +156,8 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   with one-tap call / Google Maps links and the plant's panel and inverter brands. Each ticket
   shows its **age** — how long it has been open (amber after a day, red after three), or how
   long it took to close — and the service desk can filter the list by panel and inverter brand.
+- **Service-only plants** — plants BSS services but did not install (or installed before
+  the app). See [Service-only plants](#service-only-plants).
 - **Notifications** — a bell with an unread badge and a small panel on every page, a full
   `/notifications` inbox, live updates over Supabase Realtime, and **browser push** to phones
   and PCs (new work order, approval, payment recorded, ticket raised / assigned / rescheduled /
@@ -169,7 +171,8 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   the app is added to the Home Screen (Safari → Share → *Add to Home Screen*, iOS 16.4+).
 - **PDF Export** — one click generates a PDF matching the official BSS Solar service form layout.
 - **Team Management** — admins can add staff accounts (coordinators, service engineers,
-  supervisors, admins), assign roles, search/filter the team list, and **edit** a member's name, phone,
+  supervisors, admins — one person may hold several of the first three and switch between them
+  from the header), assign roles, search/filter the team list, and **edit** a member's name, phone,
   e-mail and password (to fix a misspelt name, or to replace a placeholder e-mail with a real
   one). An admin cannot change another admin's or the Super Admin's e-mail or password — the
   login is an account takeover — only the Super Admin can; names must stay unique because
@@ -217,10 +220,66 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   completed per engineer and in total for a month or all time (routine / ad-hoc, charges
   billed), what each engineer has open, in progress and overdue now, a 12-month trend,
   **complaints by brand** (ad-hoc tickets per commissioned plant, for each panel and inverter
-  brand) and the list of visits, with a CSV download.
+  brand) and the list of visits, with a CSV download. The completed visits are split between
+  **BSS projects** and **service-only plants**; the CSV has each visit's consumer number and
+  kind of site. Complaints by brand stay BSS projects only.
 - **Scalable lists** — every list paginates, filters, sorts and searches **server-side** (URL-driven) via RLS-respecting Postgres views, so they hold up at large data volumes.
+- **Search by consumer number and phone** — every search box (work orders, projects list and
+  board, service tickets for the desk and coordinators, an engineer's worklist) finds a client
+  by name, phone or KSEB consumer number however it was typed: "1156 30-4/012.5" is found as
+  `11563040125`, "+91 98470 11111" as `9847011111` or `09847011111`. A search with four or more
+  digits also matches the consumer number without its spaces, `-`, `/` and `.`, and every digit
+  of the phone field (a leading 91 or 0 is dropped from a long number). One spec per list in
+  `src/lib/search.ts` builds the server's query and the browser's filter alike. The board
+  searches across every status while a search is set; the dashboard's recent tables search the
+  latest few and Enter opens the full list searched; a desk search that finds nothing offers
+  *Raise a ticket for "…"*; an engineer's search on *Active* offers *Search all tickets*.
 - **Installable app** — a web manifest and icons, so field staff can add it to their home screen.
 - **Light / dark theme** — system-aware with a toggle; preference persists.
+
+## Service-only plants
+
+Some clients call BSS to service a plant another installer put up, or one BSS installed
+before the app. These are **service-only plants**: recorded once, and found by name, phone or
+consumer number on every call after that. They are never BSS projects, so the sales
+pipeline, incentives and the *complaints by brand* rate leave them out.
+
+- **Who** — the service desk (the office and supervisors) records, edits and raises tickets
+  for them. Coordinators and service engineers never see the list (an engineer still gets the
+  site details of a ticket assigned to them). Deleting a plant recorded by mistake is for
+  the roles that delete (`DELETE_ROLES`), only while it has no tickets, and it is logged in
+  [the deletion log](#the-deletion-log).
+- **Where** — the office has a *BSS projects | Service-only plants* tab bar on *Projects*;
+  supervisors have *Service-only plants* in their menu (`/projects/service-plants`). Each
+  plant has a page with its details, a map link, who installed it, and every ticket with
+  what was reported, found and done.
+- **Raising a ticket** — the new-ticket form has one **site picker** for every viewer: search
+  a client's name, phone or consumer number (typed any which way). The desk sees BSS
+  projects and service-only plants; a coordinator only their own projects. Picking a site
+  that already has an open ticket shows a warning with a link to it. For a plant not on the
+  list, *Plant not installed by BSS — record it* opens the plant's fields in the same form:
+  the plant is recorded, then the ticket (ad-hoc by default). A consumer number that belongs
+  to a live BSS project, or to another plant, is refused with the name of that site.
+- **Moving a ticket** — *Move to another site* on a ticket (the desk) puts right a wrong pick,
+  or brings the tickets of two records of one plant together before the extra record is
+  deleted.
+- **Notifications** — a plant's ticket notifies the engineer, the office and the supervisors;
+  a plant has no sale, so no coordinator is told.
+- **On every ticket** — a **Site** card, for a BSS project and a plant alike: the client with
+  *Call* and *WhatsApp*, the address with one Maps link (the saved pin first — a sale's
+  optional *Google Maps link*, https only, is on the work-order form), consumer number, KSEB
+  section, system, brands, when it was commissioned or installed, and *Installed by BSS* or
+  *Installed by &lt;installer&gt;*. The engineer's worklist card has a one-line version.
+  **Previous visits** lists the site's other tickets (the last 10: what was found and done,
+  by whom — never charges) to every viewer of the ticket. A brand not on record has
+  *Brands not recorded — add them* for the desk and the engineer on the ticket
+  (`fill_site_equipment()`: it fills only what is missing, in the spelling on record). The
+  service sheet's make and capacity start from the site's record when the sheet has none, and
+  the printed sheet falls back to them too (consumer number as Customer ID, installer as
+  Supplied by, BSS/OTH by who installed it, no *FREE CHECK UP* for a plant).
+- **Renaming** — the name is one constant, `SERVICE_PLANTS_TITLE` in
+  `src/lib/domain/service-plant.ts` (the tab, the menu entry and the page title), plus this
+  section.
 
 ## Getting Started
 
@@ -255,11 +314,14 @@ Open http://localhost:3000 and sign in with the demo accounts:
 | Service Engineer | `engineer@bsssolar.test` | `Engineer@12345` (Anil Kumar) |
 | Service Engineer | `vineeth@bsssolar.test`  | `Engineer@12345` (Vineeth Nair) |
 | Supervisor  | `supervisor@bsssolar.test` | `Supervisor@12345` (Shyam Prakash) |
+| Coordinator + Service Engineer | `faisal@bsssolar.test` | `Faisal@12345` (Faisal Hameed) |
 
 The demo data includes a few sales that show the newer features: *Harikrishnan Nair*
 (shared by Rahul and Priya, with a different incentive for each), *Sreedevi Amma* (a custom
 plan, "Inverter + panel", under Arun), *Thomas Kurian* (cancelled, Sneha) and *Ibrahim Kutty*
-(refunded, Priya).
+(refunded, Priya). Faisal Hameed holds two roles and starts out working as a coordinator: as a
+coordinator he owns *Noushad Ali*'s sale, as a service engineer he holds ticket BSS-2606-1005
+(on Arun's client Deepa Pillai).
 
 Reset demo data anytime:
 
@@ -299,13 +361,38 @@ feasibility reminders are sent. `.env.local.example` documents each variable.
 ### Users & roles
 
 - **Admin adds members** at `/team/new` — create staff accounts with name, email, password,
-  phone, and role (coordinator, service engineer or admin).
-- A person who owns work orders cannot become a service engineer, and an engineer with open
-  tickets cannot change role until those tickets are reassigned — the database refuses both.
-- **Promote to admin** — update the `profiles` table directly, or use the role dropdown on the Team page:
+  phone, and the roles they work in: tick any of Coordinator, Service Engineer and Supervisor,
+  or tick Admin on its own. The account is created with the service role (only Auth's admin API
+  can create one); its roles are then written with the admin's own session, so the database's
+  guard rules on them exactly as on any later change.
+- A person may **hold more than one role** (`profiles.roles`): coordinator, supervisor and service
+  engineer combine; admin is held alone. They work in one of them at a time (`profiles.role`,
+  which every permission reads) and switch between them themselves (`switch_role()`).
+- **Switching** — someone with several roles sees **Working as …** in the header; picking another
+  role from it switches at once and opens that role's home page with a toast. Opening a page that
+  belongs to a role they hold but are not working in (a link from a notification, say) shows a
+  `/switch` page that asks first — *Switch to Coordinator?* — and comes back to the page once
+  switched; a page for a role they do not hold sends them home as before. A switch made on one
+  device is picked up by the others the next time they come back to the app (the bell's re-sync
+  reports the role, the page refreshes and says *Now working as … (switched on another device)*).
+- **Changing roles** — on the Team page, the **Roles** column shows a badge for every role held
+  (the one being worked in is filled in) and the pencil beside it opens the same checkbox group.
+  Nobody changes their own roles, only the Super Admin changes an admin's, and the Super Admin seat
+  is never offered. If the role someone is working in is taken away, they move to the first role
+  left (coordinator, then supervisor, then service engineer). Every "who can do this" list — the
+  coordinator and sale-owner pickers, the engineer pickers, who is notified, the Team page's role
+  filter — goes by the roles held, not by the one being worked in.
+- Someone who owns or shares sales keeps a role that can own them (coordinator or admin), and an
+  engineer with open tickets keeps the engineer role until those tickets are reassigned — the
+  database refuses both. Adding a role is always allowed.
+- **The dual-role demo account** — `faisal@bsssolar.test` / `Faisal@12345` (Faisal Hameed) holds
+  Coordinator and Service Engineer and starts out working as a coordinator: switch to see his
+  ticket, switch back to see his sale.
+- **Promote to admin** — update the `profiles` table directly (this replaces every other role
+  the person held), or use the Team page:
 
 ```sql
-update profiles set role = 'admin' where id = '<auth-user-id>';
+update profiles set role = 'admin', roles = '{admin}' where id = '<auth-user-id>';
 ```
 
 > Tip: disable "Confirm email" in Supabase Auth settings during development so admin-created accounts can log in immediately.
@@ -336,6 +423,7 @@ src/
     domain/                    # Pure business rules: payments, KSEB fees & feasibility,
                                # capacity, notifications, import, status registries
     auth.ts                    # getProfile / requireProfile / requireRole
+    search.ts                  # One search spec per list: the server's or() and the browser's filter
     pdf.ts                     # BSS service-form PDF generator
   components/
     layout/                    # Reusable page kit (Page, Section, Field, Form…)

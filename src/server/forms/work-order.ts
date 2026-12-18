@@ -15,6 +15,7 @@ import {
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
 import { isPlanType, planLabelProblem } from "@/lib/domain/plan";
 import { parseFeasibilitySetting } from "@/lib/domain/project-settings";
+import { MAP_LINK_PROBLEM, isMapLink } from "@/lib/domain/service-plant";
 import {
   FEASIBILITY_LOCKED_ERROR,
   FEASIBILITY_REQUIRED_ERROR,
@@ -270,6 +271,11 @@ export function parseWorkOrderForm(
   const feasibility = parseFeasibilityDate(formData, today, plan.data, options);
   if (!feasibility.ok) return feasibility;
 
+  // The engineer's map pin: a link Google Maps shared, as the database takes it.
+  // A form without the field (loaded before it existed) keeps the stored one.
+  const locationUrl = formData.has("location_url") ? str(formData.get("location_url")) : undefined;
+  if (locationUrl && !isMapLink(locationUrl)) return fail(MAP_LINK_PROBLEM);
+
   return ok({
     client_name: clientName,
     client_phone: str(formData.get("client_phone")),
@@ -286,5 +292,6 @@ export function parseWorkOrderForm(
     financing_type: financing,
     loan_bank_name: financing === "loan" ? str(formData.get("loan_bank_name")) : null,
     feasibility_date: feasibility.data,
+    ...(locationUrl === undefined ? {} : { location_url: locationUrl }),
   });
 }

@@ -137,10 +137,16 @@ test.describe("services report — office", () => {
       expect(download.suggestedFilename()).toBe(`bss-services-${month}.csv`);
       const body = await readFile(await download.path(), "utf8");
       expect(body.charCodeAt(0)).toBe(0xfeff);
+      // consumer_number and site came later, at the end, so older sheets still line up.
       expect(body.slice(1).split("\n")[0]).toBe(
-        "ticket_no,service_date,customer,engineer,type,total",
+        "ticket_no,service_date,customer,engineer,type,total,consumer_number,site",
       );
-      expect(body).toContain(`${ticketNo},${today},Rajesh Babu,Vineeth Nair,Routine 6-month,`);
+      expect(body).toMatch(
+        new RegExp(
+          `^${ticketNo},${today},Rajesh Babu,Vineeth Nair,Routine 6-month,[\\d.]+,[^,\\n]*,BSS project\\r?$`,
+          "m",
+        ),
+      );
     });
   });
 

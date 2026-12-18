@@ -412,6 +412,30 @@ describe("projectsRepository.page — search and order", () => {
     expect(callsNamed("or")[0][1]).toContain("coordinator_name.ilike.%Abhijith%");
   });
 
+  it("searches the client's phone and address too, beside the name and consumer number", async () => {
+    await projectsRepository.page(params({}, { q: "Kowdiar" }));
+    expect(String(callsNamed("or")[0][1]).split(",")).toEqual([
+      "client_name.ilike.%Kowdiar%",
+      "client_phone.ilike.%Kowdiar%",
+      "address.ilike.%Kowdiar%",
+      "coordinator_name.ilike.%Kowdiar%",
+      "consumer_number.ilike.%Kowdiar%",
+    ]);
+  });
+
+  it("finds a consumer number or a phone however it was typed, through the view's keys", async () => {
+    await projectsRepository.page(params({}, { q: "11456 7890-1234" }));
+    expect(callsNamed("or")[0][1]).toContain("consumer_digits.like.%1145678901234%");
+    await projectsRepository.page(params({}, { q: "0 98470 11111" }));
+    expect(callsNamed("or")[0][1]).toContain("client_phone_digits.like.%9847011111%");
+  });
+
+  it("searches across every status unless one is picked", async () => {
+    await projectsRepository.page(params({}, { q: "Anand" }));
+    expect(callsNamed("eq")).toEqual([]);
+    expect(callsNamed("is")).toEqual([]);
+  });
+
   it("sorts by the sale's incentive total, last when empty", async () => {
     await projectsRepository.page(params({}, { sort: "incentive_total", dir: "asc" }));
     expect(callsNamed("order")).toContainEqual([
@@ -466,7 +490,26 @@ describe("projectsRepository.board", () => {
       ["order", "created_at", { ascending: false }],
       ["order", "id", { ascending: true }],
     ]);
-    expect(callsNamed("limit")).toEqual([["limit", 25]]);
+    expect(callsNamed("range")).toEqual([["range", 0, 24]]);
+  });
+
+  it("reads past PostgREST's 1000 rows a request, up to the board's limit", async () => {
+    // Every page comes back full: the read goes on until the limit.
+    response = { data: Array.from({ length: 1000 }, (_, i) => ({ id: String(i) })), error: null };
+    const rows = await projectsRepository.board(2500);
+    expect(queries.flatMap((q) => q.calls.filter(([name]) => name === "range"))).toEqual([
+      ["range", 0, 999],
+      ["range", 1000, 1999],
+      ["range", 2000, 2499],
+    ]);
+    expect(rows.length).toBeGreaterThanOrEqual(2500);
+  });
+
+  it("shows an empty board when the read fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    response = { data: null, error: { message: "boom" } };
+    expect(await projectsRepository.board()).toEqual([]);
+    expect(error).toHaveBeenCalled();
   });
 });
 
@@ -1121,22 +1164,6 @@ describe("projectsRepository deletes", () => {
     expect(await projectsRepository.deleteCoordinatorIncentive("wo1", ABHIJITH)).toEqual({
       error: shown,
     });
-  });
-});
-
-describe("projectsRepository.options", () => {
-  it("says which projects were cancelled or refunded, so a picker can", async () => {
-    response = {
-      data: [
-        { id: "p1", cancellation: null, work_order: { client_name: "A", plant_capacity: "3kW" } },
-        { id: "p2", cancellation: "refunded", work_order: { client_name: "B", plant_capacity: "Inverter + panel" } },
-      ],
-      error: null,
-    };
-    expect(await projectsRepository.options()).toEqual([
-      { id: "p1", client_name: "A", plant_capacity: "3kW", cancellation: null },
-      { id: "p2", client_name: "B", plant_capacity: "Inverter + panel", cancellation: "refunded" },
-    ]);
   });
 });
 

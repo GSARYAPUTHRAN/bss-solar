@@ -16,6 +16,8 @@ function done(serviceDate: string, engineerId: string | null = "e-anil"): Servic
     engineerName: null,
     clientName: null,
     projectId: null,
+    siteKind: null,
+    consumerNumber: null,
     panelBrand: null,
     inverterBrand: null,
     scheduledDate: null,

@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { homeForRole } from "@/config/navigation";
 import {
@@ -9,8 +10,14 @@ import {
   TICKET_ROLES,
   WORK_ORDER_ROLES,
 } from "@/lib/domain/role";
+import {
+  REQUEST_PATH_HEADER,
+  safeReturnPath,
+  switchHref,
+  switchTargetFor,
+} from "@/lib/domain/role-switch";
 import { createClient } from "@/lib/supabase/server";
-import type { Profile, UserRole } from "./types";
+import { PROFILE_COLUMNS, type Profile, type UserRole } from "./types";
 
 /**
  * Resolve the current user's profile. Wrapped in React.cache so the layout and
@@ -26,11 +33,11 @@ export const getProfile = cache(async (): Promise<Profile | null> => {
 
   const { data } = await supabase
     .from("profiles")
-    .select("id, full_name, phone, role, created_at")
+    .select(PROFILE_COLUMNS)
     .eq("id", user.id)
     .single();
 
-  return (data as Profile) ?? null;
+  return data ?? null;
 });
 
 export async function requireProfile(): Promise<Profile> {
@@ -92,11 +99,30 @@ export async function requireTicketRaiser(): Promise<Profile> {
 }
 
 /**
- * Ensure the current user is authenticated and holds one of the given roles,
- * otherwise redirect. Returns the profile for convenience.
+ * Ensure the current user is signed in and WORKING IN one of the given roles
+ * (`profile.role`), otherwise redirect. Returns the profile for convenience.
+ *
+ * Someone who holds an admitted role but is working in another — a coordinator
+ * who is also an engineer, opening a work-order link while out on a ticket —
+ * is sent to the /switch confirm page for that role, which brings them back
+ * here once they agree (the switch itself is a POST there, never this GET).
+ * Everyone else goes to their own home, which always admits them.
  */
 export async function requireRole(...roles: UserRole[]): Promise<Profile> {
   const profile = await requireProfile();
-  if (!roles.includes(profile.role)) redirect(homeForRole(profile.role));
-  return profile;
+  if (roles.includes(profile.role)) return profile;
+
+  const to = switchTargetFor(profile, roles);
+  if (to) redirect(switchHref(to, await requestPath()));
+  redirect(homeForRole(profile.role));
+}
+
+/** The path being opened, as the proxy forwarded it; null when unknown. */
+async function requestPath(): Promise<string | null> {
+  try {
+    return safeReturnPath((await headers()).get(REQUEST_PATH_HEADER));
+  } catch {
+    // Outside a request (a script, a test): no way back, so the switch lands home.
+    return null;
+  }
 }

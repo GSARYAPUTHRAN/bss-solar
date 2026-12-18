@@ -1,10 +1,12 @@
 import { requireWorkOrderRole } from "@/lib/auth";
 import { profilesRepository, projectsRepository } from "@/server/data";
 import { parsePageParams } from "@/lib/pagination";
+import { BOARD_LIMIT } from "@/lib/constants";
 import { Page, PageHeader } from "@/components/layout";
 import { ProjectsBoard } from "@/components/projects-board";
 import { ProjectsTable } from "@/components/projects-table";
 import { ProjectsTabs } from "@/components/projects-tabs";
+import { ProjectsSectionNav } from "@/components/projects/projects-section-nav";
 import {
   CoordinatorIncentiveSummary,
   OfficeIncentiveSummary,
@@ -49,6 +51,9 @@ export default async function ProjectsPage({
         description={`KSEB / ANERT installation pipeline${isOffice ? "" : " — sales you logged or share"}. Track milestones on the board, or browse every project in the list.`}
       />
 
+      {/* The office also services plants BSS did not install. */}
+      {isOffice && <ProjectsSectionNav current="projects" />}
+
       {incentives &&
         (isOffice ? (
           <OfficeIncentiveSummary
@@ -69,6 +74,8 @@ export default async function ProjectsPage({
               coordinators={coordinators}
               isAdmin={isOffice}
               viewerId={profile.id}
+              initialQuery={params.q}
+              truncated={boardProjects.length >= BOARD_LIMIT}
             />
           )
         }

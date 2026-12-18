@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { AppNotification } from "@/lib/types";
+import type { AppNotification, UserRole } from "@/lib/types";
 
 const actions = vi.hoisted(() => ({
   getRecentNotifications: vi.fn(),
@@ -15,9 +15,11 @@ const actions = vi.hoisted(() => ({
 vi.mock("@/app/(app)/notifications/actions", () => actions);
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
+const location = vi.hoisted(() => ({ pathname: "/work-orders" }));
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
   useRouter: () => router,
+  usePathname: () => location.pathname,
 }));
 
 /** How a server action call fails when the phone has no signal. */
@@ -65,6 +67,11 @@ import { NotificationsToolbar } from "./notifications-toolbar";
 
 const USER = "00000000-0000-0000-0000-000000000001";
 
+/** What getUnreadCount answers: the count, the role worked in now and the roles held. */
+function unread(count: number, role: UserRole = "coordinator", roles: UserRole[] = [role]) {
+  return { ok: true as const, data: { count, role, roles } };
+}
+
 function note(id: string, over: Partial<AppNotification> = {}): AppNotification {
   return {
     id,
@@ -81,7 +88,7 @@ function note(id: string, over: Partial<AppNotification> = {}): AppNotification 
 
 function renderBell(initialUnread: number) {
   return render(
-    <NotificationsProvider userId={USER} initialUnread={initialUnread} pushPublicKey={null}>
+    <NotificationsProvider userId={USER} role="coordinator" initialUnread={initialUnread} pushPublicKey={null}>
       <NotificationBell />
     </NotificationsProvider>,
   );
@@ -99,13 +106,14 @@ beforeAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   realtime.onInsert = null;
-  actions.getUnreadCount.mockImplementation(async () => ({ ok: true, data: 3 }));
+  location.pathname = "/work-orders";
+  actions.getUnreadCount.mockImplementation(async () => unread(3));
   actions.markNotificationsRead.mockResolvedValue({ ok: true, data: { count: 1 } });
 });
 
 describe("NotificationBell", () => {
   it("announces the unread count and caps the badge at 99+", async () => {
-    actions.getUnreadCount.mockResolvedValue({ ok: true, data: 120 });
+    actions.getUnreadCount.mockResolvedValue(unread(120));
     renderBell(120);
     const bell = await screen.findByRole("button", { name: "Notifications, 120 unread" });
     expect(bell).toHaveTextContent("99+");
@@ -133,7 +141,7 @@ describe("NotificationBell", () => {
   });
 
   it("drops a server count requested before a live insert landed", async () => {
-    let respond: (value: { ok: true; data: number }) => void = () => {};
+    let respond: (value: ReturnType<typeof unread>) => void = () => {};
     actions.getUnreadCount.mockImplementation(
       () => new Promise((resolve) => (respond = resolve)),
     );
@@ -143,7 +151,7 @@ describe("NotificationBell", () => {
     act(() => realtime.onInsert?.({ new: note("n1") }));
     await screen.findByRole("button", { name: "Notifications, 4 unread" });
     // The re-sync was answered from before the insert: it must not undo it.
-    await act(async () => respond({ ok: true, data: 3 }));
+    await act(async () => respond(unread(3)));
     expect(screen.getByRole("button", { name: "Notifications, 4 unread" })).toBeInTheDocument();
   });
 
@@ -283,7 +291,7 @@ describe("NotificationBell", () => {
 
   it("shows an empty state", async () => {
     const user = userEvent.setup();
-    actions.getUnreadCount.mockResolvedValue({ ok: true, data: 0 });
+    actions.getUnreadCount.mockResolvedValue(unread(0));
     actions.getRecentNotifications.mockResolvedValue({
       ok: true,
       data: { items: [], unreadCount: 0 },
@@ -302,12 +310,126 @@ describe("NotificationBell", () => {
   });
 });
 
+describe("the role worked in, switched on another device", () => {
+  it("leaves the page alone while the role is the one it was rendered for", async () => {
+    renderBell(3);
+    await waitFor(() => expect(actions.getUnreadCount).toHaveBeenCalled());
+    await screen.findByRole("button", { name: "Notifications, 3 unread" });
+    expect(router.refresh).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the page as the new role and says so", async () => {
+    actions.getUnreadCount.mockResolvedValue(unread(3, "service_engineer"));
+    renderBell(3);
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+    expect(toast).toHaveBeenCalledWith(
+      "Now working as Service Engineer (switched on another device).",
+    );
+  });
+
+  it("asks once per change, however many re-syncs answer before the page catches up", async () => {
+    actions.getUnreadCount.mockResolvedValue(unread(3, "service_engineer"));
+    renderBell(3);
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+
+    // Coming back to the tab re-syncs again (forced past the throttle here).
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(actions.getUnreadCount).toHaveBeenCalledTimes(2));
+    vi.mocked(Date.now).mockRestore();
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops asking once the page is rendered for the new role", async () => {
+    actions.getUnreadCount.mockResolvedValue(unread(3, "service_engineer"));
+    const view = renderBell(3);
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+
+    // router.refresh() re-renders the layout with the new role.
+    view.rerender(
+      <NotificationsProvider userId={USER} role="service_engineer" initialUnread={3} pushPublicKey={null}>
+        <NotificationBell />
+      </NotificationsProvider>,
+    );
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(actions.getUnreadCount).toHaveBeenCalledTimes(2));
+    vi.mocked(Date.now).mockRestore();
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("still updates the bell's count alongside", async () => {
+    actions.getUnreadCount.mockResolvedValue(unread(7, "service_engineer"));
+    renderBell(3);
+    expect(await screen.findByRole("button", { name: "Notifications, 7 unread" })).toBeInTheDocument();
+  });
+
+  it("catches up on the next navigation in a tab that never lost focus", async () => {
+    const FAISAL: UserRole[] = ["coordinator", "service_engineer"];
+    const ui = () => (
+      <NotificationsProvider userId={USER} role="coordinator" roles={FAISAL} initialUnread={3} pushPublicKey={null}>
+        <NotificationBell />
+      </NotificationsProvider>
+    );
+    actions.getUnreadCount.mockResolvedValue(unread(3, "coordinator", FAISAL));
+    const view = render(ui());
+    await waitFor(() => expect(actions.getUnreadCount).toHaveBeenCalledTimes(1));
+    expect(router.refresh).not.toHaveBeenCalled();
+
+    // Switched on the phone; here, a click on another page of the menu.
+    actions.getUnreadCount.mockResolvedValue(unread(3, "service_engineer", FAISAL));
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    location.pathname = "/tickets";
+    view.rerender(ui());
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+    vi.mocked(Date.now).mockRestore();
+    expect(toast).toHaveBeenCalledWith("Now working as Service Engineer (switched on another device).");
+  });
+});
+
+describe("the roles held, changed by the office", () => {
+  const FAISAL: UserRole[] = ["coordinator", "service_engineer"];
+
+  function renderHolding(role: UserRole, roles: UserRole[]) {
+    return render(
+      <NotificationsProvider userId={USER} role={role} roles={roles} initialUnread={3} pushPublicKey={null}>
+        <NotificationBell />
+      </NotificationsProvider>,
+    );
+  }
+
+  it("says the office moved them when it took the role they worked in away", async () => {
+    actions.getUnreadCount.mockResolvedValue(unread(3, "coordinator", ["coordinator"]));
+    renderHolding("service_engineer", FAISAL);
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+    expect(toast).toHaveBeenCalledWith("The office changed your roles — now working as Coordinator.");
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("another device"));
+  });
+
+  it("refreshes without a word when the office added a role, so the switcher appears", async () => {
+    actions.getUnreadCount.mockResolvedValue(unread(3, "coordinator", FAISAL));
+    renderHolding("coordinator", ["coordinator"]);
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("reads the same roles in another order as no change", async () => {
+    actions.getUnreadCount.mockResolvedValue(unread(3, "coordinator", ["service_engineer", "coordinator"]));
+    renderHolding("coordinator", FAISAL);
+    await waitFor(() => expect(actions.getUnreadCount).toHaveBeenCalled());
+    await screen.findByRole("button", { name: "Notifications, 3 unread" });
+    expect(router.refresh).not.toHaveBeenCalled();
+  });
+});
+
 describe("/notifications list + toolbar", () => {
   const NOW = Date.parse("2026-10-10T12:00:00Z");
 
   function renderPage(rows: AppNotification[], unread = rows.length) {
     const ui = (list: AppNotification[]) => (
-      <NotificationsProvider userId={USER} initialUnread={unread} pushPublicKey={null}>
+      <NotificationsProvider userId={USER} role="coordinator" initialUnread={unread} pushPublicKey={null}>
         <NotificationsToolbar />
         <NotificationFeed rows={list} now={NOW} />
       </NotificationsProvider>

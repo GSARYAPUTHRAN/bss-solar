@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useState } from "react";
 import { FastForward, Loader2, Pencil } from "lucide-react";
 import { commissionProject, updateEquipment } from "@/app/(app)/projects/actions";
-import { FormError, FormField } from "@/components/layout";
+import { FormError } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,78 +15,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { useClientUpdateNudge } from "@/components/whatsapp/use-client-update-nudge";
-import {
-  BRAND_MAX_LENGTH,
-  EQUIPMENT_BRAND_LABELS,
-  EQUIPMENT_KINDS,
-  type EquipmentKind,
-  type PlantEquipment,
-} from "@/lib/domain/equipment";
+import type { PlantEquipment } from "@/lib/domain/equipment";
+import { BrandFields, type BrandOptions } from "./brand-fields";
 import { useProjectAction, type ProjectActionSaved } from "./use-project-action";
 
-/** What each brand field offers: the owner's list and the brands already on record. */
-export type BrandOptions = Record<EquipmentKind, readonly string[]>;
-
-const FIELD_NAME: Record<EquipmentKind, string> = {
-  panel: "panel_brand",
-  inverter: "inverter_brand",
-};
-
-const PLACEHOLDER: Record<EquipmentKind, string> = {
-  panel: "e.g. the make on the panel label",
-  inverter: "e.g. the make on the inverter",
-};
-
-/**
- * The two brand inputs, each with the known brands as suggestions (a typed
- * brand that matches one in another case is stored in its spelling).
- */
-function BrandFields({
-  equipment,
-  suggestions,
-  required,
-}: {
-  equipment: PlantEquipment;
-  suggestions: BrandOptions;
-  required: boolean;
-}) {
-  const id = useId();
-  return (
-    <>
-      {EQUIPMENT_KINDS.map((kind) => {
-        const inputId = `${id}-${kind}`;
-        const listId = `${inputId}-suggestions`;
-        return (
-          <FormField
-            key={kind}
-            label={EQUIPMENT_BRAND_LABELS[kind]}
-            htmlFor={inputId}
-            required={required}
-          >
-            <Input
-              id={inputId}
-              name={FIELD_NAME[kind]}
-              list={listId}
-              defaultValue={(kind === "panel" ? equipment.panel_brand : equipment.inverter_brand) ?? ""}
-              placeholder={PLACEHOLDER[kind]}
-              maxLength={BRAND_MAX_LENGTH}
-              autoComplete="off"
-              required={required}
-              className="h-10"
-            />
-            <datalist id={listId}>
-              {suggestions[kind].map((brand) => (
-                <option key={brand} value={brand} />
-              ))}
-            </datalist>
-          </FormField>
-        );
-      })}
-    </>
-  );
-}
+export type { BrandOptions } from "./brand-fields";
 
 function Footer({ pending, label, loading }: { pending: boolean; label: string; loading: string }) {
   return (

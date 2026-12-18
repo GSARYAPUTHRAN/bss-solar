@@ -26,6 +26,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { forgetThisDevice } from "@/components/notifications/push-device";
 import { SidebarNav } from "./sidebar-nav";
+import { RoleSwitcher } from "./role-switcher";
 import type { ModuleNav } from "@/config/navigation";
 import { COMPANY } from "@/lib/constants";
 import { ROLE_LABELS, isOfficeRole } from "@/lib/domain/role";
@@ -59,7 +60,7 @@ export function AppHeader({
   }
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur">
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur sm:gap-3">
       {/* Mobile menu */}
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger asChild>
@@ -89,6 +90,9 @@ export function AppHeader({
       </Sheet>
 
       <div className="flex-1" />
+
+      {/* Only for someone who holds more than one role. */}
+      <RoleSwitcher role={profile.role} roles={profile.roles} />
 
       <ThemeToggle />
 

@@ -12,7 +12,7 @@ for (const t of tables) {
 }
 
 const { rows: users } = await client.query(`
-  select p.role, p.full_name, u.email
+  select p.role, p.roles, p.full_name, u.email
   from profiles p
   join auth.users u on u.id = p.id
   order by u.email

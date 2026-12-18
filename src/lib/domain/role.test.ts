@@ -5,6 +5,7 @@ import {
   DELETE_ROLES,
   OFFICE_ROLES,
   ROLE_LABELS,
+  ROLE_RANK,
   TICKET_MANAGER_ROLES,
   TICKET_RAISER_ROLES,
   TICKET_ROLES,
@@ -12,8 +13,14 @@ import {
   WORK_ORDER_ROLES,
   canDeleteRole,
   canManageTickets,
+  canonicalRoles,
   canUseWorkOrders,
   deleteRolesLabel,
+  heldRolesLabel,
+  holdsAnyRole,
+  holdsOfficeRole,
+  holdsOnlyRoles,
+  holdsRole,
   isAssignableRole,
   isCoordinatorRole,
   isOfficeRole,
@@ -21,6 +28,7 @@ import {
   isSuperAdminRole,
   isSupervisorRole,
   isUserRole,
+  rankedRole,
   roleOptions,
 } from "./role";
 
@@ -227,5 +235,76 @@ describe("isUserRole", () => {
     "__proto__",
   ])("rejects %j arriving from a form or URL", (value) => {
     expect(isUserRole(value)).toBe(false);
+  });
+});
+
+describe("held roles", () => {
+  const FIELD: UserRole[] = ["coordinator", "service_engineer", "supervisor"];
+  const FAISAL: UserRole[] = ["coordinator", "service_engineer"];
+
+  it("ranks every role once, highest first (the database's canonical_roles order)", () => {
+    expect(ROLE_RANK).toEqual(["superadmin", "admin", "coordinator", "supervisor", "service_engineer"]);
+    expect([...ROLE_RANK].sort()).toEqual([...ALL_ROLES].sort());
+  });
+
+  it("answers for a role held, whichever role the person works in", () => {
+    expect(holdsRole(FAISAL, "service_engineer")).toBe(true);
+    expect(holdsRole(FAISAL, "coordinator")).toBe(true);
+    expect(holdsRole(FAISAL, "supervisor")).toBe(false);
+    expect(holdsAnyRole(FAISAL, WORK_ORDER_OWNER_ROLES)).toBe(true);
+    expect(holdsAnyRole(["service_engineer", "supervisor"], WORK_ORDER_OWNER_ROLES)).toBe(false);
+    expect(holdsOnlyRoles(FAISAL, FIELD)).toBe(true);
+    expect(holdsOnlyRoles(["admin"], FIELD)).toBe(false);
+    expect(holdsOfficeRole(["admin"])).toBe(true);
+    expect(holdsOfficeRole(["superadmin"])).toBe(true);
+    expect(holdsOfficeRole(FAISAL)).toBe(false);
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["null", null],
+    ["empty", []],
+  ] as const)("refuses everything for a %s set — a query that forgot `roles` never passes", (_what, roles) => {
+    for (const role of ALL_ROLES) expect(holdsRole(roles, role)).toBe(false);
+    expect(holdsAnyRole(roles, ALL_ROLES)).toBe(false);
+    // "Only field roles" is the delete check: an empty set must not read as harmless.
+    expect(holdsOnlyRoles(roles, FIELD)).toBe(false);
+    expect(holdsOnlyRoles(roles, ALL_ROLES)).toBe(false);
+    expect(holdsOfficeRole(roles)).toBe(false);
+    expect(canonicalRoles(roles)).toEqual([]);
+    expect(rankedRole(roles)).toBeNull();
+  });
+
+  it("puts a set once each in rank order, dropping anything that is not a role", () => {
+    expect(canonicalRoles(["service_engineer", "coordinator", "service_engineer"])).toEqual(FAISAL);
+    expect(canonicalRoles(["service_engineer", "supervisor", "coordinator"])).toEqual([
+      "coordinator",
+      "supervisor",
+      "service_engineer",
+    ]);
+    expect(canonicalRoles(["owner" as UserRole, "admin"])).toEqual(["admin"]);
+  });
+
+  it("names the highest role held (the directories' role, and the next role worked in)", () => {
+    expect(rankedRole(FAISAL)).toBe("coordinator");
+    expect(rankedRole(["service_engineer", "supervisor"])).toBe("supervisor");
+    expect(rankedRole(["service_engineer"])).toBe("service_engineer");
+    expect(rankedRole(["superadmin"])).toBe("superadmin");
+  });
+});
+
+describe("heldRolesLabel", () => {
+  it("names the roles held in rank order, joined for a sentence", () => {
+    expect(heldRolesLabel(["coordinator"])).toBe("Coordinator");
+    expect(heldRolesLabel(["service_engineer", "coordinator"])).toBe("Coordinator and Service Engineer");
+    expect(heldRolesLabel(["service_engineer", "supervisor", "coordinator"])).toBe(
+      "Coordinator, Supervisor and Service Engineer",
+    );
+    expect(heldRolesLabel(["superadmin"])).toBe("Super Admin");
+  });
+
+  it("is empty for no roles at all", () => {
+    expect(heldRolesLabel([])).toBe("");
+    expect(heldRolesLabel(undefined)).toBe("");
   });
 });

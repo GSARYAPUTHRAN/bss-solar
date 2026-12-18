@@ -5,15 +5,41 @@ import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-const { requireTicketRole, engineerTicket, byId } = vi.hoisted(() => ({
+const {
+  requireTicketRole,
+  engineerTicket,
+  byId,
+  siteHistory,
+  switchRoleFor,
+  knownBrands,
+  redirect,
+  notFound,
+} = vi.hoisted(() => ({
   requireTicketRole: vi.fn(),
   engineerTicket: vi.fn(),
   byId: vi.fn(),
+  siteHistory: vi.fn(),
+  switchRoleFor: vi.fn(),
+  knownBrands: vi.fn(),
+  redirect: vi.fn((to: string) => {
+    throw new Error(`REDIRECT:${to}`);
+  }),
+  notFound: vi.fn(() => {
+    throw new Error("NOT_FOUND");
+  }),
 }));
 
 vi.mock("@/lib/auth", () => ({ requireTicketRole }));
-vi.mock("@/server/data", () => ({ ticketsRepository: { engineerTicket, byId } }));
-vi.mock("../actions", () => ({ deleteTicket: vi.fn() }));
+vi.mock("@/server/data", () => ({
+  ticketsRepository: { engineerTicket, byId, siteHistory, switchRoleFor },
+}));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  redirect,
+  notFound,
+}));
+vi.mock("@/server/service-plants", () => ({ knownBrands }));
+vi.mock("../actions", () => ({ deleteTicket: vi.fn(), recordSiteBrands: vi.fn() }));
 // Client pieces with tests of their own.
 vi.mock("@/components/tickets/ticket-status-actions", () => ({
   TicketStatusActions: () => <div data-testid="status-actions" />,
@@ -22,9 +48,14 @@ vi.mock("@/components/tickets/service-report-button", () => ({
   ServiceReportButton: () => null,
 }));
 vi.mock("@/components/tickets/service-sheet-view", () => ({ ServiceSheetView: () => null }));
-vi.mock("@/components/tickets/site-card", () => ({ SiteCard: () => null }));
 
-import type { EngineerTicketRow, Profile, ServiceTicket, TicketStatus } from "@/lib/types";
+import type {
+  EngineerTicketRow,
+  Profile,
+  ServiceTicket,
+  SiteVisit,
+  TicketStatus,
+} from "@/lib/types";
 import TicketDetailPage from "./page";
 
 const ENGINEER = { id: "eng-1", role: "service_engineer", full_name: "Anil Kumar" } as Profile;
@@ -55,6 +86,18 @@ function job(status: TicketStatus): EngineerTicketRow {
     plant_capacity: "3kW",
     consumer_number: null,
     kseb_section: null,
+    panel_brand: null,
+    inverter_brand: null,
+    commissioned_on: null,
+    plan_type: "solar",
+    site_kind: "project",
+    service_plant_id: null,
+    location_url: null,
+    consumer_key: null,
+    client_phone_digits: "9847011111",
+    installer: "BSS",
+    site_completed: true,
+    consumer_digits: null,
   };
 }
 
@@ -84,9 +127,36 @@ async function renderJob(status: TicketStatus) {
   );
 }
 
+/** An earlier visit to the same site, by another engineer. */
+const VISIT: SiteVisit = {
+  id: "t0",
+  ticket_no: "BSS-2606-1010",
+  ticket_type: "routine_6m",
+  status: "completed",
+  created_at: "2026-06-10T04:30:00Z",
+  scheduled_date: "2026-06-12",
+  service_date: "2026-06-12",
+  closed_at: "2026-06-12T10:00:00Z",
+  nature_of_complaint: "Six-monthly check",
+  defects_found: "Loose MC4 connector on string 2",
+  action_taken: "Replaced the connector",
+  engineer_name: "Vineeth Nair",
+  sys_make: "Growatt",
+  sys_model: "MIN 3000TL-X",
+  sys_serial_no: "GW123",
+  spv_make: "Waaree",
+};
+
+/** The value next to a field's label. */
+function fieldValue(label: string) {
+  return screen.getByText(label, { selector: "dt" }).nextElementSibling;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   requireTicketRole.mockResolvedValue(ENGINEER);
+  siteHistory.mockResolvedValue([VISIT]);
+  knownBrands.mockResolvedValue({ panel: ["Waaree"], inverter: ["Growatt"] });
 });
 
 describe("the engineer's job page", () => {
@@ -108,5 +178,263 @@ describe("the engineer's job page", () => {
       screen.getByText("This ticket is closed. Contact the service desk if it needs more work."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/the office/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the site from their worklist row: one call, WhatsApp, one Maps link", async () => {
+    await renderJob("in_progress");
+    expect(fieldValue("Client")).toHaveTextContent("Anand Kumar");
+    expect(screen.getAllByRole("link", { name: /^call /i })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "WhatsApp 98470 11111" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /in google maps/i })).toHaveLength(1);
+    expect(screen.getByText("Installed by BSS")).toBeInTheDocument();
+  });
+
+  it("lets them add the brands the site has no record of", async () => {
+    await renderJob("in_progress");
+    expect(fieldValue("Panel brand")).toHaveTextContent("Not recorded");
+    expect(
+      screen.getByRole("button", { name: "Brands not recorded — add them" }),
+    ).toBeInTheDocument();
+    // An engineer cannot read every brand on record: nothing is asked of the database.
+    expect(knownBrands).not.toHaveBeenCalled();
+  });
+
+  it("lists the site's earlier visits — as text, since other engineers' tickets cannot be opened", async () => {
+    await renderJob("in_progress");
+    expect(siteHistory).toHaveBeenCalledWith("t1");
+    expect(screen.getByText("Previous visits")).toBeInTheDocument();
+    expect(screen.getByText(/BSS-2606-1010/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "BSS-2606-1010" })).toBeNull();
+    expect(screen.getByText("Loose MC4 connector on string 2")).toBeInTheDocument();
+    expect(screen.getByText("Inverter: Growatt MIN 3000TL-X · Sl. no. GW123 · Panels: Waaree")).toBeInTheDocument();
+    expect(screen.getByText("Visited 12 Jun 2026 · Vineeth Nair")).toBeInTheDocument();
+  });
+
+  it("still opens when the earlier visits cannot be read", async () => {
+    siteHistory.mockRejectedValue(new Error("down"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await renderJob("in_progress");
+    expect(
+      screen.getByText("The earlier visits could not be loaded. Reload the page to try again."),
+    ).toBeInTheDocument();
+    log.mockRestore();
+  });
+});
+
+describe("the service desk's ticket page", () => {
+  const ADMIN = { id: "admin-1", role: "admin", full_name: "BSS Office" } as Profile;
+  const SUPERVISOR = { id: "sup-1", role: "supervisor", full_name: "Shyam" } as Profile;
+  const COORDINATOR = { id: "coord-1", role: "coordinator", full_name: "Rahul" } as Profile;
+
+  function deskTicket(site: "project" | "plant"): ServiceTicket {
+    return {
+      ...ticket("open"),
+      project_id: site === "project" ? "p1" : null,
+      service_plant_id: site === "plant" ? "sp1" : null,
+      assigned_to: null,
+      scheduled_date: null,
+      project:
+        site === "project"
+          ? { id: "p1", work_order: { client_name: "Anand Kumar", address: "Kowdiar", client_phone: "98470 11111" } }
+          : null,
+      assignee: null,
+      site: {
+        client_name: site === "project" ? "Anand Kumar" : "Babu Raj",
+        client_phone: site === "project" ? "98470 11111" : "98470 98765",
+        address: site === "project" ? "Kowdiar" : "Pattom",
+        plant_capacity: "5kW",
+        consumer_number: null,
+        kseb_section: null,
+        panel_brand: site === "project" ? "Waaree" : null,
+        inverter_brand: site === "project" ? "Growatt" : null,
+        assignee_name: null,
+        created_by_name: "BSS Office",
+        service_plant_id: site === "plant" ? "sp1" : null,
+        site_kind: site === "project" ? "project" : "service_plant",
+        plan_type: site === "project" ? "solar" : null,
+        installer: site === "project" ? "BSS" : "SunTech Installers",
+        commissioned_on: site === "project" ? "2025-03-12" : null,
+        location_url: site === "project" ? "https://maps.app.goo.gl/AbC123" : null,
+      },
+    } as unknown as ServiceTicket;
+  }
+
+  async function renderDesk(profile: Profile, site: "project" | "plant") {
+    requireTicketRole.mockResolvedValue(profile);
+    byId.mockResolvedValue(deskTicket(site));
+    return render(
+      await resolveServer(
+        await TicketDetailPage({
+          params: Promise.resolve({ id: "t1" }),
+          searchParams: Promise.resolve({}),
+        }),
+      ),
+    );
+  }
+
+  it("takes the office to the ticket's project, and offers to move the ticket", async () => {
+    await renderDesk(ADMIN, "project");
+    expect(screen.getByRole("link", { name: /open project/i })).toHaveAttribute("href", "/projects/p1");
+    expect(screen.queryByRole("link", { name: /open plant/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /move to another site/i })).toHaveAttribute(
+      "href",
+      "/tickets/t1/move",
+    );
+    expect(screen.getByRole("link", { name: /^edit$/i })).toHaveAttribute("href", "/tickets/t1/edit");
+  });
+
+  it("does not offer a supervisor the project, which they cannot open", async () => {
+    await renderDesk(SUPERVISOR, "project");
+    expect(screen.queryByRole("link", { name: /open project/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /move to another site/i })).toBeInTheDocument();
+  });
+
+  it("shows a service-only plant's client and takes the desk to the plant", async () => {
+    await renderDesk(SUPERVISOR, "plant");
+    expect(screen.getByRole("link", { name: /open plant/i })).toHaveAttribute(
+      "href",
+      "/projects/service-plants/sp1",
+    );
+    expect(screen.queryByRole("link", { name: /open project/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/No project linked/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Babu Raj/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("link", { name: "Call 98470 98765" })).toBeInTheDocument();
+  });
+
+  it("gives a coordinator none of the desk's links", async () => {
+    await renderDesk(COORDINATOR, "project");
+    expect(screen.queryByRole("link", { name: /open project/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /move to another site/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^edit$/i })).not.toBeInTheDocument();
+  });
+
+  it("shows the desk the site once — client, brands, the saved pin — beside the overview", async () => {
+    await renderDesk(ADMIN, "project");
+    for (const label of ["Client", "Panel brand", "Engineer", "Raised"]) {
+      expect(screen.getAllByText(label, { selector: "dt" })).toHaveLength(1);
+    }
+    expect(fieldValue("Panel brand")).toHaveTextContent("Waaree");
+    expect(screen.getAllByRole("link", { name: /^call /i })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /in google maps/i })).toHaveAttribute(
+      "href",
+      "https://maps.app.goo.gl/AbC123",
+    );
+    expect(fieldValue("Commissioned on")).toHaveTextContent("12 Mar 2025");
+    // Both brands on record: nothing to add.
+    expect(screen.queryByRole("button", { name: /not recorded/i })).toBeNull();
+  });
+
+  it("lets the desk add a plant's missing brands, with the brands on record to pick from", async () => {
+    await renderDesk(SUPERVISOR, "plant");
+    expect(screen.getByText("Installed by SunTech Installers")).toBeInTheDocument();
+    expect(fieldValue("Installed on")).toHaveTextContent("—");
+    expect(
+      screen.getByRole("button", { name: "Brands not recorded — add them" }),
+    ).toBeInTheDocument();
+    expect(knownBrands).toHaveBeenCalled();
+  });
+
+  it("links the desk's earlier visits to their tickets", async () => {
+    await renderDesk(ADMIN, "project");
+    expect(siteHistory).toHaveBeenCalledWith("t1");
+    expect(screen.getByRole("link", { name: "BSS-2606-1010" })).toHaveAttribute(
+      "href",
+      "/tickets/t0",
+    );
+  });
+
+  it("shows a coordinator their client's site read-only, and its earlier visits", async () => {
+    await renderDesk(COORDINATOR, "project");
+    expect(fieldValue("Client")).toHaveTextContent("Anand Kumar");
+    expect(fieldValue("Inverter brand")).toHaveTextContent("Growatt");
+    expect(screen.queryByRole("button", { name: /not recorded/i })).toBeNull();
+    expect(knownBrands).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "BSS-2606-1010" })).toHaveAttribute(
+      "href",
+      "/tickets/t0",
+    );
+  });
+
+  it("never asks a coordinator for a missing brand", async () => {
+    requireTicketRole.mockResolvedValue(COORDINATOR);
+    const t = deskTicket("project");
+    byId.mockResolvedValue({ ...t, site: { ...t.site!, panel_brand: null } });
+    render(
+      await resolveServer(
+        await TicketDetailPage({
+          params: Promise.resolve({ id: "t1" }),
+          searchParams: Promise.resolve({}),
+        }),
+      ),
+    );
+    expect(fieldValue("Panel brand")).toHaveTextContent("Not recorded");
+    expect(screen.queryByRole("button", { name: /not recorded/i })).toBeNull();
+  });
+});
+
+describe("a ticket link for another role the person holds", () => {
+  // Faisal holds coordinator and service engineer. Notifications reach him by
+  // every role he holds, so a ticket link may be for the role he is not in.
+  const FAISAL = {
+    id: "faisal-1",
+    full_name: "Faisal Hameed",
+    role: "coordinator",
+    roles: ["coordinator", "service_engineer"],
+  } as Profile;
+  const SWITCH_TO = (role: string) => `REDIRECT:/switch?to=${role}&next=%2Ftickets%2Ft1`;
+
+  async function open(profile: Profile) {
+    requireTicketRole.mockResolvedValue(profile);
+    return render(
+      await resolveServer(
+        await TicketDetailPage({
+          params: Promise.resolve({ id: "t1" }),
+          searchParams: Promise.resolve({}),
+        }),
+      ),
+    );
+  }
+
+  it("offers the engineer's role for his job opened while working as a coordinator", async () => {
+    byId.mockResolvedValue(null);
+    switchRoleFor.mockResolvedValue("service_engineer");
+    await expect(open(FAISAL)).rejects.toThrow(SWITCH_TO("service_engineer"));
+    expect(switchRoleFor).toHaveBeenCalledWith("t1");
+    expect(notFound).not.toHaveBeenCalled();
+  });
+
+  it("offers the coordinator's role for a client's ticket opened while out on a job", async () => {
+    engineerTicket.mockResolvedValue(null);
+    byId.mockResolvedValue(ticket("open"));
+    switchRoleFor.mockResolvedValue("coordinator");
+    await expect(open({ ...FAISAL, role: "service_engineer" } as Profile)).rejects.toThrow(
+      SWITCH_TO("coordinator"),
+    );
+  });
+
+  it("is not found when no other role he holds would show it", async () => {
+    byId.mockResolvedValue(null);
+    switchRoleFor.mockResolvedValue(null);
+    await expect(open(FAISAL)).rejects.toThrow("NOT_FOUND");
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("never offers the role worked in or one not held, whatever comes back", async () => {
+    byId.mockResolvedValue(null);
+    for (const role of ["coordinator", "supervisor"]) {
+      switchRoleFor.mockResolvedValue(role);
+      await expect(open(FAISAL)).rejects.toThrow("NOT_FOUND");
+    }
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing for someone who holds one role: their tickets are simply not found", async () => {
+    byId.mockResolvedValue(null);
+    await expect(
+      open({ ...FAISAL, roles: ["coordinator"] } as Profile),
+    ).rejects.toThrow("NOT_FOUND");
+    engineerTicket.mockResolvedValue(null);
+    await expect(open(ENGINEER)).rejects.toThrow("NOT_FOUND");
+    expect(switchRoleFor).not.toHaveBeenCalled();
   });
 });

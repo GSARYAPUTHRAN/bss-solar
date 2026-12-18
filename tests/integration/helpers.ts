@@ -188,6 +188,18 @@ export const USERS = {
     password: "Supervisor@12345",
     id: "00000000-0000-0000-0000-000000000009",
   },
+  /**
+   * Holds two roles — coordinator and service engineer — and is seeded working
+   * as a coordinator: owns Noushad Ali's sale (project …016) and holds the
+   * scheduled ticket BSS-2606-1005 on Arun's client. A test that switches him
+   * puts him back to coordinator when it is done (sessions are shared per file
+   * and files run one after another).
+   */
+  faisal: {
+    email: "faisal@bsssolar.test",
+    password: "Faisal@12345",
+    id: "00000000-0000-0000-0000-000000000010",
+  },
 } as const;
 
 export type SeedUser = (typeof USERS)[keyof typeof USERS];

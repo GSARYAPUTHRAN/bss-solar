@@ -16,6 +16,7 @@ import {
   feasibilityEvents,
   isNotificationType,
   resolveRecipients,
+  withoutRepeats,
   type EmittedNotificationType,
   type FeasibilityClock,
   type NotificationEvent,
@@ -577,6 +578,46 @@ describe("audienceFor", () => {
       audienceFor(event).users.push("intruder");
       expect(event.coordinatorIds).toEqual(TEAM);
     });
+  });
+});
+
+describe("withoutRepeats — one action tells a person about a ticket once", () => {
+  const SUPERVISORS = ["sup-1", "eng-1"]; // eng-1 is a supervisor and an engineer
+  const heard = (event: NotificationEvent) =>
+    resolveRecipients(audienceFor(event), {
+      officeIds: ["admin-1"],
+      supervisorIds: SUPERVISORS,
+      actorId: event.actorId,
+    }).sort();
+
+  it("keeps the engineer's own message, not 'New service ticket' as well", () => {
+    // The desk raises a ticket for eng-1, who also coordinates the client.
+    const created = {
+      ...EVENTS["ticket.created"],
+      actorId: "admin-1",
+      coordinatorIds: ["eng-1", "coord-2"],
+    } as NotificationEvent;
+    const [assigned, createdOnce] = withoutRepeats([EVENTS["ticket.assigned"], created]);
+    expect(assigned).toBe(EVENTS["ticket.assigned"]);
+    expect(heard(assigned)).toEqual(["eng-1"]);
+    expect(heard(createdOnce)).toEqual(["coord-2", "sup-1"]);
+    // Without the batch, eng-1 would hear both.
+    expect(heard(created)).toContain("eng-1");
+  });
+
+  it("keeps the engineer's change, not the ticket's progress as well", () => {
+    for (const own of [EVENTS["ticket.updated"], EVENTS["ticket.unassigned"]]) {
+      const progress = { ...EVENTS["ticket.progress"], actorId: "admin-1" } as NotificationEvent;
+      const [, progressOnce] = withoutRepeats([own, progress]);
+      expect(heard(progressOnce)).toEqual(["coord-1", "sup-1"]);
+    }
+  });
+
+  it("leaves other tickets' events, and a batch with no engineer's message, as they are", () => {
+    const other = { ...EVENTS["ticket.created"], ticketId: "t-2" } as NotificationEvent;
+    const batch = [EVENTS["ticket.assigned"], other, EVENTS["work_order.submitted"]];
+    expect(withoutRepeats(batch)).toEqual(batch);
+    expect(withoutRepeats([EVENTS["ticket.progress"]])).toEqual([EVENTS["ticket.progress"]]);
   });
 });
 

@@ -1,7 +1,7 @@
 import { STAGE_LABELS, STAGE_ORDER } from "@/lib/constants";
 import { formatCurrencyWhole, formatDate } from "@/lib/format";
-import type { ProjectStage } from "@/lib/types";
-import { ROLE_LABELS, isUserRole } from "./role";
+import type { ProjectStage, UserRole } from "@/lib/types";
+import { ROLE_LABELS, heldRolesLabel, isUserRole } from "./role";
 
 /**
  * The deletion log (`deleted_records`), as the clean-up page's "Recently
@@ -26,6 +26,7 @@ export const DELETED_TABLES = [
   "work_orders",
   "profiles",
   "projects",
+  "service_plants",
   "service_tickets",
   "payments",
   "coordinator_incentives",
@@ -86,6 +87,7 @@ const NOUNS: Record<DeletedTable, [string, string]> = {
   work_orders: ["sale", "sales"],
   profiles: ["team member", "team members"],
   projects: ["project", "projects"],
+  service_plants: ["service-only plant", "service-only plants"],
   service_tickets: ["service ticket", "service tickets"],
   payments: ["ledger entry", "ledger entries"],
   coordinator_incentives: ["incentive", "incentives"],
@@ -171,12 +173,29 @@ export function describeDeletion(row: DeletedRecord, context: DeletionContext = 
       const what = [amount, purpose].filter(Boolean).join(" ") || null;
       return labelled("Payment", [what, dateOf(s.paid_on)]);
     }
+    case "service_plants": {
+      const consumer = textOf(s.consumer_number);
+      return labelled("Service-only plant", [
+        textOf(s.client_name),
+        consumer ? `cons. no. ${consumer}` : null,
+      ]);
+    }
     case "service_tickets":
       return `Ticket ${textOf(s.ticket_no) ?? shortId(s.id ?? row.recordId)}`;
     case "profiles": {
-      const role = textOf(s.role);
       const name = textOf(s.full_name) ?? "Unknown";
-      const roleLabel = role && isUserRole(role) ? ROLE_LABELS[role] : null;
+      // Every role they held; a snapshot from before members could hold
+      // several has only the one.
+      const held = Array.isArray(s.roles)
+        ? s.roles.filter((r): r is UserRole => typeof r === "string" && isUserRole(r))
+        : [];
+      const role = textOf(s.role);
+      const roleLabel =
+        held.length > 0
+          ? heldRolesLabel(held)
+          : role && isUserRole(role)
+            ? ROLE_LABELS[role]
+            : null;
       return `Team member — ${name}${roleLabel ? ` (${roleLabel})` : ""}`;
     }
     case "coordinator_incentives": {
@@ -214,7 +233,7 @@ function newer(a: DeletedRecord, b: DeletedRecord): boolean {
 /**
  * The log as one entry per delete (per transaction), newest first. The headline
  * is every record of the most important kind in it (work orders, then team
- * members, projects, service tickets, ledger entries, incentives, incentive
+ * members, projects, service-only plants, service tickets, ledger entries, incentives, incentive
  * payments, a sale's coordinators, milestones), in the order they were deleted;
  * the rest are counted by kind.
  */

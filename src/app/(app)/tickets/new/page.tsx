@@ -1,28 +1,29 @@
 import Link from "next/link";
 import { createTicket } from "../actions";
 import { requireTicketRaiser } from "@/lib/auth";
-import { profilesRepository, projectsRepository, ticketsRepository } from "@/server/data";
+import { profilesRepository, ticketsRepository } from "@/server/data";
+import type { TicketSiteRef } from "@/server/data";
+import { knownBrands } from "@/server/service-plants";
 import {
   Page,
   PageHeader,
   Section,
   FormField,
-  FormGrid,
   FormActions,
   FormError,
 } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { SubmitButton } from "@/components/submit-button";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { FormSelect } from "@/components/form-select";
-import { EngineerPicker } from "@/components/tickets/engineer-picker";
+import { NewTicketForm } from "@/components/tickets/new-ticket-form";
+import { SitePicker } from "@/components/tickets/site-picker";
 import { TOUCH_INPUT, TOUCH_SELECT } from "@/components/work-orders/touch";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
-import { CANCELLATION } from "@/lib/domain/cancellation";
 import { canManageTickets, isOfficeRole } from "@/lib/domain/role";
-import type { ProjectOption } from "@/server/data/projects.repository";
-import type { TicketType } from "@/lib/types";
+import { siteForQuery } from "@/lib/domain/service-plant";
+import { todayISO } from "@/lib/format";
+import type { SiteOption, TicketType } from "@/lib/types";
 
 export const metadata = { title: "New Service Ticket" };
 
@@ -31,111 +32,91 @@ const TICKET_TYPE_OPTIONS = (Object.keys(TICKET_TYPE_LABELS) as TicketType[]).ma
   label: TICKET_TYPE_LABELS[t],
 }));
 
+type SearchParams = {
+  error?: string;
+  project_id?: string;
+  service_plant_id?: string;
+  q?: string;
+};
+
 /**
- * Raise a ticket. The service desk (office and supervisors) raises one with an
- * engineer and an optional visit date; a coordinator raises a request for one
- * of their own clients, which the desk then assigns.
+ * Raise a ticket. The service desk (office and supervisors) raises one for a
+ * BSS project or a service-only plant — picked, or recorded on the spot — with
+ * an engineer and an optional visit date; a coordinator raises a request for
+ * one of their own clients, which the desk then assigns.
+ *
+ * Both search one site picker (`ticket_site_options`: each viewer only what
+ * they may raise a ticket for). `?project_id=` / `?service_plant_id=` start it
+ * with that site picked — looked up by id, so a site past the end of the list
+ * still is; `?q=` with what was searched for elsewhere (picked when it names
+ * one site).
  */
 export default async function NewTicketPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; project_id?: string }>;
+  searchParams: Promise<SearchParams>;
 }) {
   const profile = await requireTicketRaiser();
-  const { error, project_id } = await searchParams;
+  const { error, project_id, service_plant_id, q } = await searchParams;
+  const manager = canManageTickets(profile.role);
 
-  if (!canManageTickets(profile.role)) {
-    const projects = await ticketsRepository.projectOptions();
-    return <RaiseRequestForm projects={projects} projectId={project_id} error={error} />;
+  // A coordinator raises tickets for their projects only.
+  const wanted: TicketSiteRef | null = project_id
+    ? { kind: "project", id: project_id }
+    : manager && service_plant_id
+      ? { kind: "service_plant", id: service_plant_id }
+      : null;
+
+  const [{ sites, truncated }, preselected] = await Promise.all([
+    ticketsRepository.siteOptions(),
+    wanted ? ticketsRepository.siteOption(wanted) : Promise.resolve(null),
+  ]);
+  const listed =
+    preselected && !sites.some((s) => s.kind === preselected.kind && s.id === preselected.id)
+      ? [preselected, ...sites]
+      : sites;
+  const query = q?.trim() ?? "";
+  const initialSite = preselected ?? siteForQuery(listed, query);
+
+  if (!manager) {
+    return (
+      <RaiseRequestForm
+        sites={listed}
+        truncated={truncated}
+        initialSite={initialSite}
+        initialQuery={query}
+        projectId={project_id}
+        error={error}
+      />
+    );
   }
 
-  const [projects, engineers] = await Promise.all([
-    // The office picks from every project; a supervisor from the projects the
-    // service desk can see (they cannot read the sales themselves).
-    isOfficeRole(profile.role) ? projectsRepository.options() : ticketsRepository.projectOptions(),
+  const [engineers, suggestions] = await Promise.all([
     profilesRepository.serviceEngineers(),
+    // Brand suggestions for a plant recorded here (the form opens without them).
+    knownBrands(),
   ]);
-  const canCreate = projects.length > 0 && engineers.length > 0;
 
   return (
     <Page size="tight">
       <PageHeader
         title="New Service Ticket"
-        description="Raise a routine 6-month check or an ad-hoc service request and assign it to a service engineer."
+        description="Raise a routine 6-month check or an ad-hoc service request for a BSS project or a plant BSS did not install, and assign it to a service engineer."
         backHref="/tickets"
       />
 
       <Section>
-        <form action={createTicket} className="space-y-5">
-          <FormError message={error} />
-
-          <ProjectField
-            projects={projects}
-            projectId={project_id}
-            emptyHint={
-              // A supervisor cannot approve work orders: only the office can.
-              isOfficeRole(profile.role)
-                ? "No projects yet. Approve a work order first."
-                : "No projects yet. They appear here once the office approves a sale."
-            }
-          />
-
-          <FormGrid>
-            <FormField label="Ticket type" htmlFor="ticket_type">
-              <FormSelect
-                id="ticket_type"
-                name="ticket_type"
-                defaultValue="routine_6m"
-                options={TICKET_TYPE_OPTIONS}
-              />
-            </FormField>
-            <FormField
-              label="Scheduled date"
-              htmlFor="scheduled_date"
-              hint="Setting a visit date marks the ticket Scheduled."
-            >
-              <Input id="scheduled_date" name="scheduled_date" type="date" />
-            </FormField>
-          </FormGrid>
-
-          <FormField
-            label="Service engineer"
-            htmlFor="assigned_to"
-            required
-            hint={
-              engineers.length > 0
-                ? "They are notified and the ticket appears on their phone."
-                : undefined
-            }
-          >
-            <EngineerPicker
-              engineers={engineers}
-              required
-              canAddEngineer={isOfficeRole(profile.role)}
-            />
-          </FormField>
-
-          <FormField
-            label="Nature of complaint / reason"
-            htmlFor="nature_of_complaint"
-          >
-            <Textarea
-              id="nature_of_complaint"
-              name="nature_of_complaint"
-              rows={3}
-              placeholder="Describe the issue or routine check scope…"
-            />
-          </FormField>
-
-          <FormActions>
-            <Button variant="outline" asChild>
-              <Link href="/tickets">Cancel</Link>
-            </Button>
-            <SubmitButton loadingText="Creating…" disabled={!canCreate}>
-              Create Ticket
-            </SubmitButton>
-          </FormActions>
-        </form>
+        <NewTicketForm
+          sites={listed}
+          truncated={truncated}
+          initialSite={initialSite}
+          initialQuery={query}
+          engineers={engineers}
+          canAddEngineer={isOfficeRole(profile.role)}
+          suggestions={suggestions}
+          today={todayISO()}
+          error={error}
+        />
       </Section>
     </Page>
   );
@@ -147,11 +128,17 @@ export default async function NewTicketPage({
  * raise these on a phone, so every control is a 40px tap target there.
  */
 function RaiseRequestForm({
-  projects,
+  sites,
+  truncated,
+  initialSite,
+  initialQuery,
   projectId,
   error,
 }: {
-  projects: ProjectOption[];
+  sites: readonly SiteOption[];
+  truncated: boolean;
+  initialSite: SiteOption | null;
+  initialQuery: string;
   projectId?: string;
   error?: string;
 }) {
@@ -168,13 +155,24 @@ function RaiseRequestForm({
         <form action={createTicket} className="space-y-5">
           <FormError message={error} />
 
-          <ProjectField
-            projects={projects}
-            projectId={projectId}
-            emptyHint="None of your clients has a project yet."
+          <FormField
+            label="Project / Site"
+            htmlFor="site"
             required
-            selectClassName={TOUCH_SELECT}
-          />
+            hint={sites.length === 0 ? "None of your clients has a project yet." : undefined}
+          >
+            <SitePicker
+              id="site"
+              sites={sites}
+              defaultValue={initialSite}
+              truncated={truncated}
+              initialQuery={initialQuery}
+              required
+              placeholder="Choose your client"
+              searchLabel="Search your clients"
+              noun="client"
+            />
+          </FormField>
 
           <FormField label="Ticket type" htmlFor="ticket_type">
             <FormSelect
@@ -206,7 +204,7 @@ function RaiseRequestForm({
             </Button>
             <SubmitButton
               loadingText="Raising…"
-              disabled={projects.length === 0}
+              disabled={sites.length === 0}
               className={TOUCH_INPUT}
             >
               Raise ticket
@@ -215,46 +213,5 @@ function RaiseRequestForm({
         </form>
       </Section>
     </Page>
-  );
-}
-
-function ProjectField({
-  projects,
-  projectId,
-  emptyHint,
-  required = false,
-  selectClassName,
-}: {
-  projects: ProjectOption[];
-  projectId?: string;
-  emptyHint: string;
-  required?: boolean;
-  /** The picker's size (the coordinators' form is sized for a phone). */
-  selectClassName?: string;
-}) {
-  return (
-    <FormField
-      label="Project / Site"
-      htmlFor="project_id"
-      required={required}
-      hint={projects.length === 0 ? emptyHint : undefined}
-    >
-      <FormSelect
-        id="project_id"
-        name="project_id"
-        defaultValue={projectId}
-        placeholder="Select a project"
-        required={required}
-        className={selectClassName}
-        // plant_capacity is the plan label: a capacity, or what a custom
-        // plan sold. A cancelled or refunded project says so.
-        options={projects.map((p) => ({
-          value: p.id,
-          label: `${p.client_name} — ${p.plant_capacity}${
-            p.cancellation ? ` (${CANCELLATION[p.cancellation].label})` : ""
-          }`,
-        }))}
-      />
-    </FormField>
   );
 }

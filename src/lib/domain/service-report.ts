@@ -1,5 +1,5 @@
-import { spreadsheetText, toCsv } from "@/lib/csv";
-import type { TicketStatus, TicketType } from "@/lib/types";
+import { spreadsheetReference, spreadsheetText, toCsv } from "@/lib/csv";
+import type { TicketSiteKind, TicketStatus, TicketType } from "@/lib/types";
 import { isIsoDate, istDateOf, monthKey, monthName } from "./dates";
 import {
   EQUIPMENT_KINDS,
@@ -36,10 +36,16 @@ import { isActiveTicket } from "./ticket-workflow";
  * name, and tickets with nobody on them an "Unassigned" row — each only when it
  * has something to show — so the rows always add up to the totals.
  *
+ * **BSS projects / service-only plants**: the completed visits, split by the
+ * kind of site — a plant BSS installed (a project) or one it only services.
+ * Every figure above counts both; this says how much of the work is which.
+ *
  * **Complaints by brand**: per panel brand and per inverter brand, the live
  * commissioned plants with it (`equipment_brand_stats()`), the ad-hoc tickets
- * raised in the period on a plant with it (not cancelled), and complaints per
- * plant — to spot a bad brand. See `complaintsByBrand`.
+ * raised in the period on a BSS project's plant with it (not cancelled), and
+ * complaints per plant — to spot a bad brand. Projects only: the plant count
+ * is BSS's installations, so a service-only plant's complaint would have no
+ * plants to divide by. See `complaintsByBrand`.
  */
 
 /** A ticket as the report reads it. */
@@ -52,11 +58,15 @@ export interface ServiceTicketFact {
   engineerId: string | null;
   /** The assignee's name as stored — still there for a former engineer. */
   engineerName: string | null;
-  /** The customer on the ticket's project; null for a ticket with no project. */
+  /** The customer on the ticket's site; null for a ticket with no site. */
   clientName: string | null;
-  /** The ticket's project; null for a ticket with no project. */
+  /** The ticket's project; null for a service-only plant's ticket or one with no site. */
   projectId: string | null;
-  /** The brands recorded on the ticket's project; null when not recorded. */
+  /** A BSS project's ticket or a service-only plant's; null for one with no site. */
+  siteKind: TicketSiteKind | null;
+  /** The site's KSEB consumer number, when known. */
+  consumerNumber: string | null;
+  /** The brands recorded on the ticket's site; null when not recorded. */
   panelBrand: string | null;
   inverterBrand: string | null;
   scheduledDate: string | null;
@@ -491,6 +501,8 @@ export interface CompletedService {
   /** True when the sheet has no service date and `date` is the day it was closed. */
   dateIsClosedDay: boolean;
   clientName: string | null;
+  consumerNumber: string | null;
+  siteKind: TicketSiteKind | null;
   engineer: string;
   engineerKind: ServiceRowKind;
   ticketType: TicketType;
@@ -515,6 +527,8 @@ export function completedServices(
       date,
       dateIsClosedDay: !isIsoDate(ticket.serviceDate),
       clientName: ticket.clientName,
+      consumerNumber: ticket.consumerNumber,
+      siteKind: ticket.siteKind,
       engineer: id.name,
       engineerKind: id.kind,
       ticketType: ticket.ticketType,
@@ -529,6 +543,10 @@ export function completedServices(
   );
 }
 
+/**
+ * The completed list's columns. New columns go at the end, so a sheet built
+ * on the old order still lines up.
+ */
 export const SERVICES_CSV_HEADER = [
   "ticket_no",
   "service_date",
@@ -536,13 +554,22 @@ export const SERVICES_CSV_HEADER = [
   "engineer",
   "type",
   "total",
+  "consumer_number",
+  "site",
 ] as const;
+
+/** The kind of site, in words: the report's split and the CSV's `site` column. */
+export const SITE_KIND_LABELS: Record<TicketSiteKind, string> = {
+  project: "BSS project",
+  service_plant: "Service-only plant",
+};
 
 /**
  * The completed list as CSV (no BOM — the download adds it): dates as
- * YYYY-MM-DD, amounts as plain numbers. The customer and engineer names are
- * free text and go through `spreadsheetText`, so a name typed as a formula
- * stays text in Excel.
+ * YYYY-MM-DD, amounts as plain numbers. The customer and engineer names and
+ * the consumer number are typed text and go through `spreadsheetText`, so one
+ * typed as a formula stays text in Excel; a consumer number typed as digits
+ * alone stays whole (`spreadsheetReference`).
  */
 export function servicesCsv(list: readonly CompletedService[]): string {
   return toCsv([
@@ -554,8 +581,32 @@ export function servicesCsv(list: readonly CompletedService[]): string {
       spreadsheetText(s.engineer),
       SERVICE_TYPE_LABELS[s.ticketType],
       s.total.toFixed(2),
+      spreadsheetReference(s.consumerNumber ?? ""),
+      s.siteKind ? SITE_KIND_LABELS[s.siteKind] : "",
     ]),
   ]);
+}
+
+// ---------------------------------------------------------------------------
+// BSS projects and service-only plants
+// ---------------------------------------------------------------------------
+
+/** The completed visits in the period by kind of site; they add up to the total. */
+export interface CompletedBySite {
+  project: number;
+  servicePlant: number;
+  /** A ticket with no site (an old one whose project was deleted). */
+  none: number;
+}
+
+export function completedBySite(list: readonly CompletedService[]): CompletedBySite {
+  const split: CompletedBySite = { project: 0, servicePlant: 0, none: 0 };
+  for (const s of list) {
+    if (s.siteKind === "project") split.project += 1;
+    else if (s.siteKind === "service_plant") split.servicePlant += 1;
+    else split.none += 1;
+  }
+  return split;
 }
 
 // ---------------------------------------------------------------------------
@@ -582,11 +633,16 @@ export interface BrandComplaintRow {
 
 export type BrandComplaints = Record<EquipmentKind, BrandComplaintRow[]>;
 
-/** A complaint: an ad-hoc ticket on a plant, raised in the period, not cancelled. */
+/**
+ * A complaint: an ad-hoc ticket on a BSS project's plant, raised in the
+ * period, not cancelled. A service-only plant's is left out on purpose: the
+ * rate divides by BSS's own commissioned plants, which it is not one of.
+ */
 function isComplaintIn(ticket: ServiceTicketFact, period: ServicePeriod): boolean {
   return (
     ticket.ticketType === "adhoc" &&
     ticket.status !== "cancelled" &&
+    ticket.siteKind === "project" &&
     ticket.projectId !== null &&
     inPeriod(istDay(ticket.createdAt), period)
   );
@@ -701,6 +757,8 @@ export interface ServiceReport {
   trend: ServiceTrend | null;
   /** Every completed visit in the period, latest first. */
   completed: CompletedService[];
+  /** The completed visits by kind of site. */
+  bySite: CompletedBySite;
   /** Complaints per panel brand and per inverter brand, in the period. */
   brands: BrandComplaints;
   options: PeriodOption[];
@@ -721,6 +779,7 @@ export function buildServiceReport({
   today: string;
 }): ServiceReport {
   const { rows, total } = summarizeByEngineer(tickets, engineers, period, today);
+  const completed = completedServices(tickets, engineers, period);
   return {
     period,
     label: periodLabel(period, today),
@@ -728,7 +787,8 @@ export function buildServiceReport({
     total,
     trend:
       period.kind === "month" ? completedTrend(tickets, engineers, period.month) : null,
-    completed: completedServices(tickets, engineers, period),
+    completed,
+    bySite: completedBySite(completed),
     brands: complaintsByBrand(tickets, brandStats, period),
     options: periodOptions(earliestServiceMonth(tickets), today, period),
   };

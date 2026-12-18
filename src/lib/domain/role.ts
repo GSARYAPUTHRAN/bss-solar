@@ -146,6 +146,76 @@ export function isAssignableRole(role: UserRole): boolean {
   return ASSIGNABLE_ROLES.includes(role);
 }
 
+// ---------------------------------------------------------------------------
+// Held roles
+// ---------------------------------------------------------------------------
+// A person HOLDS one or more roles (`profile.roles`) and works in one of them
+// at a time (`profile.role`, the role every guard above is given). Coordinator,
+// supervisor and service engineer combine; an office role is held alone. Ask
+// the active role what the signed-in person may do now; ask the held roles
+// about anyone else — may they own a sale, hold a ticket, be deleted (the
+// database's checks on the person a thing is about read `profiles.roles` too).
+//
+// A missing or empty set holds nothing: every helper below then answers "no",
+// so a query that forgot to select `roles` can never pass a check.
+
+/** Rank order: the highest first. Database twin: canonical_roles() / ranked_role(). */
+export const ROLE_RANK: readonly UserRole[] = [
+  "superadmin",
+  "admin",
+  "coordinator",
+  "supervisor",
+  "service_engineer",
+];
+
+type HeldRoles = readonly UserRole[] | null | undefined;
+
+/** Does the person hold `role` (whether or not they are working in it)? */
+export function holdsRole(roles: HeldRoles, role: UserRole): boolean {
+  return Array.isArray(roles) && roles.includes(role);
+}
+
+/** Does the person hold at least one of `of`? */
+export function holdsAnyRole(roles: HeldRoles, of: readonly UserRole[]): boolean {
+  return Array.isArray(roles) && roles.some((role) => of.includes(role));
+}
+
+/** Is every role the person holds one of `of`? False for a missing or empty set. */
+export function holdsOnlyRoles(roles: HeldRoles, of: readonly UserRole[]): boolean {
+  return Array.isArray(roles) && roles.length > 0 && roles.every((role) => of.includes(role));
+}
+
+/** Does the person hold an office role (admin or Super Admin)? */
+export function holdsOfficeRole(roles: HeldRoles): boolean {
+  return holdsAnyRole(roles, OFFICE_ROLES);
+}
+
+/** The roles once each, in rank order (unknown values dropped). */
+export function canonicalRoles(roles: HeldRoles): UserRole[] {
+  if (!Array.isArray(roles)) return [];
+  return ROLE_RANK.filter((role) => roles.includes(role));
+}
+
+/**
+ * The highest-ranked role held, or null for none: the role a person is shown
+ * as in a directory, and the one they work in when the office takes away the
+ * one they were using (the database picks the same).
+ */
+export function rankedRole(roles: HeldRoles): UserRole | null {
+  return canonicalRoles(roles)[0] ?? null;
+}
+
+/**
+ * The roles held, for a sentence or a badge title, in rank order:
+ * "Coordinator", "Coordinator and Service Engineer",
+ * "Coordinator, Supervisor and Service Engineer". Empty for none.
+ */
+export function heldRolesLabel(roles: HeldRoles): string {
+  const labels = canonicalRoles(roles).map((role) => ROLE_LABELS[role]);
+  if (labels.length <= 1) return labels.join("");
+  return `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
+}
+
 /** Type guard for values arriving from a form/URL. */
 export function isUserRole(value: string): value is UserRole {
   return (

@@ -67,13 +67,28 @@ export type PlanType = "solar" | "custom";
 /** Why a project left the pipeline. `null` on the project = live. */
 export type ProjectCancellation = "cancelled" | "refunded";
 
+/**
+ * A person's profile. `roles` are the roles they HOLD (one or more, in rank
+ * order — see lib/domain/role.ts); `role` is the one of them they are working
+ * in now, which every guard, menu and database policy reads. Ask `role` what
+ * the signed-in person may do; ask `roles` (the held-role helpers in
+ * lib/domain/role.ts) about anyone else — may they own a sale, hold a ticket,
+ * be deleted.
+ */
 export interface Profile {
   id: string;
   full_name: string;
   phone: string | null;
   role: UserRole;
+  roles: UserRole[];
   created_at: string;
 }
+
+/**
+ * The columns of a `Profile`. Every read that returns one selects exactly
+ * these, so a query cannot quietly leave `roles` out.
+ */
+export const PROFILE_COLUMNS = "id, full_name, phone, role, roles, created_at" as const;
 
 /** One dated instalment paid against a coordinator's incentive (`coordinator_incentive_payments`). */
 export interface IncentivePayment {
@@ -134,6 +149,11 @@ export interface WorkOrderDetails {
    * Kept equal to the project's by the database.
    */
   feasibility_date: string | null;
+  /**
+   * An optional Google Maps link to the site (https only), for the service
+   * engineer: addresses are often vague.
+   */
+  location_url: string | null;
 }
 
 export interface WorkOrder extends WorkOrderDetails {
@@ -332,7 +352,8 @@ export interface TicketListRow {
 /**
  * Where a ticket's plant is and what is in it, plus who holds and raised the
  * ticket — read from `service_tickets_list`, so every role that may read the
- * ticket gets it without reading the sales tables.
+ * ticket gets it without reading the sales tables. The site is the ticket's
+ * BSS project or its service-only plant; the columns fall back to the plant's.
  */
 export type TicketSite = Pick<
   TicketListRow,
@@ -346,7 +367,43 @@ export type TicketSite = Pick<
   | "inverter_brand"
   | "assignee_name"
   | "created_by_name"
->;
+> &
+  Pick<
+    EngineerTicketRow,
+    | "service_plant_id"
+    | "site_kind"
+    | "plan_type"
+    | "installer"
+    | "commissioned_on"
+    | "location_url"
+    | "site_completed"
+  >;
+
+/**
+ * Another visit to a ticket's site (`ticket_site_history()`): what was
+ * reported, found and done, by whom, and the equipment the sheet recorded —
+ * never the charges. Newest first, the last 10.
+ */
+export interface SiteVisit {
+  id: string;
+  ticket_no: string | null;
+  ticket_type: TicketType;
+  status: TicketStatus;
+  created_at: string;
+  scheduled_date: string | null;
+  service_date: string | null;
+  closed_at: string | null;
+  nature_of_complaint: string | null;
+  defects_found: string | null;
+  action_taken: string | null;
+  engineer_name: string | null;
+  /** The sheet's System make — the inverter. */
+  sys_make: string | null;
+  sys_model: string | null;
+  sys_serial_no: string | null;
+  /** The sheet's SPV make — the panels. */
+  spv_make: string | null;
+}
 
 /**
  * A service engineer's worklist row (`engineer_tickets()` RPC): the ticket plus
@@ -369,6 +426,100 @@ export interface EngineerTicketRow {
   plant_capacity: string | null;
   consumer_number: string | null;
   kseb_section: string | null;
+  // 2026-12-18 — the site is a BSS project or a service-only plant; the site
+  // columns above fall back to the plant's.
+  panel_brand: string | null;
+  inverter_brand: string | null;
+  /** A BSS project: the day it was commissioned (IST); a plant: when it was installed. */
+  commissioned_on: string | null;
+  /** A BSS project's plan; null for a service-only plant. */
+  plan_type: PlanType | null;
+  /** Null for a ticket with no site. */
+  site_kind: TicketSiteKind | null;
+  service_plant_id: string | null;
+  /** An optional Google Maps link to the site. */
+  location_url: string | null;
+  /** The consumer number as it is compared (`consumer_key()`). */
+  consumer_key: string | null;
+  /** Every digit of the phone field (`digits_only()`). */
+  client_phone_digits: string | null;
+  /** "BSS" for a BSS project (or a plant BSS installed before the app), else the installer's name. */
+  installer: string | null;
+  /**
+   * Whether the site is commissioned: a BSS project marked completed (its
+   * date may not be on record — an imported plant), or a service-only plant;
+   * null for a ticket with no site.
+   */
+  site_completed: boolean | null;
+  /** Every digit of the consumer number field (`digits_only()`): what a number search reads. */
+  consumer_digits: string | null;
+}
+
+/** What a ticket's site is: a BSS project or a plant BSS services but did not install. */
+export type TicketSiteKind = "project" | "service_plant";
+
+/**
+ * A plant BSS services but did not install, or installed before the app
+ * (`service_plants`): the site of its service tickets. The office and
+ * supervisors record and edit them.
+ */
+export interface ServicePlant {
+  id: string;
+  client_name: string;
+  client_phone: string | null;
+  address: string | null;
+  /** An optional Google Maps link to the site (https only). */
+  location_url: string | null;
+  consumer_number: string | null;
+  kseb_section: string | null;
+  /** Free text, as on a sale ("5kW", "3kW + 5kWh battery"). */
+  plant_capacity: string | null;
+  panel_brand: string | null;
+  inverter_brand: string | null;
+  /** "BSS" for a plant BSS installed before the app, else the installer's name; null when not known. */
+  installer: string | null;
+  installed_on: string | null;
+  /** Directions, batteries, anything the next visit should know. */
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A service-only plant as its list reads it (`service_plants_list`): with its tickets counted. */
+export interface ServicePlantListRow extends ServicePlant {
+  tickets_total: number;
+  /** Open, scheduled or in progress. */
+  open_tickets: number;
+  /** The newest of the open tickets. */
+  open_ticket_no: string | null;
+  /** The service date of the latest completed visit. */
+  last_visit_on: string | null;
+  last_ticket_at: string | null;
+}
+
+/**
+ * A site a ticket can be raised for (`ticket_site_options`): a BSS project or
+ * a service-only plant, with what it is searched by and its open tickets. No
+ * money. The office and supervisors get every site; a coordinator their own
+ * projects.
+ */
+export interface SiteOption {
+  kind: TicketSiteKind;
+  id: string;
+  client_name: string;
+  client_phone: string | null;
+  address: string | null;
+  consumer_number: string | null;
+  kseb_section: string | null;
+  plant_capacity: string | null;
+  /** A BSS project cancelled or refunded; always null for a plant. */
+  cancellation: ProjectCancellation | null;
+  is_completed: boolean;
+  /** Open, scheduled or in progress. */
+  open_tickets: number;
+  /** The newest of them. */
+  open_ticket_no: string | null;
 }
 
 export interface ProjectListRow extends LedgerAggregates {
@@ -499,7 +650,10 @@ export interface MpptReading {
 
 export interface ServiceTicket {
   id: string;
+  /** The BSS project the ticket is for (never set together with `service_plant_id`). */
   project_id: string | null;
+  /** The service-only plant the ticket is for. */
+  service_plant_id: string | null;
   ticket_no: string | null;
   ticket_type: TicketType;
   status: TicketStatus;

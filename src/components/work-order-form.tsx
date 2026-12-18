@@ -22,6 +22,7 @@ import { PlanFields } from "@/components/work-orders/plan-fields";
 import { TOUCH_INPUT } from "@/components/work-orders/touch";
 import { todayISO } from "@/lib/format";
 import { isOfficeRole } from "@/lib/domain/role";
+import { MAP_LINK_HINT, PLANT_LIMITS } from "@/lib/domain/service-plant";
 import type { UserRole, WorkOrder } from "@/lib/types";
 
 const PARTNERS_HINT =
@@ -124,6 +125,25 @@ export function WorkOrderForm({
           name="address"
           rows={2}
           defaultValue={wo?.address ?? ""}
+        />
+      </FormField>
+
+      <FormField
+        label="Google Maps link"
+        htmlFor="location_url"
+        hint={`${MAP_LINK_HINT} The service engineer opens it to find the site.`}
+      >
+        <Input
+          id="location_url"
+          name="location_url"
+          type="url"
+          inputMode="url"
+          pattern="https://\S+"
+          placeholder="https://maps.app.goo.gl/…"
+          defaultValue={wo?.location_url ?? ""}
+          maxLength={PLANT_LIMITS.location_url}
+          autoComplete="off"
+          className={TOUCH_INPUT}
         />
       </FormField>
 

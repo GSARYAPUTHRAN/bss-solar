@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { unstable_rethrow, useRouter } from "next/navigation";
+import { unstable_rethrow, usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { useLoading } from "@/lib/loading/loading-context";
@@ -26,11 +26,13 @@ import {
   parseNotificationRecord,
   prependNotification,
 } from "@/lib/domain/notification-feed";
-import type { AppNotification } from "@/lib/types";
+import { canonicalRoles } from "@/lib/domain/role";
+import { officeChangedRolesMessage, switchedElsewhereMessage } from "@/lib/domain/role-switch";
+import type { AppNotification, UserRole } from "@/lib/types";
 import { reconcilePush } from "./push-device";
 import { SERVER_UNREACHABLE_MESSAGE } from "@/lib/constants";
 
-/** Focus/visibility re-syncs closer together than this are skipped. */
+/** Focus/visibility/navigation re-syncs closer together than this are skipped. */
 const RESYNC_MIN_INTERVAL_MS = 15_000;
 
 /** A server action call that never got an answer (offline, a 500, a new deploy). */
@@ -77,13 +79,32 @@ let channelSequence = 0;
  * layout so the header bell and the /notifications page share one source of
  * truth and one Realtime subscription.
  */
+/** A set of held roles as one comparable value. */
+function heldKey(roles: readonly UserRole[]): string {
+  return canonicalRoles(roles).join(",");
+}
+
 export function NotificationsProvider({
   userId,
+  role,
+  roles,
   initialUnread,
   pushPublicKey,
   children,
 }: {
   userId: string;
+  /**
+   * The role the page was rendered for. The active role belongs to the
+   * account, so another device can switch it (or the office change it); each
+   * re-sync (focus, coming back to the tab, a navigation) compares and, on a
+   * difference, refreshes this page.
+   */
+  role: UserRole;
+  /**
+   * The roles held as the page was rendered: the office adding or taking one
+   * away changes the header's role switcher, so a difference refreshes too.
+   */
+  roles?: readonly UserRole[];
   initialUnread: number;
   pushPublicKey: string | null;
   children: ReactNode;
@@ -103,6 +124,18 @@ export function NotificationsProvider({
   // count requested before one of them is stale when it lands, so it is dropped
   // rather than undoing the change.
   const changeRef = useRef(0);
+  // The role and held roles this page was rendered for, and the state a
+  // refresh was last asked for (so a slow refresh is not asked for, and
+  // toasted, twice).
+  const roleRef = useRef(role);
+  const pageHeld = roles ? heldKey(roles) : null;
+  const heldRef = useRef(pageHeld);
+  const refreshedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    roleRef.current = role;
+    heldRef.current = pageHeld;
+    refreshedForRef.current = null;
+  }, [role, pageHeld]);
 
   // The layout re-renders with a fresh server count after router.refresh() or
   // a server action that revalidates it; adopt it when it changes.
@@ -124,12 +157,29 @@ export function NotificationsProvider({
     const started = changeRef.current;
     try {
       const result = await getUnreadCount();
-      if (result.ok && changeRef.current === started) setUnreadCount(result.data);
+      if (!result.ok) return;
+      if (changeRef.current === started) setUnreadCount(result.data.count);
+      const working = result.data.role;
+      const held = result.data.roles && heldRef.current !== null ? heldKey(result.data.roles) : null;
+      const heldChanged = held !== null && held !== heldRef.current;
+      const roleChanged = working !== roleRef.current;
+      const now = `${working}|${held ?? ""}`;
+      if ((roleChanged || heldChanged) && now !== refreshedForRef.current) {
+        // This page's menu, switcher and data are for the old role or roles.
+        // Re-render it as they are now (its guard redirects if the page is not
+        // for the role worked in). Only a move of the role worked in is news:
+        // a switch on another device, or the office taking that role away.
+        refreshedForRef.current = now;
+        if (roleChanged) {
+          toast(heldChanged ? officeChangedRolesMessage(working) : switchedElsewhereMessage(working));
+        }
+        router.refresh();
+      }
     } catch (error) {
       unstable_rethrow(error);
       // Only a refresh of the badge: the next focus or live event tries again.
     }
-  }, []);
+  }, [router]);
 
   const refreshRecent = useCallback(async () => {
     setRecentStatus("loading");
@@ -262,6 +312,17 @@ export function NotificationsProvider({
       void supabase.removeChannel(channel);
     };
   }, [userId]);
+
+  // The layout (header, menu, switcher) does not re-render on a navigation,
+  // so a tab that never lost focus would keep a role switched elsewhere: each
+  // navigation re-syncs too (throttled like focus).
+  const pathname = usePathname();
+  const seenPathRef = useRef(pathname);
+  useEffect(() => {
+    if (seenPathRef.current === pathname) return;
+    seenPathRef.current = pathname;
+    void resync();
+  }, [pathname, resync]);
 
   useEffect(() => {
     const onReturn = () => {

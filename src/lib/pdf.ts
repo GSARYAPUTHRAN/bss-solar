@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { COMPANY } from "./constants";
+import { sheetPrintFacts } from "./domain/service-sheet";
 import { formatDate } from "./format";
 import type { ServiceTicket, WorkOrder } from "./types";
 
@@ -13,12 +14,16 @@ export type ServiceSheetClient = Pick<
  * Builds (but does not save) a PDF that mimics the physical BSS Solar /
  * Bharat Sevak Samaj "Installation / Maintenance / AMC" service sheet.
  *
- * `client` defaults to the ticket's joined work order; pass it explicitly when
- * the viewer cannot read the work order (service engineers).
+ * `client` defaults to the ticket's site — its BSS project's client or its
+ * service-only plant's (`ticket.site`, which every viewer of the ticket reads)
+ * — then to the joined work order. The site also fills the boxes the sheet
+ * keeps for it (`sheetPrintFacts`): Installed by BSS / OTH, Customer ID (the
+ * consumer number), Supplied by (the installer), the makes when the sheet has
+ * none, and FREE CHECK UP never for a plant BSS did not install.
  */
 export function buildServiceDoc(
   ticket: ServiceTicket,
-  client: ServiceSheetClient | null | undefined = ticket.project?.work_order,
+  client: ServiceSheetClient | null | undefined = defaultClient(ticket),
 ): jsPDF {
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const W = doc.internal.pageSize.getWidth();
@@ -29,6 +34,7 @@ export function buildServiceDoc(
   const v = (x: unknown) => (x === null || x === undefined ? "" : String(x));
   const money = (x: number | null | undefined) =>
     x === null || x === undefined ? "" : Number(x).toLocaleString("en-IN");
+  const facts = sheetPrintFacts(ticket, ticket.site);
 
   doc.setLineWidth(0.7);
   doc.setDrawColor(0);
@@ -152,7 +158,7 @@ export function buildServiceDoc(
     T(value, lx + 70, yy, { size: 8, bold: true });
   };
   lrow("Name :", v(client?.client_name), custTop + 14);
-  lrow("Customer ID :", "", custTop + 28);
+  lrow("Customer ID :", facts.customerId, custTop + 28);
   lrow("Address :", v(client?.address), custTop + 42);
   lrow("Mob :", v(client?.client_phone), custTop + 56);
   lrow("E-mail ID :", "", custTop + 70);
@@ -169,12 +175,14 @@ export function buildServiceDoc(
 
   T("Installed by", rx, custTop + 58, { size: 7.5 });
   let bx = rx + 52;
-  bx = check(bx, custTop + 58, "BSS", true, 7, 6);
-  bx = check(bx, custTop + 58, "OTH", false, 7, 6);
+  bx = check(bx, custTop + 58, "BSS", facts.installedBy === "BSS", 7, 6);
+  bx = check(bx, custTop + 58, "OTH", facts.installedBy === "OTH", 7, 6);
   bx = check(bx, custTop + 58, "AMC", (ticket.amc_charge ?? 0) > 0, 7, 6);
   check(bx, custTop + 58, "SERVICE", ticket.ticket_type === "adhoc", 7, 4);
 
   T("Supplied by :", rx, custTop + 72, { size: 8 });
+  // The box is about 35 characters wide.
+  T(facts.suppliedBy.slice(0, 36), rx + 56, custTop + 72, { size: 8, bold: true });
 
   T("Service at :", rx, custTop + 86, { size: 7.5 });
   let sx = rx + 50;
@@ -191,7 +199,7 @@ export function buildServiceDoc(
   let cxp = L + 88;
   cxp = check(cxp, y + 13, "INSTALLATION", false);
   cxp = check(cxp, y + 13, "AMC", (ticket.amc_charge ?? 0) > 0);
-  check(cxp, y + 13, "FREE CHECK UP", ticket.ticket_type === "routine_6m");
+  check(cxp, y + 13, "FREE CHECK UP", facts.freeCheckUp);
   y += tocH;
 
   // ============ NATURE OF COMPLAINT ============
@@ -215,7 +223,7 @@ export function buildServiceDoc(
   const sys = [
     `Capacity : ${v(ticket.sys_capacity)}`,
     `Loading Capacity : ${v(ticket.sys_loading_capacity)}`,
-    `Make : ${v(ticket.sys_make)}`,
+    `Make : ${facts.sysMake}`,
     `Model : ${v(ticket.sys_model)}`,
     `Sl. No. : ${v(ticket.sys_serial_no)}`,
   ];
@@ -228,7 +236,7 @@ export function buildServiceDoc(
   ];
   const spv = [
     `Module Capacity : ${v(ticket.spv_module_capacity)}`,
-    `Make : ${v(ticket.spv_make)}`,
+    `Make : ${facts.spvMake}`,
     `VOC : ${v(ticket.spv_voc)}`,
     `Total Nos : ${v(ticket.spv_total_nos)}   Watts : ${v(ticket.spv_total_watts)}`,
     `No. of String : ${v(ticket.spv_no_of_strings)}`,
@@ -463,6 +471,19 @@ export function buildServiceDoc(
   return doc;
 }
 
+/** The customer block when none is passed: the ticket's site, else its work order. */
+function defaultClient(ticket: ServiceTicket): ServiceSheetClient | null {
+  const site = ticket.site;
+  if (site?.client_name) {
+    return {
+      client_name: site.client_name,
+      address: site.address,
+      client_phone: site.client_phone,
+    };
+  }
+  return ticket.project?.work_order ?? null;
+}
+
 /**
  * Builds the service sheet and triggers a browser download.
  */
@@ -470,6 +491,6 @@ export function generateServicePdf(
   ticket: ServiceTicket,
   client?: ServiceSheetClient | null,
 ) {
-  const doc = buildServiceDoc(ticket, client ?? ticket.project?.work_order);
+  const doc = buildServiceDoc(ticket, client ?? defaultClient(ticket));
   doc.save(`${ticket.ticket_no ?? "BSS-service-report"}.pdf`);
 }

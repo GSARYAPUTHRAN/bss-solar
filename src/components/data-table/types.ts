@@ -39,13 +39,32 @@ export interface FilterDef<T> {
   hidden?: boolean;
 }
 
-/** Free-text search configuration. */
+/**
+ * Free-text search configuration. In server mode the repository searches (with
+ * the list's spec in lib/search.ts); in client mode `predicate` does, built
+ * from the same spec so both match the same rows.
+ */
 export interface SearchDef<T> {
   placeholder?: string;
   /** Row predicate for client mode. */
   predicate: (row: T, query: string) => boolean;
-  /** DB columns matched with ilike in server mode. */
-  columns?: string[];
+  /**
+   * What to show when a search finds nothing (in place of the generic "no
+   * matches"), e.g. a way to act on what was searched for.
+   */
+  noMatches?: (query: string) => ReactNode;
+}
+
+/**
+ * The whole list a client-mode table is a slice of (the dashboard's latest
+ * rows): Enter in its search box opens `href` with `?q=`, and a typed search
+ * offers the link.
+ */
+export interface SearchAllDef {
+  /** The full list, perhaps with a query of its own ("/projects?view=list"). */
+  href: string;
+  /** What the link searches, after "Search": "all work orders". */
+  label: string;
 }
 
 export interface SortState {

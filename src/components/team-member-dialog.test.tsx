@@ -25,6 +25,7 @@ const RAVEE: TeamMember = {
   full_name: "Ravee Kumar",
   phone: "9048001332",
   role: "coordinator",
+  roles: ["coordinator"],
   email: "ravi@bsssolar.invalid",
 };
 const PRIYA: TeamMember = {
@@ -33,6 +34,7 @@ const PRIYA: TeamMember = {
   full_name: "Priya Suresh",
   phone: null,
   role: "coordinator",
+  roles: ["coordinator"],
   email: "priya@bsssolar.test",
 };
 const MEERA: TeamMember = {
@@ -41,6 +43,7 @@ const MEERA: TeamMember = {
   full_name: "Meera Pillai",
   phone: null,
   role: "admin",
+  roles: ["admin"],
   email: "meera@bsssolar.test",
 };
 const BOSS: TeamMember = {
@@ -49,6 +52,7 @@ const BOSS: TeamMember = {
   full_name: "BSS SuperAdmin",
   phone: null,
   role: "superadmin",
+  roles: ["superadmin"],
   email: "super@bsssolar.test",
 };
 
@@ -88,6 +92,20 @@ describe("TeamMemberDialog — the fields", () => {
     expect(dialog).toHaveTextContent(/Role: Coordinator\./);
     expect(within(dialog).queryByLabelText(/^role/i)).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
+  });
+
+  it("names every role held, and the one worked in, for a member with several", async () => {
+    const faisal: TeamMember = {
+      ...RAVEE,
+      role: "service_engineer",
+      roles: ["coordinator", "service_engineer"],
+    };
+    const { dialog } = await openDialog(faisal);
+    expect(dialog).toHaveTextContent(
+      /Roles: Coordinator and Service Engineer \(working as Service Engineer\)\./,
+    );
+    expect(dialog).toHaveTextContent(/Roles are changed from the Roles column of the list, not here\./);
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
   it("says the Super Admin seat cannot be changed here", async () => {

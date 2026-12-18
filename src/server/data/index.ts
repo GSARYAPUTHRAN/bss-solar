@@ -8,13 +8,15 @@ export type {
   WorkOrderProject,
 } from "./work-orders.repository";
 export { projectsRepository } from "./projects.repository";
-export type { ProjectOption } from "./projects.repository";
 export { ticketsRepository } from "./tickets.repository";
 export type {
   TicketCreateInput,
+  TicketSiteRef,
   TicketSummary,
   TicketUpdateInput,
 } from "./tickets.repository";
+export { servicePlantsRepository } from "./service-plants.repository";
+export type { PlantTicket } from "./service-plants.repository";
 export { profilesRepository } from "./profiles.repository";
 export type {
   Coordinator,

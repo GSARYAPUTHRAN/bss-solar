@@ -6,6 +6,7 @@ import {
   deletionSummary,
   findDuplicateGroups,
   groupsLeftEmpty,
+  consumerKeys,
   normaliseConsumerNumber,
   parseKeepGroups,
   parseSaleIds,
@@ -43,6 +44,26 @@ function sale(over: Partial<CleanupSale> = {}): CleanupSale {
 
 const ids = (sales: readonly CleanupSale[]) => sales.map((s) => s.id);
 const groupIds = (groups: readonly DuplicateGroup[]) => groups.map((g) => ids(g.sales).sort());
+
+describe("consumerKeys", () => {
+  it.each([
+    ["1145459024941", ["1145459024941"]],
+    ["1145459024941,,,,,", ["1145459024941"]],
+    ["1145459024941, 1145459024942", ["1145459024941", "1145459024942"]],
+    ["1145 459024941; 1145-459024942 | 1145459024941", ["1145459024941", "1145459024942"]],
+    ["1145459024941 & NA", ["1145459024941"]],
+    ["1145459024941\n1145459024942", ["1145459024941", "1145459024942"]],
+    [",,,,,", []],
+    ["NA", []],
+    [null, []],
+  ])("reads %j as %j", (value, keys) => {
+    expect(consumerKeys(value)).toEqual(keys);
+  });
+
+  it("keeps a number typed with spaces, dashes, slashes and dots whole", () => {
+    expect(consumerKeys("1156 - 304 / 01.2345")).toEqual(["1156304012345"]);
+  });
+});
 
 describe("normaliseConsumerNumber", () => {
   it.each([

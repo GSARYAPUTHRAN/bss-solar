@@ -107,6 +107,15 @@ describe("ProjectsPage — board", () => {
     await renderPage();
     expect(screen.queryByText(/sales you logged or share/i)).toBeNull();
   });
+
+  it("opens the board with the search in the address, and reads no list for it", async () => {
+    signInAs("coordinator", RAHUL);
+    await renderPage({ q: " 11456 7890-1234 " });
+    expect(boardProps).toHaveBeenCalledWith(
+      expect.objectContaining({ initialQuery: "11456 7890-1234" }),
+    );
+    expect(page).not.toHaveBeenCalled();
+  });
 });
 
 describe("ProjectsPage — list", () => {
@@ -156,5 +165,24 @@ describe("ProjectsPage — list", () => {
       }),
     );
     expect(incentiveSummary).toHaveBeenCalledWith(PRIYA);
+  });
+});
+
+describe("ProjectsPage — the office's service-only plants", () => {
+  it("gives the office a tab to the plants it services but did not install", async () => {
+    signInAs("admin", "00000000-0000-0000-0000-000000000001");
+    await renderPage();
+    expect(screen.getByRole("link", { name: "BSS projects" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Service-only plants" })).toHaveAttribute(
+      "href",
+      "/projects/service-plants",
+    );
+  });
+
+  it("shows a coordinator no such tab", async () => {
+    signInAs("coordinator");
+    await renderPage();
+    expect(screen.queryByRole("link", { name: "Service-only plants" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Projects section" })).not.toBeInTheDocument();
   });
 });

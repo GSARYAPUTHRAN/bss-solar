@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { MIN_PASSWORD_LENGTH, SERVER_UNREACHABLE_MESSAGE } from "@/lib/constants";
-import { ROLE_LABELS, isSuperAdminRole } from "@/lib/domain/role";
+import { ROLE_LABELS, canonicalRoles, heldRolesLabel, holdsRole } from "@/lib/domain/role";
 import {
   ADMIN_LOGIN_RESERVED,
   TEAM_NAME_LENGTH,
@@ -40,8 +40,8 @@ import type { UserRole } from "@/lib/types";
  * Only the fields the viewer may change are rendered (`teamEditAuthority`); the
  * server decides again, so hiding is a courtesy and never the protection. A
  * viewer with nothing to change on this member (an admin looking at the Super
- * Admin) gets no control at all. The role is shown, not editable: it has its own
- * editor in the list.
+ * Admin) gets no control at all. The roles are shown, not editable: they have
+ * their own editor in the list.
  *
  * The form only mounts while the dialog is open, so every opening starts from the
  * member as the page last rendered them — after a save the list re-renders with
@@ -126,6 +126,7 @@ function MemberForm({
   }
 
   const login = allowed.email || allowed.password;
+  const several = canonicalRoles(member.roles).length > 1;
 
   return (
     <form onSubmit={onSubmit} className="space-y-4" aria-busy={pending}>
@@ -208,11 +209,12 @@ function MemberForm({
       {!login && <p className="text-xs text-muted-foreground">{ADMIN_LOGIN_RESERVED}</p>}
 
       <p className="text-xs text-muted-foreground">
-        Role:{" "}
-        <span className="font-medium text-foreground">{ROLE_LABELS[member.role]}</span>.{" "}
-        {isSuperAdminRole(member.role)
+        {several ? "Roles: " : "Role: "}
+        <span className="font-medium text-foreground">{heldRolesLabel(member.roles)}</span>
+        {several && ` (working as ${ROLE_LABELS[member.role]})`}.{" "}
+        {holdsRole(member.roles, "superadmin")
           ? "The Super Admin seat is set on the database and cannot be changed here."
-          : "Roles are changed from the Role column of the list, not here."}
+          : "Roles are changed from the Roles column of the list, not here."}
       </p>
 
       <DialogFooter>
