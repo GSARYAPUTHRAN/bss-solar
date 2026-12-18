@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useDeferredValue, useMemo, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { KanbanSquare, Package, Search } from "lucide-react";
@@ -355,6 +355,17 @@ const BoardLanes = memo(function BoardLanes({
     }));
   }
 
+  // "Show all" goes away once its lane is open: focus moves on to the first
+  // card it brought in, so a keyboard or switch user carries on from there
+  // instead of from the top of the page.
+  const focusAfterOpen = useRef<{ list: HTMLElement; index: number } | null>(null);
+  useEffect(() => {
+    const target = focusAfterOpen.current;
+    if (!target) return;
+    focusAfterOpen.current = null;
+    target.list.querySelectorAll<HTMLElement>("a[href]")[target.index]?.focus();
+  });
+
   return (
     // One column per swipe on phones; the scroll stays inside the board.
     <div className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4 sm:snap-none">
@@ -400,7 +411,11 @@ const BoardLanes = memo(function BoardLanes({
                   variant="ghost"
                   className="h-11 w-full sm:h-10"
                   aria-label={`Show all ${count} in ${lane.label}`}
-                  onClick={() => showAll(lane.key)}
+                  onClick={(event) => {
+                    const list = event.currentTarget.parentElement;
+                    if (list) focusAfterOpen.current = { list, index: shown.length };
+                    showAll(lane.key);
+                  }}
                 >
                   Show all {count}
                 </Button>
