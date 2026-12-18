@@ -13,6 +13,7 @@ import { InPlaceBody, InPlaceScope } from "@/components/layout/in-place";
 import { ReportMonthPicker } from "@/components/reports/report-month-picker";
 import { ReportDownloads } from "@/components/reports/report-downloads";
 import { ReportKpis } from "@/components/reports/report-kpis";
+import { StillToCollectSection } from "@/components/reports/still-to-collect";
 import {
   CollectionsSection,
   CoordinatorsSection,
@@ -93,6 +94,13 @@ export default async function MonthlyReportPage({
           </p>
 
           <ReportKpis kpis={report.kpis} period={period} />
+
+          {/* Money still out, beside the month's money in: live, as of today. */}
+          <StillToCollectSection
+            toCollect={report.toCollect}
+            monthLabel={report.monthLabel}
+            isCurrentMonth={period.soFar}
+          />
 
           <div className="grid gap-6 lg:grid-cols-2">
             <CollectionsSection collections={report.current.collections} period={period} />

@@ -273,7 +273,7 @@ export function SnapshotSection({ snapshot: s }: { snapshot: ReportSnapshot }) {
           value={s.commissionedUnpaid}
           icon={AlertTriangle}
           accent="bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300"
-          hint={`${formatCurrency(s.outstandingAmount)} still to collect`}
+          hint={`${formatCurrency(s.outstandingAmount)} due on commissioned plants`}
           href="/projects?view=list&status=payment_pending"
         />
         <StatCard
