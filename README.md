@@ -214,8 +214,19 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   incentives paid, each compared with the previous month and the same month last year (the
   current month is compared day-for-day, "1–24 Nov vs 1–24 Oct"). It adds the financial year
   to date (April–March) against last year, a 12-month trend, a by-coordinator table (a shared
-  sale is split exactly between its coordinators) and an *as of today* snapshot. Downloads:
-  a **PDF** report and **CSV** files of the month's sales, collections and the trend.
+  sale is split exactly between its coordinators) and an *as of today* snapshot. Right after
+  the headline figures, **Still to collect** shows what clients still owe, live as of today
+  whichever month is picked: every live project's balance due (contract − advance − contract
+  payments + refunds − write-offs; KSEB fees never count; an overpaid project never lowers
+  it), split into *Commissioned · due now* — exactly the dashboard's *Outstanding
+  Collections* — and *In progress*; sales awaiting approval and overpaid projects are shown
+  apart, cancelled and refunded projects owe nothing. A per-coordinator table (shared sales
+  split evenly) and the ten largest commissioned balances follow; each tile and name opens the
+  projects list filtered to exactly those rows (*Payment: Balance outstanding*). The figure is
+  only as good as the ledger: imported sales whose later payments were never entered show as
+  owing. (The work-orders list's *Balance outstanding* is larger by design: it includes sales
+  awaiting approval.) Downloads: a **PDF** report and **CSV** files of the month's sales,
+  collections and the trend, and of still to collect (named by the day; no phone numbers).
 - **Services report** (office and supervisors, *Reports → Services*) — service visits
   completed per engineer and in total for a month or all time (routine / ad-hoc, charges
   billed), what each engineer has open, in progress and overdue now, a 12-month trend,
