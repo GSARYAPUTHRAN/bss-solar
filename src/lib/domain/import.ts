@@ -40,7 +40,7 @@ import { sameCustomerGroups } from "./import-duplicates";
 import { TEMPLATE_ROWS } from "./import-template-rows";
 import { ledgerProblems, ledgerTotals, paymentSummary, withLedger } from "./payment";
 import { PAYMENT_LIMITS } from "./payment-limits";
-import { HANDOVER_STAGE, PLAN_LABEL_MAX } from "./plan";
+import { HANDOVER_STAGE, PLAN_LABEL_MAX, stagesFor } from "./plan";
 import { WORK_ORDER_OWNER_ROLES } from "./role";
 import { round2 } from "./rounding";
 import { closestMatch } from "./suggest";
@@ -101,6 +101,7 @@ export const IMPORT_HEADERS = [
   "cancelled_on",
   "cancellation_remarks",
   "feasibility_date",
+  "site_survey_on",
   "coordinator_incentive",
   "incentive_paid_on",
 ] as const;
@@ -205,7 +206,7 @@ export const IMPORT_COLUMN_GROUPS: readonly {
   },
   {
     title: "KSEB & feasibility",
-    columns: ["consumer_number", "kseb_section", "feasibility_date"],
+    columns: ["consumer_number", "kseb_section", "site_survey_on", "feasibility_date"],
   },
   {
     title: "Incentive — one coordinator",
@@ -432,6 +433,8 @@ export type ImportRow = {
   is_completed: boolean;
   commissioned_on: string | null;
   feasibility_date: string | null;
+  /** The day the site survey was done (solar only); null when the sheet does not say. */
+  site_survey_on: string | null;
   /** One entry per coordinator who has an incentive; a shared sale's pay is never split by guess. */
   incentives: ImportIncentive[];
   cancellation: ProjectCancellation | null;
@@ -754,6 +757,10 @@ function readProgress(
     p.dateCell(record.feasibility_date, "feasibility_date", notFuture),
     null,
   );
+  const site_survey_on = p.take(
+    p.dateCell(record.site_survey_on, "site_survey_on", notFuture),
+    null,
+  );
   const commissioned_on = p.take(
     p.dateCell(record.commissioned_on, "commissioned_on", notFuture),
     null,
@@ -801,6 +808,11 @@ function readProgress(
         `feasibility_date is filled but ${name("plan_type")} is custom — a custom plan has no KSEB feasibility`,
       );
     }
+    if (site_survey_on) {
+      p.add(
+        `site_survey_on is filled but ${name("plan_type")} is custom — a custom plan has no site survey`,
+      );
+    }
     if (stage.stage !== null && stage.stage !== HANDOVER_STAGE) {
       p.add(
         `a custom plan has no KSEB stages — leave ${name("current_stage")} blank or write completed`,
@@ -809,9 +821,9 @@ function readProgress(
   }
   const current_stage: ProjectStage = is_completed || custom
     ? HANDOVER_STAGE
-    : (stage.stage ?? "site_feasibility_survey");
+    : (stage.stage ?? stagesFor("solar")[0]);
 
-  return { current_stage, is_completed, commissioned_on, feasibility_date };
+  return { current_stage, is_completed, commissioned_on, feasibility_date, site_survey_on };
 }
 
 function readCancellation(

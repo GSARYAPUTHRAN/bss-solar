@@ -1,29 +1,57 @@
 import type { ProjectStage, TicketType } from "./types";
 import { MILESTONE_STATUS, TICKET_STATUS, statusLabels } from "./domain/status";
 
+/**
+ * The steps of a solar plant, in order (a custom plan has only the last, its
+ * Handover). Mirrors `seed_project_milestones()`. The site survey now lives on
+ * the work order (`site_survey_on`) and the KSEB feasibility is a date on the
+ * sale, so neither is a step; the old combined "KSEB Inspection &
+ * Bi-directional Meter" step is two: Meter Installation (a coordinator of the
+ * sale may update it) and KSEB Inspection (`kseb_inspection_meter`, kept as the
+ * stored name).
+ */
 export const PROJECT_STAGES: { value: ProjectStage; label: string }[] = [
-  { value: "site_feasibility_survey", label: "Site Feasibility Survey" },
   {
     value: "kseb_portal_registration",
     label: "KSEB Portal Registration / PM Surya Ghar",
   },
-  { value: "kseb_feasibility_clearance", label: "KSEB Feasibility Clearance" },
   { value: "material_dispatch", label: "Material Dispatch (Panels & Structure)" },
   { value: "structure_fabrication", label: "Structure Fabrication" },
   { value: "panel_installation", label: "Panel Installation" },
   { value: "wcr_submitted", label: "WCR Submitted to KSEB" },
-  {
-    value: "kseb_inspection_meter",
-    label: "KSEB Inspection & Bi-directional Meter",
-  },
+  { value: "meter_installation", label: "Meter Installation" },
+  { value: "kseb_inspection_meter", label: "KSEB Inspection" },
   { value: "plant_commissioning", label: "Plant Commissioning" },
 ];
 
-export const STAGE_LABELS: Record<ProjectStage, string> = Object.fromEntries(
-  PROJECT_STAGES.map((s) => [s.value, s.label]),
-) as Record<ProjectStage, string>;
+/**
+ * Steps that were removed (2026-12-20) but whose values stay in the database
+ * enum: rows from a restored deletion-log snapshot, or read in the minutes
+ * between the migration and this build, may still carry them. They count as
+ * the first step.
+ */
+export const RETIRED_STAGES = [
+  "site_feasibility_survey",
+  "kseb_feasibility_clearance",
+] as const satisfies readonly ProjectStage[];
+
+export const STAGE_LABELS: Record<ProjectStage, string> = {
+  ...(Object.fromEntries(PROJECT_STAGES.map((s) => [s.value, s.label])) as Record<
+    ProjectStage,
+    string
+  >),
+  site_feasibility_survey: "Site Feasibility Survey",
+  kseb_feasibility_clearance: "KSEB Feasibility Clearance",
+};
 
 export const STAGE_ORDER: ProjectStage[] = PROJECT_STAGES.map((s) => s.value);
+
+/** Where a stored stage is shown: a retired step is the first one. */
+export function currentStageOf(stage: ProjectStage): ProjectStage {
+  return (RETIRED_STAGES as readonly string[]).includes(stage)
+    ? STAGE_ORDER[0]
+    : stage;
+}
 
 // Status labels are derived from the status registry (single source of truth).
 export const MILESTONE_STATUS_LABELS = statusLabels(MILESTONE_STATUS);

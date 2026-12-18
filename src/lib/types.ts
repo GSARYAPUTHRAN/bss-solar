@@ -54,6 +54,7 @@ export type ProjectStage =
   | "structure_fabrication"
   | "panel_installation"
   | "wcr_submitted"
+  | "meter_installation"
   | "kseb_inspection_meter"
   | "plant_commissioning";
 
@@ -149,6 +150,8 @@ export interface WorkOrderDetails {
    * Kept equal to the project's by the database.
    */
   feasibility_date: string | null;
+  /** The day the site survey was done (solar only); a solar order is approved only with it. */
+  site_survey_on?: string | null;
   /**
    * An optional Google Maps link to the site (https only), for the service
    * engineer: addresses are often vague.
@@ -618,6 +621,13 @@ export interface ProjectMilestone {
   status: MilestoneStatus;
   notes: string | null;
   completed_at: string | null;
+  /** The day it was really done (IST, YYYY-MM-DD); null when open or never recorded. */
+  completed_on?: string | null;
+  /** When it was last changed by a signed-in person; null until then. */
+  updated_at?: string | null;
+  updated_by?: string | null;
+  /** Who changed it, as far as the viewer may read profiles (a coordinator reads only partners'). */
+  updated_by_name?: string | null;
 }
 
 /** One entry in a user's notification inbox. */

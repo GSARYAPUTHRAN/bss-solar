@@ -79,6 +79,8 @@ const COLUMN_HINTS: Record<ImportHeader, string> = {
     "Date it was cancelled or refunded, not before order_date. Required when there is a feasibility_date (it stops the feasibility clock); otherwise blank is recorded as not recorded. Needs cancellation.",
   cancellation_remarks: `Up to ${CANCELLATION_REMARKS_MAX.toLocaleString("en-IN")} characters: the refund amount and mode, the reason. Needs cancellation.`,
   feasibility_date: `Date KSEB issued feasibility. It is valid for ${FEASIBILITY_DAYS} days and is not renewed — the plant must be commissioned before then. Not for a custom plan.`,
+  site_survey_on:
+    "Date the site survey was done (the survey is a date on the work order, not a project step). Optional; not in the future. Not for a custom plan.",
   coordinator_incentive:
     "Shorthand for ONE coordinator's incentive, in rupees. A sum is several instalments — 12000+5000 — and then incentive_paid_on takes one date for each, joined by +. An amount with no date is an incentive not yet paid. Only on a row that names one coordinator itself: a row that took the default coordinator cannot carry one, and a shared sale uses the incentive_N_* columns below.",
   incentive_paid_on:

@@ -1,4 +1,4 @@
-import { STAGE_LABELS, STAGE_ORDER } from "@/lib/constants";
+import { STAGE_LABELS } from "@/lib/constants";
 import { formatCurrencyWhole, formatDate } from "@/lib/format";
 import type { ProjectStage, UserRole } from "@/lib/types";
 import { ROLE_LABELS, heldRolesLabel, isUserRole } from "./role";
@@ -97,7 +97,7 @@ const NOUNS: Record<DeletedTable, [string, string]> = {
 };
 
 function isStage(value: string): value is ProjectStage {
-  return (STAGE_ORDER as readonly string[]).includes(value);
+  return Object.hasOwn(STAGE_LABELS, value);
 }
 
 const PURPOSES: Record<string, string> = {
