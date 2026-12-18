@@ -146,7 +146,7 @@ export default async function CollectionsPage({
                 )}
               </div>
             ) : (
-              <div className="grid gap-3 xl:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 [&>*]:min-w-0">
                 {page.rows.map((row) => (
                   <CollectionCard key={row.workOrderId} row={row} today={today} />
                 ))}
