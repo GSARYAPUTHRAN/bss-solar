@@ -23,6 +23,7 @@ import { expectNoSidewaysScroll, expectTapTarget } from "./support/layout";
 const NOUSHAD_WORK_ORDER_ID = "10000000-0000-0000-0000-000000000021";
 /** Faisal's engineer job, on another coordinator's client. */
 const FAISAL_TICKET = "BSS-2606-1005";
+const FAISAL_TICKET_ID = "30000000-0000-0000-0000-000000000005";
 const PASSWORD = "Roles-Test@2026";
 
 function escapeRegExp(text: string): string {
@@ -168,8 +169,26 @@ test("a coordinator who is also an engineer switches between the two from the he
       ]);
     });
 
+    await test.step("a link to his engineer job, opened as a coordinator, offers the engineer's role", async () => {
+      // As the "Service ticket assigned" notification would send him: it
+      // reaches every role he holds, whichever he is working in.
+      const jobPath = `/tickets/${FAISAL_TICKET_ID}`;
+      await page.goto(jobPath);
+      await expect(page).toHaveURL(/\/switch\?/);
+      const url = new URL(page.url());
+      expect(url.searchParams.get("to")).toBe("service_engineer");
+      expect(url.searchParams.get("next")).toBe(jobPath);
+      await expect(page.getByRole("heading", { name: "Switch to Service Engineer?" })).toBeVisible();
+      await expect(switcher(page, "Coordinator")).toBeVisible();
+
+      await page.getByRole("button", { name: "Switch to Service Engineer", exact: true }).click();
+      await expectFlash(page, "Now working as Service Engineer.");
+      await expect(page).toHaveURL(new RegExp(`${escapeRegExp(jobPath)}(\\?|$)`));
+      await expect(page.getByRole("heading", { name: FAISAL_TICKET, exact: true })).toBeVisible();
+      await expect(switcher(page, "Service Engineer")).toBeVisible();
+    });
+
     await test.step("staying put on the confirm page keeps the role worked in", async () => {
-      await switchFromHeader(page, "Coordinator", "Service Engineer");
       await page.goto("/projects");
       await expect(page).toHaveURL(/\/switch\?to=coordinator/);
       await page.getByRole("link", { name: "Stay as Service Engineer" }).click();

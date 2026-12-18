@@ -80,10 +80,11 @@ describe("RoleSwitcher", () => {
     expect(form.get("role")).toBe("service_engineer");
   });
 
-  it("does nothing when the role already worked in is picked again", async () => {
+  it("posts the role shown when it is picked again, so a header left stale by another device catches up", async () => {
+    // Switched to Service Engineer on the phone; this tab still shows Coordinator.
     const user = await openMenu("coordinator", FAISAL);
     await user.click(await screen.findByRole("menuitemradio", { name: /Coordinator/ }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(switchRole).not.toHaveBeenCalled();
+    await waitFor(() => expect(switchRole).toHaveBeenCalledTimes(1));
+    expect(switchRole.mock.calls[0][0].get("role")).toBe("coordinator");
   });
 });

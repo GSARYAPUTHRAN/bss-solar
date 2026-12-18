@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 
 describe("getUnreadCount", () => {
-  it("answers the bell's count with the role the person works in now, read fresh", async () => {
+  it("answers the bell's count with the role the person works in now and the roles they hold, read fresh", async () => {
     vi.mocked(requireProfile).mockResolvedValue({
       id: "faisal-1",
       role: "service_engineer",
@@ -24,7 +24,7 @@ describe("getUnreadCount", () => {
     } as Profile);
     await expect(getUnreadCount()).resolves.toEqual({
       ok: true,
-      data: { count: 4, role: "service_engineer" },
+      data: { count: 4, role: "service_engineer", roles: ["coordinator", "service_engineer"] },
     });
     expect(requireProfile).toHaveBeenCalledTimes(1);
   });
