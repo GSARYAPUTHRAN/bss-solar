@@ -39,28 +39,39 @@ export async function login(formData: FormData) {
     );
   }
 
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   // A failure stays counted: the attempt was reserved above.
   if (error) redirect(`/login?error=${encodeURIComponent(error.message)}`);
   clearRateLimit(key);
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  // The Auth server has just vouched for this user: no second round trip to
+  // ask it again who signed in.
   let home = homeForRole("coordinator");
-  if (user) {
-    const { data: profile } = await supabase
+  const userId = data.user?.id;
+  if (userId) {
+    const { data: profile, error: profileError } = await supabase
       .from("profiles")
       .select("role")
-      .eq("id", user.id)
-      .single();
-    if (profile?.role) home = homeForRole(profile.role as UserRole);
+      .eq("id", userId)
+      .maybeSingle();
+    if (profile?.role) {
+      home = homeForRole(profile.role as UserRole);
+    } else if (!profileError) {
+      // An account with no staff profile: every page would turn it away. Say
+      // so here, signed out, rather than leave them on a sign-in page that
+      // seems to ignore them. (A failed read just falls through to a home.)
+      await supabase.auth.signOut({ scope: "local" });
+      redirect(`/login?error=${encodeURIComponent(NO_PROFILE)}`);
+    }
   }
 
   revalidatePath("/", "layout");
   redirect(home);
 }
+
+/** Shown to an account that signs in but has no staff profile. */
+const NO_PROFILE =
+  "This account is not set up for the console. Contact the office.";
 
 export async function signOut() {
   const supabase = await createClient();
