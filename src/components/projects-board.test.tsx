@@ -496,6 +496,8 @@ describe("ProjectsBoard — long lanes", () => {
       .focus();
     await user.keyboard("{Enter}");
     expect(cardsIn("Site Feasibility Survey")).toHaveLength(26);
+    // Focus moves on to the first card it brought in, not back to the page.
+    expect(cardsIn("Site Feasibility Survey")[BOARD_LANE_CAP]).toHaveFocus();
   });
 
   it(`draws a lane of ${BOARD_LANE_CAP} whole, with nothing to show`, () => {
