@@ -16,7 +16,6 @@ function site(overrides: Partial<SiteOption> = {}): SiteOption {
     kseb_section: "Kowdiar",
     plant_capacity: "3kW",
     cancellation: null,
-    is_completed: true,
     open_tickets: 0,
     open_ticket_no: null,
     ...overrides,

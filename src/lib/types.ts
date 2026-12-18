@@ -515,7 +515,6 @@ export interface SiteOption {
   plant_capacity: string | null;
   /** A BSS project cancelled or refunded; always null for a plant. */
   cancellation: ProjectCancellation | null;
-  is_completed: boolean;
   /** Open, scheduled or in progress. */
   open_tickets: number;
   /** The newest of them. */
