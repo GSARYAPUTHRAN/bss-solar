@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { IntentLink } from "@/components/intent-link";
 import { ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { TicketStatusBadge } from "@/components/status-badges";
@@ -33,7 +33,7 @@ export function EngineerTicketCard({
 
   return (
     <Card className="gap-0 p-0">
-      <Link
+      <IntentLink
         href={`/tickets/${ticket.id}`}
         className="flex min-h-14 items-start justify-between gap-3 rounded-t-xl px-4 pt-4 pb-2 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         aria-label={`Open ${ticketLabel} — ${ticket.client_name ?? "no client"}`}
@@ -50,7 +50,7 @@ export function EngineerTicketCard({
           <TicketStatusBadge status={ticket.status} />
           <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
         </div>
-      </Link>
+      </IntentLink>
 
       <div className="space-y-1 px-4 pb-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
