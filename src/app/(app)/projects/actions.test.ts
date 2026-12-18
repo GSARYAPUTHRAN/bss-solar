@@ -25,6 +25,7 @@ vi.mock("@/server/data/projects.repository", () => ({
     setFeasibilityDate: vi.fn(),
     setCoordinatorIncentive: vi.fn(),
     recordIncentivePayment: vi.fn(),
+    incentivePaymentByRequestId: vi.fn(),
     updateIncentivePayment: vi.fn(),
     deleteIncentivePayment: vi.fn(),
     deleteCoordinatorIncentive: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock("@/lib/format", async (importOriginal) => ({
 import { revalidatePath } from "next/cache";
 import { requireAdmin, requireDeleter } from "@/lib/auth";
 import { formatCurrency } from "@/lib/format";
+import { REQUEST_ID_INVALID, REQUEST_ID_REUSED } from "@/lib/domain/request-id";
 import { notify } from "@/server/notifications";
 import {
   equipmentRepository,
@@ -1386,11 +1388,12 @@ describe("recordIncentivePayment", () => {
         message: `${formatCurrency(1500)} recorded for Ravi Kumar — ${formatCurrency(500)} still to pay.`,
       },
     });
-    expect(projects.recordIncentivePayment).toHaveBeenCalledWith("wo1", "c1", {
-      amount: 1500,
-      paid_on: "2026-10-09",
-      note: "Cheque 004211",
-    });
+    expect(projects.recordIncentivePayment).toHaveBeenCalledWith(
+      "wo1",
+      "c1",
+      { amount: 1500, paid_on: "2026-10-09", note: "Cheque 004211" },
+      null,
+    );
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith({
       type: "incentive.paid",
@@ -1411,11 +1414,12 @@ describe("recordIncentivePayment", () => {
       ok: true,
       data: { message: `${formatCurrency(2000)} recorded for Ravi Kumar — fully paid.` },
     });
-    expect(projects.recordIncentivePayment).toHaveBeenCalledWith("wo1", "c1", {
-      amount: 2000,
-      paid_on: "2026-10-09",
-      note: null,
-    });
+    expect(projects.recordIncentivePayment).toHaveBeenCalledWith(
+      "wo1",
+      "c1",
+      { amount: 2000, paid_on: "2026-10-09", note: null },
+      null,
+    );
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: "incentive.paid", pending: 0 }));
   });
 
@@ -1501,6 +1505,154 @@ describe("recordIncentivePayment", () => {
     expect(await recordIncentivePayment(null, form(body))).toEqual({
       ok: false,
       error: "Project not found — it may have been deleted.",
+    });
+  });
+
+  describe("once per submission (the form's request id)", () => {
+    const REQUEST_ID = "6F1C2D3E-4B5A-4C6D-8E7F-9A0B1C2D3E4F";
+    const sent = { ...body, request_id: REQUEST_ID };
+    /** What the first send of this form recorded. */
+    const recorded = {
+      id: "pay-3",
+      work_order_id: "wo1",
+      coordinator_id: "c1",
+      amount: 1500,
+      paid_on: "2026-10-09",
+    };
+    /** The project as read after the first send landed: ₹5,500 of ₹6,000 paid. */
+    function afterFirstSend(): ProjectBrief {
+      const base = briefWithInstalments();
+      return {
+        ...base,
+        coordinators: base.coordinators.map((c) =>
+          c.id === "c1" && c.incentive
+            ? {
+                ...c,
+                incentive: {
+                  ...c.incentive,
+                  payments: [...c.incentive.payments, instalment("pay-3", 1500, "2026-10-09")],
+                  paid: 5500,
+                },
+              }
+            : c,
+        ),
+      };
+    }
+
+    beforeEach(() => {
+      projects.incentivePaymentByRequestId.mockReset();
+      projects.incentivePaymentByRequestId.mockResolvedValue(null);
+    });
+
+    it("sends the id with the instalment (lower-cased)", async () => {
+      await recordIncentivePayment(null, form(sent));
+      expect(projects.incentivePaymentByRequestId).toHaveBeenCalledWith(REQUEST_ID.toLowerCase());
+      expect(projects.recordIncentivePayment).toHaveBeenCalledWith(
+        "wo1",
+        "c1",
+        { amount: 1500, paid_on: "2026-10-09", note: "Cheque 004211" },
+        REQUEST_ID.toLowerCase(),
+      );
+    });
+
+    it("a form sent again is answered with what its first send recorded: no second instalment, no second notice", async () => {
+      projects.brief.mockResolvedValue(afterFirstSend());
+      projects.incentivePaymentByRequestId.mockResolvedValue(recorded);
+      const res = await recordIncentivePayment(null, form(sent));
+      expect(res).toEqual({
+        ok: true,
+        data: {
+          message: `${formatCurrency(1500)} recorded for Ravi Kumar — ${formatCurrency(500)} still to pay.`,
+        },
+      });
+      expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+      // The first response may never have arrived: the page is refreshed again.
+      expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
+    });
+
+    it("answers a repeat even when the incentive is now paid in full (the cap would refuse it as new)", async () => {
+      const settled = { ...recorded, amount: 2000 };
+      const base = briefWithInstalments();
+      projects.brief.mockResolvedValue({
+        ...base,
+        coordinators: base.coordinators.map((c) =>
+          c.id === "c1" && c.incentive
+            ? {
+                ...c,
+                incentive: {
+                  ...c.incentive,
+                  payments: [...c.incentive.payments, instalment("pay-3", 2000, "2026-10-09")],
+                  paid: 6000,
+                },
+              }
+            : c,
+        ),
+      });
+      projects.incentivePaymentByRequestId.mockResolvedValue(settled);
+      const res = await recordIncentivePayment(null, form({ ...sent, amount: "2000" }));
+      expect(res).toEqual({
+        ok: true,
+        data: { message: `${formatCurrency(2000)} recorded for Ravi Kumar — fully paid.` },
+      });
+      expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+    });
+
+    it("two sends at once: the one the database refused is answered with the one it kept", async () => {
+      // Both read the project before either landed; the second insert is refused.
+      projects.incentivePaymentByRequestId
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(recorded);
+      projects.recordIncentivePayment.mockResolvedValue({
+        error: "This payment was already recorded — refresh the page to see it.",
+      });
+      const res = await recordIncentivePayment(null, form(sent));
+      expect(res).toEqual({
+        ok: true,
+        data: {
+          message: `${formatCurrency(1500)} recorded for Ravi Kumar — ${formatCurrency(500)} still to pay.`,
+        },
+      });
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it("an id already used for another person's instalment is refused, not replayed", async () => {
+      projects.incentivePaymentByRequestId.mockResolvedValue({ ...recorded, coordinator_id: "c2" });
+      expect(await recordIncentivePayment(null, form(sent))).toEqual({
+        ok: false,
+        error: REQUEST_ID_REUSED,
+      });
+      expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it("a malformed id is refused before anything is read", async () => {
+      expect(await recordIncentivePayment(null, form({ ...body, request_id: "1 or 1=1" }))).toEqual({
+        ok: false,
+        error: REQUEST_ID_INVALID,
+      });
+      expect(projects.brief).not.toHaveBeenCalled();
+      expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+    });
+
+    it("a refusal with no twin behind it is reported as it was", async () => {
+      projects.recordIncentivePayment.mockResolvedValue({ error: "That would take the payments above the agreed incentive." });
+      expect(await recordIncentivePayment(null, form(sent))).toEqual({
+        ok: false,
+        error: "That would take the payments above the agreed incentive.",
+      });
+      expect(projects.incentivePaymentByRequestId).toHaveBeenCalledTimes(2);
+    });
+
+    it("a form without an id (a page from the previous build) records as before, without a look-up", async () => {
+      await recordIncentivePayment(null, form(body));
+      expect(projects.incentivePaymentByRequestId).not.toHaveBeenCalled();
+      expect(projects.recordIncentivePayment).toHaveBeenCalledWith(
+        "wo1",
+        "c1",
+        expect.any(Object),
+        null,
+      );
     });
   });
 });

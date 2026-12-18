@@ -37,6 +37,7 @@ import {
   type PaymentKind,
 } from "@/lib/domain/payment-kinds";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
+import { newRequestId, REQUEST_ID_FIELD } from "@/lib/domain/request-id";
 import { formatCurrency } from "@/lib/format";
 import type { Payment } from "@/lib/types";
 import { usePaymentAction } from "./use-payment-action";
@@ -162,6 +163,9 @@ function PaymentForm({
   const [kind, setKind] = useState<PaymentKind>(
     (payment && kindOfEntry(payment)) || "contract",
   );
+  // One id per opening of the dialog: every send of this form carries it, so a
+  // double tap or a retry records the entry once (see recordPayment).
+  const [requestId] = useState(newRequestId);
   const info = paymentKind(kind);
 
   return (
@@ -170,7 +174,10 @@ function PaymentForm({
       {payment ? (
         <input type="hidden" name="id" value={payment.id} />
       ) : (
-        <input type="hidden" name="work_order_id" value={workOrderId} />
+        <>
+          <input type="hidden" name="work_order_id" value={workOrderId} />
+          <input type="hidden" name={REQUEST_ID_FIELD} value={requestId} />
+        </>
       )}
 
       <FormField label="What is this for?" htmlFor="payment_kind" required hint={info.hint}>

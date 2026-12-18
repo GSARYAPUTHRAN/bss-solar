@@ -23,6 +23,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { incentivePending } from "@/lib/domain/incentives";
 import { INCENTIVE_NOTE_MAX } from "@/lib/domain/project-settings";
+import { newRequestId, REQUEST_ID_FIELD } from "@/lib/domain/request-id";
 import { round2 } from "@/lib/domain/rounding";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { CoordinatorIncentive } from "@/lib/types";
@@ -179,6 +180,8 @@ function InstalmentForm({
     onSaved,
   );
   const id = (field: string) => `instalment-${payment?.id ?? payee.id}-${field}`;
+  // One id per opening of the dialog: a double tap or a retry pays once.
+  const [requestId] = useState(newRequestId);
 
   return (
     <form onSubmit={onSubmit} className="space-y-4" aria-busy={pending}>
@@ -187,7 +190,10 @@ function InstalmentForm({
       {payment ? (
         <input type="hidden" name="payment_id" value={payment.id} />
       ) : (
-        <input type="hidden" name="coordinator_id" value={payee.id} />
+        <>
+          <input type="hidden" name="coordinator_id" value={payee.id} />
+          <input type="hidden" name={REQUEST_ID_FIELD} value={requestId} />
+        </>
       )}
 
       <FormGrid className="gap-4">

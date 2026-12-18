@@ -111,6 +111,36 @@ describe("PaymentFormDialog — record", () => {
     expect(actions.recordPayment).toHaveBeenCalledTimes(2);
   });
 
+  it("sends one request id per opening: the same on a retry, a new one the next time", async () => {
+    const user = userEvent.setup();
+    actions.recordPayment
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue({ ok: true, data: { message: "Payment of ₹25,000.00 recorded." } });
+    render(<PaymentFormDialog workOrderId="wo-1" today={TODAY} />);
+
+    await user.click(screen.getByRole("button", { name: /record payment/i }));
+    let dialog = await screen.findByRole("dialog");
+    await user.type(screen.getByLabelText(/amount/i), "25000");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await screen.findByRole("alert");
+    // The first send may have landed before the connection dropped: the retry
+    // carries the same id, so the server records the payment once.
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: /record payment/i }));
+    dialog = await screen.findByRole("dialog");
+    await user.type(screen.getByLabelText(/amount/i), "1000");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await waitFor(() => expect(actions.recordPayment).toHaveBeenCalledTimes(3));
+
+    const ids = actions.recordPayment.mock.calls.map(([, fd]) => (fd as FormData).get("request_id"));
+    expect(ids[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
   it("asks what the entry is for in plain choices — no raw purposes, no write-off", async () => {
     const user = userEvent.setup();
     render(<PaymentFormDialog workOrderId="wo-1" today={TODAY} />);
@@ -244,6 +274,8 @@ describe("PaymentFormDialog — edit", () => {
     expect(formData.get("id")).toBe("pay-2");
     expect(formData.get("kind")).toBe("contract");
     expect(formData.get("work_order_id")).toBeNull();
+    // A correction rewrites one row: nothing to record twice.
+    expect(formData.get("request_id")).toBeNull();
     expect(actions.recordPayment).not.toHaveBeenCalled();
   });
 

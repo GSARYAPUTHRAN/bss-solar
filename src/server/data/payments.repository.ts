@@ -24,6 +24,12 @@ export interface PaymentInput {
   notes: string | null;
 }
 
+/** An entry as found by the request id it was recorded with (`byRequestId`). */
+export type RecordedEntry = PaymentInput & { id: string; work_order_id: string };
+
+/** A second insert with the same request id: its twin landed first. */
+const ALREADY_RECORDED = "This entry was already recorded — refresh the page to see it.";
+
 /**
  * The payments ledger. RLS decides who sees and changes what (migrations
  * 20261010120200, 20261125120000): the office records and corrects, deleters
@@ -65,18 +71,48 @@ export const paymentsRepository = {
     return (data as unknown as Payment) ?? null;
   },
 
+  /**
+   * The entry recorded with `requestId` (see `@/lib/domain/request-id`), or null
+   * when there is none — or when it cannot be read: the unique index on
+   * `request_id` still refuses a second row, so a failed look-up never lets a
+   * repeat through.
+   */
+  async byRequestId(requestId: string): Promise<RecordedEntry | null> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("payments")
+      .select("id, work_order_id, amount, paid_on, method, purpose, paid_by_office, reference, notes")
+      .eq("request_id", requestId)
+      .maybeSingle();
+    if (error || !data) return null;
+    return { ...data, amount: Number(data.amount) };
+  },
+
+  /**
+   * Record an entry. `requestId` is the submission's; null for a form without
+   * one, which is sent exactly as before. The database refuses a second row
+   * with the same id (unique index), so a repeat is never stored twice.
+   */
   async create(
     workOrderId: string,
     input: PaymentInput,
     recordedBy: string,
+    requestId: string | null,
   ): Promise<{ id: string | null; error: string | null }> {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("payments")
-      .insert({ ...input, work_order_id: workOrderId, recorded_by: recordedBy })
+      .insert({
+        ...input,
+        work_order_id: workOrderId,
+        recorded_by: recordedBy,
+        ...(requestId ? { request_id: requestId } : {}),
+      })
       .select("id")
       .maybeSingle();
-    if (error) return { id: null, error: error.message };
+    if (error) {
+      return { id: null, error: error.code === "23505" ? ALREADY_RECORDED : error.message };
+    }
     if (!data) return { id: null, error: "Payment was not recorded — office staff only." };
     return { id: data.id, error: null };
   },
