@@ -73,6 +73,10 @@ function sale(id: string, orderDate: string, totalCost: number, names: string[])
     coordinatorIds: names.map((n) => `id-${n}`),
     coordinatorNames: names,
     projectState: "active",
+    projectId: null,
+    currentStage: null,
+    clientPhone: null,
+    lastPaymentOn: null,
     financing: "self",
     loanBank: null,
   };

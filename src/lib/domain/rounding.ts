@@ -16,3 +16,16 @@ export function round2(value: number): number {
   if (scaled === 0) return 0; // never -0
   return Math.sign(value) * Number(`${scaled}e-2`);
 }
+
+/**
+ * `units` (whole paise, or hundredths) split between `n` people as evenly as
+ * whole units allow — the largest-remainder method: everyone gets the same,
+ * and the units left over go one each to the first people in order. The parts
+ * add up to `units` exactly; ₹1,00,000 three ways is ₹33,333.34 + ₹33,333.33 +
+ * ₹33,333.33.
+ */
+export function splitUnits(units: number, n: number): number[] {
+  const each = Math.floor(units / n);
+  const left = units - each * n;
+  return Array.from({ length: n }, (_, i) => each + (i < left ? 1 : 0));
+}

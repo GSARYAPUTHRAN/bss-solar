@@ -4,13 +4,15 @@ import type {
   PaymentPurpose,
   PlanType,
   ProjectCancellation,
+  ProjectStage,
   TicketStatus,
   WorkOrderStatus,
 } from "@/lib/types";
 import { spreadsheetText } from "@/lib/csv";
 import { istDateOf } from "./dates";
 import { FINANCING_LABELS, PAYMENT_METHOD_LABELS } from "./payment";
-import { round2 } from "./rounding";
+import { round2, splitUnits } from "./rounding";
+import { stillToCollect, type ToCollect } from "./to-collect";
 
 /**
  * The monthly management report (/reports): what the CEO and the office read
@@ -64,6 +66,14 @@ export interface ReportSale {
   coordinatorIds: string[];
   coordinatorNames: string[];
   projectState: ProjectState;
+  /** The sale's project, once approved (null before, or when it was deleted). */
+  projectId: string | null;
+  /** The project's stage (null without a project). */
+  currentStage: ProjectStage | null;
+  /** On screen only (tap to call on "Still to collect"): never in a file. */
+  clientPhone: string | null;
+  /** The last contract instalment (the advance is not counted); null when none. */
+  lastPaymentOn: string | null;
   financing: FinancingType;
   loanBank: string | null;
 }
@@ -118,7 +128,11 @@ export interface ReportData {
   incentivePayments: ReportIncentivePayment[];
 }
 
-/** "As of today" figures, not tied to the month (from `dashboard_metrics()`). */
+/**
+ * "As of today" figures, not tied to the month (from `dashboard_metrics()`;
+ * the commissioned balance is replaced by the report's own "still to collect"
+ * count of the same rows, so one page never shows two figures for it).
+ */
 export interface ReportSnapshot {
   activeProjects: number;
   /** Commissioned, not cancelled, with a balance still due. */
@@ -814,18 +828,6 @@ export interface CoordinatorTable {
 const toUnits = (value: number) => Math.round(value * 100);
 
 /**
- * `units` split between `n` people as evenly as whole units allow — the
- * largest-remainder method: everyone gets the same, and the units left over go
- * one each to the first people in order. The parts add up to `units` exactly;
- * ₹1,00,000 three ways is ₹33,333.34 + ₹33,333.33 + ₹33,333.33.
- */
-function splitUnits(units: number, n: number): number[] {
-  const each = Math.floor(units / n);
-  const left = units - each * n;
-  return Array.from({ length: n }, (_, i) => each + (i < left ? 1 : 0));
-}
-
-/**
  * Who sold what in the window. A shared sale counts as one sale for each person
  * on it, and its value and kW are split evenly between them — the odd paisa or
  * hundredth of a kW to whoever is named first on the sale — so the rows add up
@@ -1150,6 +1152,8 @@ export interface MonthlyReport {
   trend: TrendRow[];
   coordinators: CoordinatorTable;
   snapshot: ReportSnapshot;
+  /** Live: what clients still owe, as of `generatedOn` (whichever month is selected). */
+  toCollect: ToCollect;
   sales: SaleLine[];
   collections: CollectionLine[];
 }
@@ -1164,6 +1168,7 @@ export function buildMonthlyReport(
   const current = periodFigures(prepared, period.current);
   const previous = periodFigures(prepared, period.previous);
   const lastYear = periodFigures(prepared, period.lastYear);
+  const toCollect = stillToCollect(data.sales, today);
   return {
     period,
     monthLabel: monthLabel(period.month),
@@ -1178,7 +1183,14 @@ export function buildMonthlyReport(
     ),
     trend: trendRows(prepared, period),
     coordinators: coordinatorTable(prepared, period.current),
-    snapshot,
+    // The commissioned balance from the same rows as "Still to collect" (the
+    // dashboard's Outstanding Collections; an integration test pins the two).
+    snapshot: {
+      ...snapshot,
+      commissionedUnpaid: toCollect.commissioned.count,
+      outstandingAmount: toCollect.commissioned.amount,
+    },
+    toCollect,
     sales: saleLines(prepared, period.current),
     collections: collectionLines(prepared, period.current),
   };
@@ -1229,6 +1241,10 @@ export const REPORT_NOTES: readonly { term: string; text: string }[] = [
   {
     term: "By coordinator",
     text: "A shared sale counts as a sale for each person on it, and its value and kW are split evenly between them (an odd paisa, or hundredth of a kW, goes to whoever is named first on the sale), so the shares add up exactly to the totals. Commissioned counts their sales (from any month) handed over in the period.",
+  },
+  {
+    term: "Still to collect",
+    text: "Every live project's balance due: the contract total less the advance, contract payments and write-offs, plus refunds. Only balances above zero count, so an overpaid project never lowers it. Commissioned (handed over, for a custom plan) and in-progress projects are shown apart; the commissioned part is the dashboard's Outstanding Collections. Cancelled and refunded projects owe nothing; sales still awaiting approval and KSEB fees are not in it. By coordinator, a shared sale's balance is split evenly so the rows add up. As of today, whichever month is selected. Imported sales whose later payments were never entered show as still owing.",
   },
   {
     term: "As of today",
