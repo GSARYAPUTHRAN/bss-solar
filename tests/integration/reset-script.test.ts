@@ -31,6 +31,7 @@ const BUSINESS_TABLES = [
   "coordinator_incentives",
   "work_order_coordinators",
   "payments",
+  "collection_followups",
   "service_tickets",
   // Service-only plants, after the tickets that name them (on delete restrict).
   "service_plants",

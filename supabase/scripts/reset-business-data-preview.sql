@@ -79,6 +79,7 @@ report as (
     ('coordinator_incentives', (select count(*) from public.coordinator_incentives)),
     ('work_order_coordinators', (select count(*) from public.work_order_coordinators)),
     ('payments', (select count(*) from public.payments)),
+    ('collection_followups', (select count(*) from public.collection_followups)),
     ('service_tickets', (select count(*) from public.service_tickets)),
     ('service_plants', (select count(*) from public.service_plants)),
     ('project_milestones', (select count(*) from public.project_milestones)),
