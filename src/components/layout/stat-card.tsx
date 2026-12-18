@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { IntentLink } from "@/components/intent-link";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
@@ -51,11 +51,11 @@ export function StatCard({
   if (!href) return card;
 
   return (
-    <Link
+    <IntentLink
       href={href}
       className="block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {card}
-    </Link>
+    </IntentLink>
   );
 }

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { IntentLink } from "@/components/intent-link";
 import { CheckCircle2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import {
@@ -50,7 +50,7 @@ export function ProjectBoardCard({
   const done = completionLabel(p.plan_type);
 
   return (
-    <Link
+    <IntentLink
       href={`/projects/${p.id}`}
       className="block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
@@ -109,6 +109,6 @@ export function ProjectBoardCard({
           </p>
         </div>
       </Card>
-    </Link>
+    </IntentLink>
   );
 }
