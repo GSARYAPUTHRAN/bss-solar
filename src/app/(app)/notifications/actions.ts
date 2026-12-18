@@ -57,13 +57,18 @@ export interface UnreadState {
   roles: UserRole[];
 }
 
+/**
+ * Called in the background (the bell's resync on navigation, focus and
+ * reconnect), so it is kept cheap: the profile (one local token check + one
+ * read) and the count side by side. The count is scoped to the caller by RLS
+ * and never rejects; it is only answered once the guard has passed.
+ */
 export async function getUnreadCount(): Promise<ActionResult<UnreadState>> {
-  const me = await requireProfile();
-  return ok({
-    count: await notificationsRepository.unreadCount(),
-    role: me.role,
-    roles: me.roles,
-  });
+  const [me, count] = await Promise.all([
+    requireProfile(),
+    notificationsRepository.unreadCount(),
+  ]);
+  return ok({ count, role: me.role, roles: me.roles });
 }
 
 /** Mark the given notifications (or, with null, all of them) read. */
