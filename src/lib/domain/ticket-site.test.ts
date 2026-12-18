@@ -204,6 +204,20 @@ describe("siteSummary — the worklist card's line", () => {
     );
   });
 
+  it("adds the system type and the battery when they are on record", () => {
+    expect(
+      siteSummary({
+        ...PROJECT,
+        system_type: "hybrid",
+        has_battery: true,
+        battery_brand: "Exide",
+        battery_capacity: "150Ah",
+        battery_count: 4,
+      }),
+    ).toEqual(["3kW Hybrid", "Waaree / Growatt", "Battery 4 × Exide 150Ah", "Cons. no. 1156 304 012"]);
+    expect(siteSummary({ ...PROJECT, has_battery: false })).not.toContain("Battery");
+  });
+
   it("names one brand by its kind, and says when neither is recorded", () => {
     expect(siteSummary({ ...PROJECT, inverter_brand: null })).toContain("Waaree panels");
     expect(siteSummary({ ...PROJECT, panel_brand: null })).toContain("Growatt inverter");

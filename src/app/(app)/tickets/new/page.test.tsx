@@ -9,7 +9,11 @@ vi.mock("@/server/data", () => ({
   ticketsRepository: { siteOptions: vi.fn(), siteOption: vi.fn() },
 }));
 vi.mock("@/server/service-plants", () => ({ knownBrands: vi.fn() }));
-vi.mock("../actions", () => ({ createTicket: vi.fn(), submitTicket: vi.fn() }));
+vi.mock("../actions", () => ({
+  createTicket: vi.fn(),
+  submitTicket: vi.fn(),
+  loadPickedSite: vi.fn(async () => ({ ok: false, error: "Not read in this test." })),
+}));
 
 import { requireTicketRaiser } from "@/lib/auth";
 import { profilesRepository, ticketsRepository } from "@/server/data";

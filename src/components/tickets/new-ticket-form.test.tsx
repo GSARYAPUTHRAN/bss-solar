@@ -3,9 +3,10 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-vi.mock("@/app/(app)/tickets/actions", () => ({ submitTicket: vi.fn() }));
+vi.mock("@/app/(app)/tickets/actions", () => ({ submitTicket: vi.fn(), loadPickedSite: vi.fn() }));
 
-import { submitTicket } from "@/app/(app)/tickets/actions";
+import { loadPickedSite, submitTicket } from "@/app/(app)/tickets/actions";
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import type { SiteOption } from "@/lib/types";
 import { NewTicketForm } from "./new-ticket-form";
 
@@ -45,6 +46,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.mocked(submitTicket).mockReset();
+  vi.mocked(loadPickedSite)
+    .mockReset()
+    .mockResolvedValue({ ok: false, error: "Could not load the site's details." });
 });
 
 function renderForm(props: Partial<React.ComponentProps<typeof NewTicketForm>> = {}) {
@@ -224,5 +228,51 @@ describe("NewTicketForm", () => {
     expect(
       screen.getByText("That client or plant is no longer on the list. Choose it again."),
     ).toBeInTheDocument();
+  });
+
+  it("shows the picked site in full, with its earlier tickets, read from the server", async () => {
+    vi.mocked(loadPickedSite).mockResolvedValue({
+      ok: true,
+      data: {
+        site: {
+          client_name: "Anand Kumar",
+          client_phone: "9847012345",
+          address: "Kowdiar",
+          location_url: null,
+          consumer_number: "1145600012345",
+          kseb_section: "Kowdiar",
+          plant_capacity: "3kW",
+          panel_brand: "Waaree",
+          inverter_brand: "Growatt",
+          site_kind: "project",
+          installer: "BSS",
+          commissioned_on: "2025-03-01",
+          ...NO_PLANT_DETAILS,
+          system_type: "hybrid",
+          has_battery: true,
+          battery_brand: "Exide",
+          battery_count: 2,
+        },
+        tickets: [
+          {
+            id: "t1",
+            ticket_no: "BSS-2611-1001",
+            ticket_type: "adhoc",
+            status: "completed",
+            created_at: "2026-11-02T05:00:00Z",
+            scheduled_date: null,
+            service_date: "2026-11-03",
+            nature_of_complaint: "Inverter tripping",
+          },
+        ],
+      },
+    });
+    renderForm({ initialSite: ANAND });
+    const card = await screen.findByTestId("picked-site");
+    expect(loadPickedSite).toHaveBeenCalledWith("project", ANAND.id);
+    expect(card).toHaveTextContent("Hybrid");
+    expect(card).toHaveTextContent("Exide · 2 batteries");
+    expect(card).toHaveTextContent("BSS-2611-1001");
+    expect(card).toHaveTextContent("Inverter tripping");
   });
 });

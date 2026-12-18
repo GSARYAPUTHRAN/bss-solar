@@ -224,21 +224,21 @@ export function buildServiceDoc(
     `Capacity : ${v(ticket.sys_capacity)}`,
     `Loading Capacity : ${v(ticket.sys_loading_capacity)}`,
     `Make : ${facts.sysMake}`,
-    `Model : ${v(ticket.sys_model)}`,
+    `Model : ${facts.sysModel}`,
     `Sl. No. : ${v(ticket.sys_serial_no)}`,
   ];
   const bat = [
-    `Capacity / AH : ${v(ticket.bat_capacity_ah)}`,
-    `Make : ${v(ticket.bat_make)}`,
-    `Model : ${v(ticket.bat_model)}`,
-    `Qty. : ${v(ticket.bat_qty)}`,
+    `Capacity / AH : ${facts.batCapacity}`,
+    `Make : ${facts.batMake}`,
+    `Model : ${facts.batModel}`,
+    `Qty. : ${facts.batQty}`,
     `No. of Battery Bank : ${v(ticket.bat_bank_nos)}`,
   ];
   const spv = [
-    `Module Capacity : ${v(ticket.spv_module_capacity)}`,
+    `Module Capacity : ${facts.spvModule}`,
     `Make : ${facts.spvMake}`,
     `VOC : ${v(ticket.spv_voc)}`,
-    `Total Nos : ${v(ticket.spv_total_nos)}   Watts : ${v(ticket.spv_total_watts)}`,
+    `Total Nos : ${facts.spvTotalNos}   Watts : ${v(ticket.spv_total_watts)}`,
     `No. of String : ${v(ticket.spv_no_of_strings)}`,
   ];
   const detRowH = 13;

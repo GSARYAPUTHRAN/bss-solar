@@ -10,6 +10,7 @@
  * plant whose brands are known.
  */
 
+import type { PlantDetails } from "./plant-details";
 import { installedByBss, type TicketSiteFacts } from "./ticket-site";
 import type { ServiceTicket } from "@/lib/types";
 
@@ -18,7 +19,8 @@ export type SheetSite = Pick<
   TicketSiteFacts,
   "site_kind" | "installer" | "consumer_number" | "panel_brand" | "inverter_brand" | "plant_capacity"
 > &
-  Pick<Partial<TicketSiteFacts>, "plan_type">;
+  Pick<Partial<TicketSiteFacts>, "plan_type"> &
+  Partial<PlantDetails>;
 
 type SheetMakes = Pick<ServiceTicket, "sys_make" | "spv_make" | "sys_capacity">;
 
@@ -68,6 +70,18 @@ export interface SheetPrintFacts {
   /** The System make (inverter) and SPV make (panels): the sheet's, else the site's brands. */
   sysMake: string;
   spvMake: string;
+  /**
+   * The other boxes the site's details fill where the sheet has nothing: the
+   * inverter's model, the battery's make, model, capacity and count, and the
+   * panels' model (Module Capacity) and count (Total Nos).
+   */
+  sysModel: string;
+  batMake: string;
+  batModel: string;
+  batCapacity: string;
+  batQty: string;
+  spvModule: string;
+  spvTotalNos: string;
 }
 
 /**
@@ -81,7 +95,13 @@ export interface SheetPrintFacts {
  *   - The makes fall back to the site's brands when the sheet has none.
  */
 export function sheetPrintFacts(
-  ticket: Pick<ServiceTicket, "ticket_type" | "sys_make" | "spv_make">,
+  ticket: Pick<ServiceTicket, "ticket_type" | "sys_make" | "spv_make"> &
+    Partial<
+      Pick<
+        ServiceTicket,
+        "sys_model" | "bat_make" | "bat_model" | "bat_capacity_ah" | "bat_qty" | "spv_module_capacity" | "spv_total_nos"
+      >
+    >,
   site: SheetSite | null | undefined,
 ): SheetPrintFacts {
   const kind = site?.site_kind ?? null;
@@ -98,5 +118,22 @@ export function sheetPrintFacts(
     freeCheckUp: ticket.ticket_type === "routine_6m" && kind !== "service_plant",
     sysMake: filled(ticket.sys_make) ?? filled(site?.inverter_brand) ?? "",
     spvMake: filled(ticket.spv_make) ?? filled(site?.panel_brand) ?? "",
+    sysModel: filled(ticket.sys_model) ?? filled(site?.inverter_model) ?? "",
+    batMake: filled(ticket.bat_make) ?? battery(site?.battery_brand) ?? "",
+    batModel: filled(ticket.bat_model) ?? battery(site?.battery_model) ?? "",
+    batCapacity: filled(ticket.bat_capacity_ah) ?? battery(site?.battery_capacity) ?? "",
+    batQty: filledNumber(ticket.bat_qty) ?? (site?.has_battery === false ? null : filledNumber(site?.battery_count)) ?? "",
+    spvModule: filled(ticket.spv_module_capacity) ?? filled(site?.panel_model) ?? "",
+    spvTotalNos: filledNumber(ticket.spv_total_nos) ?? filledNumber(site?.panel_count) ?? "",
   };
+
+  /** A battery detail, unless the site is recorded as having no battery. */
+  function battery(value: string | null | undefined): string | null {
+    return site?.has_battery === false ? null : filled(value);
+  }
+}
+
+function filledNumber(value: number | string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  return filled(String(value));
 }

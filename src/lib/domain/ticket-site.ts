@@ -21,10 +21,14 @@ import {
   type PlantEquipment,
 } from "./equipment";
 import { INSTALLER_BSS, isMapLink } from "./service-plant";
-import type { PlanType, TicketSiteKind } from "@/lib/types";
+import { SYSTEM_TYPE_LABELS, type PlantDetails } from "./plant-details";
+import type { PlanType, TicketSiteKind, TicketStatus, TicketType } from "@/lib/types";
 
-/** A ticket's site as the card and the sheet read it. */
-export interface TicketSiteFacts {
+/**
+ * A ticket's site as the card and the sheet read it. The plant's full details
+ * (system type, models, counts, battery) are there when the reader has them.
+ */
+export interface TicketSiteFacts extends Partial<PlantDetails> {
   client_name: string | null;
   client_phone: string | null;
   address: string | null;
@@ -45,6 +49,26 @@ export interface TicketSiteFacts {
    */
   site_completed?: boolean | null;
   plan_type?: PlanType | null;
+  /** A service-only plant's directions and notes, where the reader has them. */
+  notes?: string | null;
+}
+
+/** A ticket the picked site already has, as the ticket form lists it. */
+export interface PickedSiteTicket {
+  id: string;
+  ticket_no: string | null;
+  ticket_type: TicketType;
+  status: TicketStatus;
+  created_at: string;
+  scheduled_date: string | null;
+  service_date: string | null;
+  nature_of_complaint: string | null;
+}
+
+/** A picked site's card and its latest tickets (see `siteCard`). */
+export interface PickedSite {
+  site: TicketSiteFacts;
+  tickets: PickedSiteTicket[];
 }
 
 /** "BSS project" / "Service-only plant". */
@@ -183,13 +207,14 @@ export function keptBrand(
 /**
  * The short version for the worklist card, in the order an engineer packs for
  * a job: the system, the brands, the consumer number, and who installed it
- * when it was not BSS. ["5kW", "Waaree / Growatt", "Cons. no. 1156…",
- * "Installed by SunTech"]
+ * when it was not BSS. ["5kW Hybrid", "Waaree / Growatt", "Battery 4 × Exide 150Ah",
+ * "Cons. no. 1156…", "Installed by SunTech"]
  */
 export function siteSummary(site: TicketSiteFacts): string[] {
   const parts: string[] = [];
   const capacity = site.plant_capacity?.trim();
-  if (capacity) parts.push(capacity);
+  const system = site.system_type ? SYSTEM_TYPE_LABELS[site.system_type] : null;
+  if (capacity || system) parts.push([capacity, system].filter(Boolean).join(" "));
 
   const panel = site.panel_brand?.trim();
   const inverter = site.inverter_brand?.trim();
@@ -197,6 +222,12 @@ export function siteSummary(site: TicketSiteFacts): string[] {
   else if (panel) parts.push(`${panel} panels`);
   else if (inverter) parts.push(`${inverter} inverter`);
   else if (site.site_kind) parts.push("Brands not recorded");
+
+  if (site.has_battery) {
+    const count = site.battery_count && site.battery_count > 1 ? `${site.battery_count} × ` : "";
+    const battery = [site.battery_brand, site.battery_capacity].filter(Boolean).join(" ");
+    parts.push(battery ? `Battery ${count}${battery}` : "Battery");
+  }
 
   const consumer = site.consumer_number?.trim();
   if (consumer) parts.push(`Cons. no. ${consumer}`);

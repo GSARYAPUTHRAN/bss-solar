@@ -14,6 +14,7 @@ import type { BrandOptions } from "@/components/projects/brand-fields";
 import { PlantFields } from "@/components/service-plants/plant-fields";
 import { EngineerPicker } from "@/components/tickets/engineer-picker";
 import { SitePicker } from "@/components/tickets/site-picker";
+import { PickedSiteCard } from "@/components/tickets/picked-site-card";
 import { SERVER_UNREACHABLE_MESSAGE, TICKET_TYPE_LABELS } from "@/lib/constants";
 import { plantPrefill } from "@/lib/domain/service-plant";
 import type { ServiceEngineer } from "@/server/data/profiles.repository";
@@ -158,6 +159,8 @@ export function NewTicketForm({
           requiredMessage="Choose the client or plant this ticket is for — or record a plant BSS did not install."
         />
       </FormField>
+
+      {!recording && <PickedSiteCard site={site} today={today} />}
 
       {recording && <input type="hidden" name="new_plant" value="1" />}
       {plantSeed !== null && (
