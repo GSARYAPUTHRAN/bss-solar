@@ -93,6 +93,26 @@ describe("ReportDownloads", () => {
     expect(rows[12][0]).toBe("2026-11");
   });
 
+  it("downloads the still-to-collect CSV, named by the day it is as of", async () => {
+    render(<ReportDownloads report={REPORT} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Still to collect (CSV)" }));
+    const [name, rows] = downloadCsv.mock.calls[0];
+    expect(name).toBe("bss-to-collect-2026-11-24.csv");
+    expect(rows[0][0]).toBe("as_of");
+    // Anand Kumar's sale is in progress with ₹2,25,000 to pay.
+    expect(rows[1]).toEqual([
+      "2026-11-24",
+      "summary",
+      "Still to collect",
+      "",
+      "1",
+      "0.00",
+      "225000.00",
+      "225000.00",
+      "",
+    ]);
+  });
+
   it("builds the PDF only when asked, from the same report", async () => {
     render(<ReportDownloads report={REPORT} />);
     expect(downloadReportPdf).not.toHaveBeenCalled();

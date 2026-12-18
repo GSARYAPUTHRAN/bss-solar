@@ -163,6 +163,9 @@ export function buildReportDoc(report: MonthlyReport): jsPDF {
     y,
   );
 
+  // ---- still to collect (live, as of the day it was made) ----
+  y = toCollectTables(report, table, y);
+
   // ---- (b) collections ----
   const c = report.current.collections;
   y = table(
@@ -329,6 +332,100 @@ export function buildReportDoc(report: MonthlyReport): jsPDF {
   }
 
   return doc;
+}
+
+type TableFn = (title: string, options: UserOptions, startY: number) => number;
+
+/**
+ * What clients still owe, as of the day the PDF was made: the summary, by
+ * coordinator, and the largest commissioned balances. No phone numbers: a
+ * file gets forwarded.
+ */
+function toCollectTables(report: MonthlyReport, table: TableFn, startY: number): number {
+  const t = report.toCollect;
+  const live = report.period.soFar
+    ? ""
+    : ` (live, not as at the end of ${report.monthLabel})`;
+  const bold = (content: string) => ({ content, styles: { fontStyle: "bold" as const } });
+  const firstStage =
+    t.inProgressFirstStage.count > 0
+      ? [
+          [
+            `  of which at the first stage`,
+            String(t.inProgressFirstStage.count),
+            pdfMoney(t.inProgressFirstStage.amount),
+          ],
+        ]
+      : [];
+  let y = table(
+    `Still to collect - as of ${pdfDate(t.asOf)}${live}`,
+    {
+      head: [["", "Projects", "Amount"]],
+      body: [
+        [
+          "Commissioned / handed over - due now",
+          String(t.commissioned.count),
+          pdfMoney(t.commissioned.amount),
+        ],
+        ["In progress", String(t.inProgress.count), pdfMoney(t.inProgress.amount)],
+        ...firstStage,
+        [bold("Still to collect"), bold(String(t.total.count)), bold(pdfMoney(t.total.amount))],
+        [{ content: "Not in the total:", colSpan: 3, styles: { textColor: GREY } }],
+        [
+          "Sales awaiting approval",
+          String(t.awaitingApproval.count),
+          pdfMoney(t.awaitingApproval.amount),
+        ],
+        ["Overpaid (held above contract)", String(t.overpaid.count), pdfMoney(t.overpaid.amount)],
+      ],
+      columnStyles: rightAligned([1, 2]),
+    },
+    startY,
+  );
+
+  if (t.total.count === 0) return y;
+
+  const c = t.coordinators;
+  y = table(
+    "Still to collect by coordinator",
+    {
+      head: [["Coordinator", "Projects", "Due now", "In progress", "Total"]],
+      body: c.rows.map((r) => [
+        r.name,
+        String(r.projects),
+        pdfMoney(r.dueNow),
+        pdfMoney(r.inProgress),
+        pdfMoney(r.total),
+      ]),
+      foot: [
+        [
+          "Total",
+          String(c.totals.projects),
+          pdfMoney(c.totals.dueNow),
+          pdfMoney(c.totals.inProgress),
+          pdfMoney(c.totals.total),
+        ],
+      ],
+      columnStyles: rightAligned([1, 2, 3, 4]),
+    },
+    y,
+  );
+
+  if (t.largest.length === 0) return y;
+  return table(
+    "Largest balances on commissioned plants",
+    {
+      head: [["Client", "Coordinators", "Last payment", "Balance"]],
+      body: t.largest.map((l) => [
+        l.clientName,
+        l.coordinatorNames.join(" + ") || "No coordinator",
+        l.lastPaymentOn ? pdfDate(l.lastPaymentOn) : "None since the advance",
+        pdfMoney(l.balanceDue),
+      ]),
+      columnStyles: rightAligned([3]),
+    },
+    y,
+  );
 }
 
 /** Builds the report and triggers the browser download (bss-report-YYYY-MM.pdf). */
