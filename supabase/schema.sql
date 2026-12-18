@@ -2747,6 +2747,9 @@ grant select on ticket_site_options to authenticated;
 -- Single aggregate queries instead of loading every row to count in the app.
 -- SECURITY INVOKER: they respect the caller's RLS (a coordinator's call only
 -- ever sums their own rows).
+-- One pass over projects_list (2026-12-19): the KPIs read the view once, not
+-- five times. Same figures as before (tests/integration/
+-- dashboard-metrics-single-pass.test.ts compares it with the old body).
 create or replace function dashboard_metrics()
 returns table (
   total_work_orders bigint,
@@ -2770,26 +2773,52 @@ stable
 security invoker
 set search_path = public
 as $$
-  select
-    (select count(*) from work_orders)::bigint,
-    (select count(*) from work_orders where status = 'pending')::bigint,
-    (select count(*) from projects where not is_completed and cancellation is null)::bigint,
-    (select count(*) from projects where is_completed and cancellation is null)::bigint,
-    (select count(*) from service_tickets
-       where status in ('open', 'scheduled', 'in_progress'))::bigint,
-    coalesce(
-      (select sum(w.total_cost) from work_orders w
+  -- One pass over each source: projects_list (its ledger, team and incentive
+  -- LATERALs) is read once, not five times. The figures are the 2026-12-17
+  -- definition's (tests/integration/dashboard-metrics-single-pass.test.ts
+  -- keeps that body and compares the two as every kind of user).
+  with wo as (
+    select
+      count(*) as total,
+      count(*) filter (where w.status = 'pending') as pending,
+      sum(w.total_cost) filter (
         where w.status = 'approved'
           and not exists (
             select 1 from projects p
-            where p.work_order_id = w.id and p.cancellation is not null)), 0
-    )::numeric,
-    (select count(*) from projects_list where payment_pending)::bigint,
-    coalesce(
-      (select sum(balance_due) from projects_list where payment_pending), 0
-    )::numeric,
-    (select count(*) from projects_list
-       where feasibility_days_left between 0 and feasibility_warning_days())::bigint,
+            where p.work_order_id = w.id and p.cancellation is not null)
+      ) as pipeline
+    from work_orders w
+  ),
+  pr as (
+    select
+      count(*) filter (where not p.is_completed and p.cancellation is null) as active,
+      count(*) filter (where p.is_completed and p.cancellation is null) as commissioned,
+      count(*) filter (where p.cancellation = 'cancelled') as cancelled,
+      count(*) filter (where p.cancellation = 'refunded') as refunded
+    from projects p
+  ),
+  pl as (
+    select
+      count(*) filter (where l.payment_pending) as unpaid,
+      sum(l.balance_due) filter (where l.payment_pending) as outstanding,
+      count(*) filter (
+        where l.feasibility_days_left between 0 and feasibility_warning_days()
+      ) as expiring,
+      count(*) filter (where l.feasibility_expired) as expired,
+      count(*) filter (where l.documents_pending) as documents
+    from projects_list l
+  )
+  select
+    wo.total::bigint,
+    wo.pending::bigint,
+    pr.active::bigint,
+    pr.commissioned::bigint,
+    (select count(*) from service_tickets
+       where status in ('open', 'scheduled', 'in_progress'))::bigint,
+    coalesce(wo.pipeline, 0)::numeric,
+    pl.unpaid::bigint,
+    coalesce(pl.outstanding, 0)::numeric,
+    pl.expiring::bigint,
     -- DEPRECATED: KSEB no longer renews a feasibility, so nothing is borne.
     0.00::numeric,
     -- Every coordinator's agreed incentive not yet paid out in instalments (a
@@ -2803,10 +2832,11 @@ as $$
          join projects p on p.work_order_id = i.work_order_id
         where i.amount is not null), 0
     )::numeric,
-    (select count(*) from projects where cancellation = 'cancelled')::bigint,
-    (select count(*) from projects where cancellation = 'refunded')::bigint,
-    (select count(*) from projects_list where feasibility_expired)::bigint,
-    (select count(*) from projects_list where documents_pending)::bigint;
+    pr.cancelled::bigint,
+    pr.refunded::bigint,
+    pl.expired::bigint,
+    pl.documents::bigint
+  from wo, pr, pl;
 $$;
 
 -- Incentive totals per person (same signature). SECURITY INVOKER: a
