@@ -71,11 +71,16 @@ export function ReportDownloads({ report }: { report: MonthlyReport }) {
         <FileSpreadsheet className="mr-1.5 h-4 w-4" />
         Collections (CSV)
       </Button>
-      <Button variant="outline" className={button} onClick={() => csv("trend")}>
+      {/* The longer labels take a row each on a phone (360 px fits one). */}
+      <Button variant="outline" className={`${button} col-span-2`} onClick={() => csv("trend")}>
         <FileSpreadsheet className="mr-1.5 h-4 w-4" />
         12-month trend (CSV)
       </Button>
-      <Button variant="outline" className={button} onClick={() => csv("to-collect")}>
+      <Button
+        variant="outline"
+        className={`${button} col-span-2`}
+        onClick={() => csv("to-collect")}
+      >
         <FileSpreadsheet className="mr-1.5 h-4 w-4" />
         Still to collect (CSV)
       </Button>
