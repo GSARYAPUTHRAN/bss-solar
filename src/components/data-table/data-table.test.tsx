@@ -78,7 +78,7 @@ describe("DataTable — empty", () => {
     const user = userEvent.setup();
     renderTable();
     await user.type(screen.getByPlaceholderText("Search"), "zzz");
-    expect(screen.getByText("Nothing matches “zzz”.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing matches your search.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(screen.getByPlaceholderText("Search")).toHaveValue("");
     expect(screen.getByText("Meera Nair")).toBeInTheDocument();

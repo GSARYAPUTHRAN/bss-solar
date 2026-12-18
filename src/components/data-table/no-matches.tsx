@@ -51,8 +51,8 @@ export function NoMatches({
       description={
         search
           ? filtered
-            ? `Nothing matches “${search}” with these filters.`
-            : `Nothing matches “${search}”.`
+            ? "Nothing matches your search with these filters."
+            : "Nothing matches your search."
           : "Nothing matches these filters."
       }
       action={clear}

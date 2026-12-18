@@ -366,7 +366,7 @@ describe("WorkOrdersTable — search by consumer number and phone", () => {
     nav.search = "q=99999";
     renderTable([], { isAdmin: true, server: { total: 0, page: 1, pageSize: 10 } });
     expect(screen.getByText("No matches")).toBeInTheDocument();
-    expect(screen.getByText("Nothing matches “99999”.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing matches your search.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear search" })).toBeInTheDocument();
     expect(screen.queryByText("No work orders yet")).toBeNull();
   });
