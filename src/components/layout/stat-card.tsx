@@ -23,7 +23,9 @@ export function StatCard({
   href?: string;
 }) {
   const card = (
-    <Card className="h-full transition-shadow hover:shadow-md">
+    // min-w-0: in a grid, a long hint (one line, cut with an ellipsis) must
+    // not widen the tile, and so the page, past a phone's width.
+    <Card className="h-full min-w-0 transition-shadow hover:shadow-md">
       <CardContent className="flex items-center justify-between gap-4 p-5">
         <div className="min-w-0">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -53,7 +55,7 @@ export function StatCard({
   return (
     <IntentLink
       href={href}
-      className="block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="block min-w-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {card}
     </IntentLink>
