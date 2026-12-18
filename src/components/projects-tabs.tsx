@@ -7,6 +7,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useRememberView } from "@/components/layout/return-link";
 import { PROJECT_LIST_FILTER_KEYS } from "@/lib/domain/project-list";
 import { cn } from "@/lib/utils";
+import { navigateInPlace } from "@/lib/loading/navigation-events";
 
 /**
  * Sort/paging state that only means something to the list. The search (`?q=`)
@@ -81,7 +82,10 @@ export function ProjectsTabs({
     const qs = params.toString();
     startTransition(() => {
       showView(next);
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      // In place: the panel below dims under its own spinner; no page bar.
+      navigateInPlace(() =>
+        router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false }),
+      );
     });
   }
 

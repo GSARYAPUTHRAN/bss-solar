@@ -9,6 +9,7 @@ import {
   reportMonthOptions,
   reportPeriod,
 } from "@/lib/domain/reports";
+import { InPlaceBody, InPlaceScope } from "@/components/layout/in-place";
 import { ReportMonthPicker } from "@/components/reports/report-month-picker";
 import { ReportDownloads } from "@/components/reports/report-downloads";
 import { ReportKpis } from "@/components/reports/report-kpis";
@@ -64,39 +65,46 @@ export default async function MonthlyReportPage({
   );
   const options = reportMonthOptions(earliestOrderMonth(data.sales), today, month);
 
+  // A month picked: the figures below stay, dimmed, until the new month's are in.
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <ReportMonthPicker month={month} options={options} />
-        <ReportDownloads report={report} />
+    <InPlaceScope>
+      <div className="space-y-6">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <ReportMonthPicker month={month} options={options} />
+          <InPlaceBody>
+            <ReportDownloads report={report} />
+          </InPlaceBody>
+        </div>
+
+        <InPlaceBody className="space-y-6">
+          <p className="text-sm text-muted-foreground" data-testid="report-comparing">
+            {period.soFar ? (
+              <>
+                <span className="font-medium text-foreground">{report.monthLabel} so far</span>{" "}
+                ({period.current.label}), compared day for day with {period.previous.label} and{" "}
+                {period.lastYear.label}.
+              </>
+            ) : (
+              <>
+                <span className="font-medium text-foreground">{report.monthLabel}</span>, compared
+                with {period.previous.label} and {period.lastYear.label}.
+              </>
+            )}
+          </p>
+
+          <ReportKpis kpis={report.kpis} period={period} />
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <CollectionsSection collections={report.current.collections} period={period} />
+            <FinancialYearSection rows={report.fy} period={period} />
+          </div>
+
+          <TrendSection rows={report.trend} />
+          <CoordinatorsSection table={report.coordinators} period={period} />
+          <SnapshotSection snapshot={report.snapshot} />
+          <ReportNote />
+        </InPlaceBody>
       </div>
-
-      <p className="text-sm text-muted-foreground" data-testid="report-comparing">
-        {period.soFar ? (
-          <>
-            <span className="font-medium text-foreground">{report.monthLabel} so far</span>{" "}
-            ({period.current.label}), compared day for day with {period.previous.label} and{" "}
-            {period.lastYear.label}.
-          </>
-        ) : (
-          <>
-            <span className="font-medium text-foreground">{report.monthLabel}</span>, compared
-            with {period.previous.label} and {period.lastYear.label}.
-          </>
-        )}
-      </p>
-
-      <ReportKpis kpis={report.kpis} period={period} />
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <CollectionsSection collections={report.current.collections} period={period} />
-        <FinancialYearSection rows={report.fy} period={period} />
-      </div>
-
-      <TrendSection rows={report.trend} />
-      <CoordinatorsSection table={report.coordinators} period={period} />
-      <SnapshotSection snapshot={report.snapshot} />
-      <ReportNote />
-    </div>
+    </InPlaceScope>
   );
 }

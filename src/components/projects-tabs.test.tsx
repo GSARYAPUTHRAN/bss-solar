@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PROJECT_LIST_FILTER_KEYS } from "@/lib/domain/project-list";
+import {
+  announceNavigation,
+  onNavigationStart,
+  type NavigationStart,
+} from "@/lib/loading/navigation-events";
 import { ProjectsTabs } from "./projects-tabs";
 
 const { replace, search } = vi.hoisted(() => ({
@@ -185,6 +190,19 @@ describe("ProjectsTabs — while the other view is on its way", () => {
     expect(panel).toHaveTextContent("the board");
     expect(panel).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText("a fallback")).toBeNull();
+  });
+
+  it("switches in place: the page-level bar stays out of it", () => {
+    const starts: NavigationStart[] = [];
+    const stop = onNavigationStart((start) => starts.push(start));
+    replace.mockImplementation((url: string) => announceNavigation(url, "replace"));
+    search.current = "";
+    render(
+      <ProjectsTabs view="board" viewerId={VIEWER} board={<p>the board</p>} list={<p>the list</p>} />,
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "List" }), { button: 0 });
+    stop();
+    expect(starts).toEqual([expect.objectContaining({ url: "/projects?view=list", inPlace: true })]);
   });
 
   it("does not ask again for the view already on its way", () => {
