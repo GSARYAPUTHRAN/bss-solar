@@ -76,6 +76,7 @@ export default async function ProjectsPage({
 
       <ProjectsTabs
         view={view}
+        viewerId={profile.id}
         board={
           board && (
             <ProjectsBoard

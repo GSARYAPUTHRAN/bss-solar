@@ -62,6 +62,7 @@ import { paymentsRepository } from "@/server/data/payments.repository";
 import { formatCurrency } from "@/lib/format";
 import type { Payment, Profile, ServiceTicket } from "@/lib/types";
 import type { ProjectCoordinator, ProjectDetail } from "@/server/data/projects.repository";
+import { returnViewKey } from "@/lib/domain/return-view";
 import ProjectDetailPage from "./page";
 
 const projects = vi.mocked(projectsRepository);
@@ -325,6 +326,27 @@ describe("the office's view of a live solar project", () => {
       screen.getByLabelText("Status for KSEB Portal Registration / PM Surya Ghar"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("payments")).toHaveAttribute("data-cancellation", "");
+  });
+});
+
+describe("going back", () => {
+  afterEach(() => window.sessionStorage.clear());
+
+  it("goes back to the tracker as this person left it — board or list, filters and all", async () => {
+    window.sessionStorage.setItem(
+      returnViewKey("/projects", ADMIN.id),
+      "/projects?view=list&status=closed",
+    );
+    await renderPage(ADMIN, project());
+    expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute(
+      "href",
+      "/projects?view=list&status=closed",
+    );
+  });
+
+  it("goes to the plain tracker when it was not opened from it in this tab", async () => {
+    await renderPage(RAVI_PROFILE, project());
+    expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute("href", "/projects");
   });
 });
 

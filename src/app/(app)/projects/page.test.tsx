@@ -27,8 +27,20 @@ vi.mock("@/server/data", () => ({
   projectsRepository: { board, page, incentiveSummary },
 }));
 vi.mock("@/components/projects-tabs", () => ({
-  ProjectsTabs: ({ view, board, list }: { view: string; board: unknown; list: unknown }) => (
-    <>{(view === "list" ? list : board) as React.ReactNode}</>
+  ProjectsTabs: ({
+    view,
+    viewerId,
+    board,
+    list,
+  }: {
+    view: string;
+    viewerId: string;
+    board: unknown;
+    list: unknown;
+  }) => (
+    <div data-testid="tabs" data-viewer={viewerId}>
+      {(view === "list" ? list : board) as React.ReactNode}
+    </div>
   ),
 }));
 vi.mock("@/components/projects-board", () => ({
@@ -139,6 +151,12 @@ describe("ProjectsPage — board", () => {
     signInAs("admin");
     await renderPage({ coordinator: PRIYA });
     expect(incentiveSummary).toHaveBeenCalledWith(null);
+  });
+
+  it("tells the tabs whose view it is, for the project page's Back link", async () => {
+    signInAs("coordinator", RAHUL);
+    await renderPage();
+    expect(screen.getByTestId("tabs")).toHaveAttribute("data-viewer", RAHUL);
   });
 });
 
