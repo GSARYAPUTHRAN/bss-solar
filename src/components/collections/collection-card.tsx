@@ -37,30 +37,26 @@ export function CollectionCard({ row, today }: { row: CollectionRow; today: stri
 
   return (
     <article
-      className="space-y-3 rounded-xl border bg-card p-4 shadow-xs"
+      className="min-w-0 space-y-3 rounded-xl border bg-card p-4 shadow-xs"
       data-testid="collection-card"
       aria-label={row.clientName}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-1">
           <IntentLink
             href={`/projects/${row.projectId}`}
-            className="inline-flex min-h-11 items-center text-base font-semibold text-primary underline-offset-4 hover:underline md:min-h-0"
+            className="inline-flex min-h-11 items-center text-base font-semibold break-words text-primary underline-offset-4 hover:underline md:min-h-0"
           >
             {row.clientName}
           </IntentLink>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs break-words text-muted-foreground">
             {row.coordinatorNames.join(" + ") || "No coordinator"}
             {row.plan ? ` · ${row.plan}` : ""}
-          </p>
-        </div>
-        <div className="shrink-0 text-right">
-          <p className="text-lg font-bold tabular-nums" data-testid="collection-balance">
-            {formatCurrency(row.balance)}
           </p>
           <Badge
             variant="outline"
             className={cn(
+              "h-auto max-w-full whitespace-normal",
               row.dueNow
                 ? "border-red-300 text-red-700 dark:text-red-300"
                 : "border-amber-300 text-amber-800 dark:text-amber-200",
@@ -69,6 +65,9 @@ export function CollectionCard({ row, today }: { row: CollectionRow; today: stri
             {row.dueNow ? "Due now" : row.stageLabel}
           </Badge>
         </div>
+        <p className="shrink-0 text-right text-lg font-bold tabular-nums" data-testid="collection-balance">
+          {formatCurrency(row.balance)}
+        </p>
       </div>
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
