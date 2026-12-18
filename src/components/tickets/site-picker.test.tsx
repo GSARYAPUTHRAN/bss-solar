@@ -137,6 +137,16 @@ describe("SitePicker", () => {
     renderPicker({ truncated: true });
     await user.click(trigger());
     expect(screen.getByText(/Only the first 2 by name are listed/)).toBeInTheDocument();
+    // Never "open their project": a supervisor cannot.
+    expect(screen.getByText(/their plant's page under Service-only plants/)).toBeInTheDocument();
+  });
+
+  it("speaks only for the sites listed when a search finds none on a list that stopped short", () => {
+    renderPicker({ truncated: true, initialQuery: "Vijayan", onRecordPlant: vi.fn() });
+    expect(screen.queryByText(/on the list matches/)).toBeNull();
+    expect(
+      screen.getByText(/None of the first 2 listed matches “Vijayan” — the list stops there/),
+    ).toBeInTheDocument();
   });
 
   it("draws the first rows only, and says to type more", async () => {
@@ -178,7 +188,7 @@ describe("SitePicker", () => {
     renderPicker({ initialQuery: "Thomas", onRecordPlant });
     expect(screen.getByText("No client or plant on the list matches “Thomas”.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /plant not installed by bss — record it/i }));
-    expect(onRecordPlant).toHaveBeenCalledOnce();
+    expect(onRecordPlant).toHaveBeenCalledExactlyOnceWith("Thomas");
   });
 
   it("ends the list with recording a plant, for the service desk only", async () => {
@@ -191,10 +201,12 @@ describe("SitePicker", () => {
 
     renderPicker({ onRecordPlant });
     await user.click(trigger());
+    await user.type(screen.getByRole("searchbox", { name: "Search clients and plants" }), " 1145 4590 24941 ");
     const record = screen.getByRole("button", { name: /plant not installed by bss — record it/i });
     expect(record).toHaveClass("min-h-11");
     await user.click(record);
-    expect(onRecordPlant).toHaveBeenCalledOnce();
+    // What was being searched for goes with it, so it is not typed twice.
+    expect(onRecordPlant).toHaveBeenCalledExactlyOnceWith("1145 4590 24941");
   });
 
   it("while a plant is being recorded, posts no site and says where its details are", () => {

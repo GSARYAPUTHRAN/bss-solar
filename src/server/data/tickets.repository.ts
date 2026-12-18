@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { readAllPages } from "./read-all";
 import type { Database } from "@/lib/supabase/database.types";
 import { brandFilterPattern, UNRECORDED_BRAND_FILTER } from "@/lib/domain/equipment";
 import {
@@ -9,6 +10,7 @@ import {
   type PageResult,
 } from "@/lib/pagination";
 import { ENGINEER_TICKET_SEARCH, TICKET_SEARCH, searchFilter } from "@/lib/search";
+import { holdsConsumerKey } from "@/lib/domain/service-plant";
 import {
   UNASSIGNED_ENGINEER_FILTER,
   isTicketStatus,
@@ -29,6 +31,7 @@ import type {
   TicketSiteKind,
   TicketStatus,
   TicketType,
+  UserRole,
 } from "@/lib/types";
 
 // The jsonb reading columns are typed as `Json` by the generated schema; the
@@ -77,10 +80,14 @@ const LIST_COLUMNS_WITHOUT_CHARGES = [
 
 /** What a ticket's detail page reads from the list view (see `byId`). */
 const SITE_COLUMNS =
-  "project_id, assigned_to, client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, assignee_name, created_by_name, service_plant_id, site_kind, plan_type, installer, commissioned_on, location_url";
+  "project_id, assigned_to, client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, assignee_name, created_by_name, service_plant_id, site_kind, plan_type, installer, commissioned_on, location_url, site_completed";
 
-/** PostgREST answers at most this many rows per request (`max_rows`). */
-export const SITE_OPTIONS_LIMIT = 1000;
+/**
+ * The most sites the ticket form's picker is given — read page by page past
+ * PostgREST's 1000 rows a request, and far past today's ~1,200 projects and
+ * plants — so a list that grows without bound cannot swamp a phone.
+ */
+export const SITE_OPTIONS_LIMIT = 5000;
 
 /** What the ticket form's site picker reads of each site (`ticket_site_options`). */
 const SITE_OPTION_COLUMNS =
@@ -203,6 +210,7 @@ export function withSite(ticket: ServiceTicket, site: SiteRow | null): ServiceTi
           installer: site.installer ?? null,
           commissioned_on: site.commissioned_on ?? null,
           location_url: site.location_url ?? null,
+          site_completed: site.site_completed ?? null,
         }
       : null,
   };
@@ -431,6 +439,25 @@ export const ticketsRepository = {
     return withSite(ticket as unknown as ServiceTicket, (site as SiteRow | null) ?? null);
   },
 
+  /**
+   * Another role the signed-in person holds in which they would see this
+   * ticket (`ticket_switch_role()`): the engineer's for their own job, else
+   * the supervisor's, else the coordinator's for one of their clients. A
+   * ticket link — notifications go to every role a person holds — opened in
+   * a role that cannot see the ticket is offered as a switch to it. Null when
+   * no other held role would (or it is gone); a failed read is logged and
+   * reads as null, so the page falls back to not found.
+   */
+  async switchRoleFor(id: string): Promise<UserRole | null> {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("ticket_switch_role", { p_ticket_id: id });
+    if (error) {
+      console.error("[tickets] could not check the other roles for a ticket:", error.message);
+      return null;
+    }
+    return (data as UserRole | null) ?? null;
+  },
+
   /** Status, assignee, client and project of a ticket, as the caller may see them. */
   async summary(id: string): Promise<TicketSummary | null> {
     const supabase = await createClient();
@@ -530,20 +557,25 @@ export const ticketsRepository = {
    * The sites a ticket may be raised for, as the ticket form's picker lists
    * them (`ticket_site_options`, by client name): every BSS project and
    * service-only plant for the office and supervisors, a coordinator's own
-   * projects (shared sales included). PostgREST answers at most
-   * {@link SITE_OPTIONS_LIMIT} rows: `truncated` says the list was cut there.
+   * projects (shared sales included). Every one of them — page by page, as
+   * PostgREST answers at most 1000 rows a request — up to
+   * {@link SITE_OPTIONS_LIMIT}: `truncated` says the list stopped there. The
+   * picker searches what it is given, so a client last by name must be in it.
    * A failed read throws.
    */
   async siteOptions(): Promise<{ sites: SiteOption[]; truncated: boolean }> {
     const supabase = await createClient();
-    const { data, error } = await supabase
-      .from("ticket_site_options")
-      .select(SITE_OPTION_COLUMNS)
-      .order("client_name", { ascending: true })
-      .order("id", { ascending: true })
-      .limit(SITE_OPTIONS_LIMIT);
-    if (error) throw new Error(`Could not load the clients and plants: ${error.message}`);
-    const rows = (data ?? []) as SiteOptionRow[];
+    const rows = await readAllPages<SiteOptionRow>(
+      (from, to) =>
+        supabase
+          .from("ticket_site_options")
+          .select(SITE_OPTION_COLUMNS)
+          .order("client_name", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to),
+      (message) => new Error(`Could not load the clients and plants: ${message}`),
+      SITE_OPTIONS_LIMIT,
+    );
     return {
       sites: rows.map(toSiteOption).filter((site): site is SiteOption => site !== null),
       truncated: rows.length >= SITE_OPTIONS_LIMIT,
@@ -566,20 +598,25 @@ export const ticketsRepository = {
   },
 
   /**
-   * The sites with this consumer number, as compared (`consumer_key`): what a
-   * new or edited service-only plant is checked against — the view, because a
-   * supervisor cannot read the sales. A failed read throws.
+   * The sites with this consumer number, as compared (`consumer_key`) — among
+   * the numbers of their field, which for an imported sale may hold two or
+   * trail a sheet's commas ("…941,,,,,"): what a new or edited service-only
+   * plant is checked against, as guard_service_plant() checks it. The view,
+   * because a supervisor cannot read the sales; the key is looked for inside
+   * the field's key, then each number of the field is compared. A failed read
+   * throws.
    */
   async sitesWithConsumerKey(key: string): Promise<SiteOption[]> {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("ticket_site_options")
       .select(SITE_OPTION_COLUMNS)
-      .eq("consumer_key", key)
+      .like("consumer_key", `%${key}%`)
       .order("kind", { ascending: true })
       .order("id", { ascending: true });
     if (error) throw new Error(`Could not check the consumer number: ${error.message}`);
     return ((data ?? []) as SiteOptionRow[])
+      .filter((row) => holdsConsumerKey(row.consumer_number, key))
       .map(toSiteOption)
       .filter((site): site is SiteOption => site !== null);
   },

@@ -39,6 +39,12 @@ function defaultTypeFor(plant: boolean): TicketType {
  * would wipe a new plant's details when the server refuses something. If the
  * plant was recorded but the ticket was not, the plant comes back picked, so
  * trying again cannot record it twice.
+ *
+ * "Record it" starts the plant's fields from what was being searched for in
+ * the picker (else `initialQuery`), so a number typed there is not typed
+ * twice. Going back to the list only hides the fields — disabled, so nothing
+ * of them posts — and recording again shows what was typed; a new search
+ * starts them afresh.
  */
 export function NewTicketForm({
   sites,
@@ -66,6 +72,8 @@ export function NewTicketForm({
   const [recorded, setRecorded] = useState<SiteOption[]>([]);
   const [site, setSite] = useState<SiteOption | null>(initialSite);
   const [recording, setRecording] = useState(false);
+  /** What the plant's fields were started from; null until "record it" is first chosen. */
+  const [plantSeed, setPlantSeed] = useState<string | null>(null);
   const [type, setType] = useState<TicketType>(
     defaultTypeFor(initialSite?.kind === "service_plant"),
   );
@@ -85,6 +93,7 @@ export function NewTicketForm({
       if (plant) {
         setRecorded((list) => [...list, plant]);
         setRecording(false);
+        setPlantSeed(null);
         setSite(plant);
       }
       return result;
@@ -102,10 +111,13 @@ export function NewTicketForm({
     follow(next.kind === "service_plant");
   }
 
-  function record() {
+  function record(query: string) {
     setRecording(true);
     setSite(null);
     follow(true);
+    setPlantSeed((seed) =>
+      seed === null ? query || initialQuery : query && query !== seed ? query : seed,
+    );
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -147,10 +159,15 @@ export function NewTicketForm({
         />
       </FormField>
 
-      {recording && (
-        <fieldset className="min-w-0 space-y-4 rounded-lg border p-4">
+      {recording && <input type="hidden" name="new_plant" value="1" />}
+      {plantSeed !== null && (
+        <fieldset
+          key={plantSeed}
+          hidden={!recording}
+          disabled={!recording}
+          className="min-w-0 space-y-4 rounded-lg border p-4"
+        >
           <legend className="px-1 text-sm font-semibold">Plant not installed by BSS</legend>
-          <input type="hidden" name="new_plant" value="1" />
           <p className="text-sm text-muted-foreground">
             It is recorded with the ticket and listed under Projects → Service-only plants, so the
             next call finds it.{" "}
@@ -163,7 +180,7 @@ export function NewTicketForm({
             </button>
           </p>
           <PlantFields
-            defaults={plantPrefill(initialQuery)}
+            defaults={plantPrefill(plantSeed)}
             suggestions={suggestions}
             sites={allSites}
             onPickSite={pick}

@@ -42,6 +42,28 @@ describe("readAllPages", () => {
     expect(page).toHaveBeenCalledTimes(3);
   });
 
+  it("stops at `max` rows for a read meant for the screen, asking for no page beyond", async () => {
+    const page = table(3500);
+    const rows = await readAllPages<{ id: number }>(page, failed, 2 * ROWS_PER_PAGE);
+    expect(rows).toHaveLength(2 * ROWS_PER_PAGE);
+    expect(page.mock.calls).toEqual([
+      [0, 999],
+      [1000, 1999],
+    ]);
+    // A table under the cap is read whole, as without one.
+    expect(await readAllPages(table(1500), failed, 2 * ROWS_PER_PAGE)).toHaveLength(1500);
+  });
+
+  it("asks the last page for only the rows left under a `max` that is not a whole page", async () => {
+    const page = table(3500);
+    const rows = await readAllPages<{ id: number }>(page, failed, 1250);
+    expect(rows).toHaveLength(1250);
+    expect(page.mock.calls).toEqual([
+      [0, 999],
+      [1000, 1249],
+    ]);
+  });
+
   it("reads a null page as no rows", async () => {
     expect(await readAllPages(async () => ({ data: null, error: null }), failed)).toEqual([]);
   });

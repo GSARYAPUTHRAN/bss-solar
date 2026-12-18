@@ -1,4 +1,3 @@
-import { normaliseConsumerNumber } from "@/lib/domain/duplicate-sales";
 import { sanitizeSearch } from "@/lib/pagination";
 import type {
   EngineerTicketRow,
@@ -15,8 +14,9 @@ import type {
  * A search always matches the list's text columns as typed (client, phone,
  * consumer no., ticket no., address…). When it has at least
  * {@link MIN_SEARCH_DIGITS} digits it is a number search too: its digits are
- * looked for in the consumer number as it is compared (`consumer_key`) and in
- * every digit of the phone field (`client_phone_digits`), so spaces, dashes and
+ * looked for among every digit of the consumer number field
+ * (`consumer_digits`) and of the phone field (`client_phone_digits`), so
+ * spaces, dashes, a sheet's commas ("1,145,459,024,941"), a stray en dash and
  * a +91 or trunk 0 no longer get in the way.
  *
  * Each list has ONE spec (below): the repository builds its PostgREST `.or()`
@@ -30,10 +30,11 @@ export const MIN_SEARCH_DIGITS = 4;
 
 /**
  * The search keys every searchable view carries under these names
- * (migration 20261218120200): `consumer_key(consumer_number)` and
- * `digits_only(client_phone)`.
+ * (migration 20261218120200): `digits_only(consumer_number)` and
+ * `digits_only(client_phone)`. (The views' `consumer_key` is the number as
+ * compared for equality — one plant per number — not what a search reads.)
  */
-export const CONSUMER_KEY_COLUMN = "consumer_key";
+export const CONSUMER_DIGITS_COLUMN = "consumer_digits";
 export const PHONE_DIGITS_COLUMN = "client_phone_digits";
 
 /** Every digit of a field run together, or null — the twin of SQL `digits_only()`. */
@@ -58,7 +59,7 @@ export function phoneNeedle(digits: string): string {
   return needle;
 }
 
-/** What a number search looks for in the consumer-number key and in the phone digits. */
+/** What a number search looks for in the consumer number's digits and in the phone's. */
 export interface SearchNumbers {
   consumer: string;
   phone: string;
@@ -81,7 +82,7 @@ type Column<Row> = keyof Row & string;
 export interface SearchSpec<Row> {
   /** Matched as typed, ignoring case (ilike / includes). */
   text: readonly Column<Row>[];
-  /** The consumer-number column: a number search also matches its key. */
+  /** The consumer-number column: a number search also matches its digits. */
   consumer?: Column<Row>;
   /** The phone column: a number search also matches its digits. */
   phone?: Column<Row>;
@@ -106,7 +107,7 @@ export function searchFilter<Row>(q: string, spec: SearchSpec<Row>): string | nu
   const numbers = searchNumbers(needle);
   if (numbers) {
     // Digits only: nothing in them needs escaping.
-    if (spec.consumer) parts.push(`${CONSUMER_KEY_COLUMN}.like.%${numbers.consumer}%`);
+    if (spec.consumer) parts.push(`${CONSUMER_DIGITS_COLUMN}.like.%${numbers.consumer}%`);
     if (spec.phone) parts.push(`${PHONE_DIGITS_COLUMN}.like.%${numbers.phone}%`);
   }
   return parts.join(",");
@@ -119,23 +120,36 @@ function textOf(value: unknown): string | null {
 }
 
 /**
+ * How ILIKE reads a needle: "_" is any one character (the other wildcards are
+ * taken out by `sanitizeSearch`), so "A_B" finds "AxB" on the server — and here.
+ */
+function ilikeTest(needle: string): (text: string) => boolean {
+  if (!needle.includes("_")) return (text) => text.includes(needle);
+  const pattern = needle
+    .split("_")
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".");
+  const re = new RegExp(pattern, "s");
+  return (text) => re.test(text);
+}
+
+/**
  * Whether a row matches a search, as {@link searchFilter} does on the server:
  * the keys come from the row's own consumer number and phone, so a row needs
- * no key columns.
+ * no key columns, and "_" is ILIKE's any-one-character there too.
  */
 export function matchesSearch<Row>(row: Row, q: string, spec: SearchSpec<Row>): boolean {
   const needle = sanitizeSearch(q).toLowerCase();
   if (!needle) return true;
-  const hit = spec.text.some((column) =>
-    (textOf(row[column]) ?? "").toLowerCase().includes(needle),
-  );
+  const matches = ilikeTest(needle);
+  const hit = spec.text.some((column) => matches((textOf(row[column]) ?? "").toLowerCase()));
   if (hit) return true;
 
   const numbers = searchNumbers(needle);
   if (!numbers) return false;
   if (spec.consumer) {
-    const key = normaliseConsumerNumber(textOf(row[spec.consumer]));
-    if (key?.includes(numbers.consumer)) return true;
+    const digits = digitsOnly(textOf(row[spec.consumer]));
+    if (digits?.includes(numbers.consumer)) return true;
   }
   if (spec.phone) {
     const digits = digitsOnly(textOf(row[spec.phone]));

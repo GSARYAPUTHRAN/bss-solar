@@ -42,9 +42,10 @@ export const SITE_RENDER_LIMIT = 50;
  *
  * `onRecordPlant` (the service desk) ends the list with "Plant not installed by
  * BSS — record it": the form then shows the plant's own fields (`recording`),
- * and nothing is posted from here. `truncated` says the list stopped at the
- * most PostgREST answers. `initialQuery` (?q=) starts the search with what was
- * searched for elsewhere.
+ * and nothing is posted from here; it is handed what was being searched for,
+ * so a number typed here need not be typed again. `truncated` says the list
+ * stopped at the most a phone is given (ticketsRepository.siteOptions).
+ * `initialQuery` (?q=) starts the search with what was searched for elsewhere.
  *
  * Controlled with `value` + `onChange`, or left to itself with `defaultValue`.
  */
@@ -73,7 +74,7 @@ export function SitePicker({
   onChange?: (site: SiteOption) => void;
   truncated?: boolean;
   initialQuery?: string;
-  onRecordPlant?: () => void;
+  onRecordPlant?: (query: string) => void;
   recording?: boolean;
   required?: boolean;
   requiredMessage?: string;
@@ -104,7 +105,7 @@ export function SitePicker({
   function record() {
     setMissing(false);
     setOpen(false);
-    onRecordPlant?.();
+    onRecordPlant?.(query.trim());
   }
 
   const shownLabel = recording
@@ -216,6 +217,7 @@ export function SitePicker({
           q={searched}
           matches={searchedMatches}
           noun={noun}
+          listed={truncated ? sites.length : null}
           onOpen={() => setOpen(true)}
           onRecordPlant={onRecordPlant ? record : undefined}
         />
@@ -257,17 +259,23 @@ function PickedSite({ site, detailsId }: { site: SiteOption; detailsId: string }
   );
 }
 
-/** Under an empty picker that arrived with a search (?q=): how many match, or none. */
+/**
+ * Under an empty picker that arrived with a search (?q=): how many match, or
+ * none. `listed` is how many sites a list that stopped short holds — then
+ * "none" only speaks for those.
+ */
 function SearchedHint({
   q,
   matches,
   noun,
+  listed,
   onOpen,
   onRecordPlant,
 }: {
   q: string;
   matches: number;
   noun: string;
+  listed: number | null;
   onOpen: () => void;
   onRecordPlant?: () => void;
 }): ReactNode {
@@ -288,7 +296,9 @@ function SearchedHint({
   return (
     <div className="space-y-1 text-sm text-muted-foreground">
       <p>
-        No {noun} on the list matches “{q}”.
+        {listed === null
+          ? `No ${noun} on the list matches “${q}”.`
+          : `None of the first ${listed.toLocaleString("en-IN")} listed matches “${q}” — the list stops there, so check the client's plant or project before recording a new plant.`}
       </p>
       {onRecordPlant && (
         <Button
@@ -438,7 +448,8 @@ function SiteList({
       {truncated && (
         <p className="px-1 text-xs text-muted-foreground">
           Only the first {sites.length.toLocaleString("en-IN")} by name are listed. For one not
-          here, open their project or plant and raise the ticket from there.
+          here, raise the ticket from their plant&apos;s page under Service-only plants, or ask
+          the office to raise it from their project.
         </p>
       )}
       {onRecordPlant && (

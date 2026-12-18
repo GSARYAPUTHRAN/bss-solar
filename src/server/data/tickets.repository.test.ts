@@ -162,7 +162,7 @@ describe("toSiteOption", () => {
 });
 
 describe("ticketsRepository.siteOptions", () => {
-  it("lists the caller's sites by client name, up to the most PostgREST answers", async () => {
+  it("lists every site the caller may raise a ticket for, by client name, a page at a time", async () => {
     result = { data: [SITE_ROW, { ...SITE_ROW, id: null }], error: null };
     expect(await ticketsRepository.siteOptions()).toEqual({
       sites: [SITE_ROW],
@@ -177,18 +177,42 @@ describe("ticketsRepository.siteOptions", () => {
     expect(recorded.slice(1)).toEqual([
       ["order", "client_name", { ascending: true }],
       ["order", "id", { ascending: true }],
-      ["limit", SITE_OPTIONS_LIMIT],
+      ["range", 0, 999],
     ]);
   });
 
-  it("says when the list was cut at the limit", async () => {
+  it("reads on past PostgREST's 1000 rows a request: the client last by name is listed too", async () => {
+    // ~1,150 projects in production: the second page holds the clients last by name.
+    const pages = [
+      Array.from({ length: 1000 }, (_, i) => ({ ...SITE_ROW, id: `sp${i}` })),
+      Array.from({ length: 150 }, (_, i) => ({ ...SITE_ROW, id: `sp${1000 + i}`, client_name: "Vijayan" })),
+    ];
+    let call = 0;
     result = {
-      data: Array.from({ length: SITE_OPTIONS_LIMIT }, (_, i) => ({ ...SITE_ROW, id: `sp${i}` })),
+      get data() {
+        return pages[call++] ?? [];
+      },
+      error: null,
+    } as unknown as typeof result;
+    const { sites, truncated } = await ticketsRepository.siteOptions();
+    expect(sites).toHaveLength(1150);
+    expect(sites.at(-1)?.client_name).toBe("Vijayan");
+    expect(truncated).toBe(false);
+    expect(recorded.filter(([name]) => name === "range")).toEqual([
+      ["range", 0, 999],
+      ["range", 1000, 1999],
+    ]);
+  });
+
+  it("says when the list stopped at the most a phone is given", async () => {
+    result = {
+      data: Array.from({ length: 1000 }, (_, i) => ({ ...SITE_ROW, id: `sp${i}` })),
       error: null,
     };
     const { sites, truncated } = await ticketsRepository.siteOptions();
     expect(sites).toHaveLength(SITE_OPTIONS_LIMIT);
     expect(truncated).toBe(true);
+    expect(recorded.filter(([name]) => name === "range")).toHaveLength(SITE_OPTIONS_LIMIT / 1000);
   });
 
   it("throws on a failed read rather than offer an empty list", async () => {
@@ -222,7 +246,28 @@ describe("ticketsRepository.sitesWithConsumerKey", () => {
   it("finds the sites with a consumer number as compared", async () => {
     result = { data: [SITE_ROW], error: null };
     expect(await ticketsRepository.sitesWithConsumerKey("1145678901234")).toEqual([SITE_ROW]);
-    expect(recorded[1]).toEqual(["eq", "consumer_key", "1145678901234"]);
+    expect(recorded[1]).toEqual(["like", "consumer_key", "%1145678901234%"]);
+  });
+
+  it("finds a sale whose field holds the number among others, or trails a sheet's commas", async () => {
+    const sale = (consumer_number: string, id: string) => ({
+      ...SITE_ROW,
+      kind: "project",
+      id,
+      consumer_number,
+    });
+    result = {
+      data: [
+        sale("1145459024941,,,,,", "p1"),
+        sale("1145459024940, 1145459024941", "p2"),
+        // The key inside a longer number is not that number.
+        sale("91145459024941", "p3"),
+        sale("1145459024941-2", "p4"),
+      ],
+      error: null,
+    };
+    const found = await ticketsRepository.sitesWithConsumerKey("1145459024941");
+    expect(found.map((site) => site.id)).toEqual(["p1", "p2"]);
   });
 
   it("throws on a failed read", async () => {
@@ -292,7 +337,7 @@ describe("ticketsRepository.page — search", () => {
 
   it("finds a caller by a consumer number or phone typed any which way", async () => {
     await ticketsRepository.page({ ...PARAMS, q: "11456 7890-1234" });
-    expect(searchedWith()).toContain("consumer_key.like.%1145678901234%");
+    expect(searchedWith()).toContain("consumer_digits.like.%1145678901234%");
     recorded = [];
     await ticketsRepository.page({ ...PARAMS, q: "+91 98470 11111" });
     expect(searchedWith()).toContain("client_phone_digits.like.%9847011111%");
@@ -330,7 +375,7 @@ describe("ticketsRepository.pageForEngineer — search", () => {
       "client_phone.ilike.%1156 30-4/012.5%",
       "address.ilike.%1156 30-4/012.5%",
       "consumer_number.ilike.%1156 30-4/012.5%",
-      "consumer_key.like.%11563040125%",
+      "consumer_digits.like.%11563040125%",
       "client_phone_digits.like.%11563040125%",
     ]);
     // The scope still applies.
@@ -363,6 +408,7 @@ describe("ticketsRepository — the ticket's site, for the site card", () => {
     installer: "SunTech Installers",
     commissioned_on: "2023-05-01",
     location_url: "https://maps.app.goo.gl/x1",
+    site_completed: true,
   };
 
   it("byId reads the site's kind, installer, start date and map pin from the list view", async () => {
@@ -378,6 +424,7 @@ describe("ticketsRepository — the ticket's site, for the site card", () => {
         "installer",
         "commissioned_on",
         "location_url",
+        "site_completed",
         "panel_brand",
         "inverter_brand",
       ]),
@@ -396,6 +443,7 @@ describe("ticketsRepository — the ticket's site, for the site card", () => {
       commissioned_on: "2023-05-01",
       location_url: "https://maps.app.goo.gl/x1",
       plan_type: null,
+      site_completed: true,
     });
     // A plant's ticket has no project to read a work order from.
     expect(ticket.project).toBeNull();

@@ -122,6 +122,32 @@ describe("NewTicketForm", () => {
     expect(document.querySelector('input[name="new_plant"]')).toBeNull();
   });
 
+  it("starts the plant from the number typed into the picker's search", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.click(sitePicker());
+    await user.type(screen.getByRole("searchbox", { name: "Search clients and plants" }), "1145 4590 24941");
+    expect(screen.getByText("No client or plant matches “1145 4590 24941”.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /record it/i }));
+    expect(screen.getByRole("textbox", { name: /kseb consumer number/i })).toHaveValue("1145 4590 24941");
+  });
+
+  it("keeps what was typed for the plant when the desk looks at the list and comes back", async () => {
+    const user = userEvent.setup();
+    renderForm({ initialQuery: "98470 11223" });
+    await user.click(screen.getByRole("button", { name: /plant not installed by bss — record it/i }));
+    await user.type(screen.getByRole("textbox", { name: /client name/i }), "Mohammed Rafi");
+    await user.click(screen.getByRole("button", { name: "Pick a client on the list instead" }));
+    // Hidden and disabled meanwhile: nothing of the plant would be posted.
+    const name = document.querySelector('input[name="client_name"]') as HTMLInputElement;
+    expect(name).toBeDisabled();
+    await user.click(sitePicker());
+    await user.click(screen.getByRole("button", { name: /record it/i }));
+    expect(screen.getByRole("textbox", { name: /client name/i })).toHaveValue("Mohammed Rafi");
+    expect(screen.getByRole("textbox", { name: /^phone/i })).toHaveValue("98470 11223");
+    expect(screen.getByRole("textbox", { name: /client name/i })).toBeEnabled();
+  });
+
   it("flags a consumer number already on record and offers to pick that site", async () => {
     const user = userEvent.setup();
     renderForm();

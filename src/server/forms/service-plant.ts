@@ -1,6 +1,9 @@
 import { str } from "@/server/form";
 import { isIsoDate } from "@/lib/domain/dates";
-import { normaliseConsumerNumber } from "@/lib/domain/duplicate-sales";
+import {
+  CONSUMER_NUMBER_SEPARATORS,
+  normaliseConsumerNumber,
+} from "@/lib/domain/duplicate-sales";
 import { parsePlantEquipment, type EquipmentKind } from "@/lib/domain/equipment";
 import {
   INSTALLER_BSS,
@@ -36,6 +39,8 @@ export const PLANT_INSTALLER_REQUIRED =
   "Enter who installed the plant, or choose Not known.";
 export const PLANT_INSTALLED_ON_INVALID = "Enter the day the plant was installed as a date.";
 export const PLANT_INSTALLED_ON_FUTURE = "The installation date cannot be in the future.";
+export const PLANT_ONE_CONSUMER_NUMBER =
+  "Enter one consumer number — a plant is one KSEB connection. Record a second connection as a plant of its own.";
 
 const LABELS: Record<keyof typeof PLANT_LIMITS, string> = {
   client_name: "The client's name",
@@ -62,12 +67,25 @@ function tooLong(field: keyof typeof PLANT_LIMITS, value: string | null): string
 }
 
 /**
+ * The consumer number as typed, without separators at its ends (a pasted
+ * "1145459024941," or ",1145459024941"); null when nothing is left.
+ */
+function consumerNumberOf(value: FormDataEntryValue | null): string | null {
+  const ends = new RegExp(
+    `^(?:\\s|${CONSUMER_NUMBER_SEPARATORS.source})+|(?:\\s|${CONSUMER_NUMBER_SEPARATORS.source})+$`,
+    "g",
+  );
+  return line(String(value ?? "").replace(ends, ""));
+}
+
+/**
  * A service-only plant from its form (the ticket form's "Plant not installed
  * by BSS" fields, or the plant's own form), tidied and checked as the database
- * will: a client name, a consumer number or a phone, an https map link, the
- * lengths, a known installer choice and an installation day not in the
- * future. The brands take the spelling already on record (`known`). A
- * consumer number that is only a placeholder ("NA", "0") is not stored.
+ * will: a client name, a consumer number or a phone, one consumer number at
+ * most (no list: the database refuses one), an https map link, the lengths, a
+ * known installer choice and an installation day not in the future. The
+ * brands take the spelling already on record (`known`). A consumer number
+ * that is only a placeholder ("NA", "0") is not stored.
  */
 export function parseServicePlant(
   formData: FormData,
@@ -76,8 +94,11 @@ export function parseServicePlant(
   const clientName = line(formData.get("client_name"));
   if (!clientName) return fail(PLANT_NAME_REQUIRED);
 
-  const typedConsumer = line(formData.get("consumer_number"));
+  const typedConsumer = consumerNumberOf(formData.get("consumer_number"));
   const consumerNumber = normaliseConsumerNumber(typedConsumer) ? typedConsumer : null;
+  if (consumerNumber !== null && CONSUMER_NUMBER_SEPARATORS.test(consumerNumber)) {
+    return fail(PLANT_ONE_CONSUMER_NUMBER);
+  }
   const clientPhone = str(formData.get("client_phone"));
 
   const plant = {

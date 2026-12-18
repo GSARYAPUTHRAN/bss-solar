@@ -5,6 +5,7 @@ import {
   PLANT_INSTALLER_REQUIRED,
   PLANT_MAP_LINK,
   PLANT_NAME_REQUIRED,
+  PLANT_ONE_CONSUMER_NUMBER,
   PLANT_UNREACHABLE,
   parseServicePlant,
 } from "./service-plant";
@@ -95,6 +96,16 @@ describe("parseServicePlant", () => {
     });
     expect(parse({ client_phone: "call the son" })).toEqual({ ok: false, error: PLANT_UNREACHABLE });
     expect(parse({ client_phone: "", consumer_number: "1145678901234" }).ok).toBe(true);
+  });
+
+  it("takes one consumer number: a pasted comma is dropped, a list refused", () => {
+    const tidied = parse({ consumer_number: " 1145459024941,,, " });
+    expect(tidied.ok && tidied.data.consumer_number).toBe("1145459024941");
+    const led = parse({ consumer_number: ";1145459024941" });
+    expect(led.ok && led.data.consumer_number).toBe("1145459024941");
+    for (const list of ["1145459024941, 1145459024942", "1145459024941;1145459024942", "1145459024941 & 1145459024942"]) {
+      expect(parse({ consumer_number: list }), list).toEqual({ ok: false, error: PLANT_ONE_CONSUMER_NUMBER });
+    }
   });
 
   it("drops a placeholder consumer number when a phone is there", () => {

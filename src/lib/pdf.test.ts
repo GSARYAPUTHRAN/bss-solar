@@ -97,6 +97,7 @@ function site(overrides: Partial<TicketSite> = {}): TicketSite {
     installer: "SunTech Installers",
     commissioned_on: null,
     location_url: null,
+    site_completed: true,
     ...overrides,
   };
 }

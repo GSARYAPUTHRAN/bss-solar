@@ -14,6 +14,7 @@ import {
   servicePlantPath,
   siteDetails,
   siteForQuery,
+  holdsConsumerKey,
   siteLabel,
   sitesMatching,
   sitesOnRecord,
@@ -175,6 +176,18 @@ describe("sitesOnRecord — before a second record of one customer is made", () 
     expect(sitesOnRecord(SITES, { consumer: "NA" }).consumer).toBeNull();
   });
 
+  it("finds a sale whose imported field holds the number among others or trails commas", () => {
+    const padded = site({ id: "p2", consumer_number: "1145459024941,,,,," });
+    const pair = site({ id: "p3", consumer_number: "1145459024940, 1145459024942" });
+    expect(sitesOnRecord([padded, pair], { consumer: "1145 4590 24941" }).consumer).toBe(padded);
+    expect(sitesOnRecord([padded, pair], { consumer: "1145459024942" }).consumer).toBe(pair);
+    // Inside a longer number is not the number.
+    expect(
+      sitesOnRecord([site({ consumer_number: "91145459024941" })], { consumer: "1145459024941" })
+        .consumer,
+    ).toBeNull();
+  });
+
   it("lets a cancelled or refunded sale's number go to a plant", () => {
     expect(
       sitesOnRecord([site({ cancellation: "cancelled" })], { consumer: "1145600012345" }).consumer,
@@ -203,5 +216,14 @@ describe("consumerNumberClash", () => {
     expect(consumerNumberClash(BABU)).toBe(
       "Babu Raj is already recorded with this consumer number — pick that plant instead.",
     );
+  });
+});
+
+describe("holdsConsumerKey", () => {
+  it("says whether any number of a field is this one, as compared", () => {
+    expect(holdsConsumerKey("1145459024941,,,,,", "1145459024941")).toBe(true);
+    expect(holdsConsumerKey("1145 459024940; 1145-459024941", "1145459024941")).toBe(true);
+    expect(holdsConsumerKey("1145459024941-2", "1145459024941")).toBe(false);
+    expect(holdsConsumerKey(null, "1145459024941")).toBe(false);
   });
 });
