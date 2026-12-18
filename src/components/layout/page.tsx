@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ReturnLink } from "./return-link";
 
 const SIZES = {
   full: "max-w-7xl",
@@ -31,6 +32,9 @@ export function Page({
   );
 }
 
+const BACK =
+  "inline-flex items-center gap-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground";
+
 /**
  * Standard page heading with optional back link and trailing actions.
  */
@@ -38,25 +42,39 @@ export function PageHeader({
   title,
   description,
   backHref,
+  backToLastView,
   children,
 }: {
   title: string;
   description?: string;
   backHref?: string;
+  /**
+   * Back goes to `backHref` as this person last left it in this tab — the
+   * project tracker's board or list with its filters (ReturnLink) — rather
+   * than to the plain page.
+   */
+  backToLastView?: { viewerId: string };
   children?: React.ReactNode;
 }) {
+  const back = (
+    <>
+      <ArrowLeft className="h-3.5 w-3.5" />
+      Back
+    </>
+  );
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="space-y-1">
-        {backHref && (
-          <Link
-            href={backHref}
-            className="inline-flex items-center gap-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Back
-          </Link>
-        )}
+        {backHref &&
+          (backToLastView ? (
+            <ReturnLink section={backHref} viewerId={backToLastView.viewerId} className={BACK}>
+              {back}
+            </ReturnLink>
+          ) : (
+            <Link href={backHref} className={BACK}>
+              {back}
+            </Link>
+          ))}
         <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
         {description && (
           <p className="text-sm text-muted-foreground">{description}</p>

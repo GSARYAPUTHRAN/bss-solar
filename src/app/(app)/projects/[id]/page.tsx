@@ -216,6 +216,8 @@ export default async function ProjectDetailPage({
         title={wo?.client_name ?? "Project"}
         description={`${wo?.plant_capacity ?? ""} · Started ${formatDate(project.started_at)}`}
         backHref="/projects"
+        // Back to the board or list this was opened from, filters and all.
+        backToLastView={{ viewerId: profile.id }}
       >
         <FinancingBadge financing={wo?.financing_type} bank={wo?.loan_bank_name} />
         <PlanBadge plan={plan} />
