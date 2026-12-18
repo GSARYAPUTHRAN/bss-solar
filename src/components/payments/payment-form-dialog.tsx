@@ -92,6 +92,8 @@ export function PaymentFormDialog({
   payment,
   editLabel,
   limits,
+  triggerClassName = "h-10 md:h-8",
+  triggerLabel,
 }: {
   workOrderId: string;
   /** IST date from the server — the default and latest allowed date. */
@@ -100,6 +102,10 @@ export function PaymentFormDialog({
   /** Accessible name for the icon-only edit trigger, e.g. "Edit stage 2". */
   editLabel?: string;
   limits?: PaymentLimits;
+  /** The "Record payment" button's size (a list's rows want a 44 px target). */
+  triggerClassName?: string;
+  /** Its accessible name when many of them share a page ("Record a payment for …"). */
+  triggerLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const editing = Boolean(payment);
@@ -126,7 +132,7 @@ export function PaymentFormDialog({
             <Pencil />
           </Button>
         ) : (
-          <Button type="button" className="h-10 md:h-8">
+          <Button type="button" className={triggerClassName} aria-label={triggerLabel}>
             <Plus data-icon="inline-start" /> Record payment
           </Button>
         )}

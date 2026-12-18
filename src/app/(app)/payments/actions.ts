@@ -60,6 +60,7 @@ function revalidateLedger(workOrderId: string, projectId: string | null) {
   revalidatePath("/work-orders");
   if (projectId) revalidatePath(`/projects/${projectId}`);
   revalidatePath("/projects");
+  revalidatePath("/collections");
   revalidatePath("/");
 }
 
