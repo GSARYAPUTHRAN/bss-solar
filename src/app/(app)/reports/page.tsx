@@ -14,6 +14,7 @@ import { ReportMonthPicker } from "@/components/reports/report-month-picker";
 import { ReportDownloads } from "@/components/reports/report-downloads";
 import { ReportKpis } from "@/components/reports/report-kpis";
 import { StillToCollectSection } from "@/components/reports/still-to-collect";
+import { MonthEndToCollectSection } from "@/components/reports/still-to-collect-month-end";
 import {
   CollectionsSection,
   CoordinatorsSection,
@@ -48,7 +49,10 @@ export default async function MonthlyReportPage({
   // Both reads throw on failure, to the error page: a report (or its PDF) must
   // never print zeros for figures it could not read.
   const [data, metrics] = await Promise.all([
-    reportsRepository.load(period.range),
+    // A past month also needs the ledger after its end ("as at the month end").
+    reportsRepository.load(period.range, {
+      paymentsAfter: period.soFar ? undefined : period.current.to,
+    }),
     metricsRepository.dashboardOrThrow(),
   ]);
 
@@ -94,6 +98,11 @@ export default async function MonthlyReportPage({
           </p>
 
           <ReportKpis kpis={report.kpis} period={period} />
+
+          {/* A past month: what was owed at its end first, then the live figures. */}
+          {report.toCollectAtMonthEnd && (
+            <MonthEndToCollectSection atEnd={report.toCollectAtMonthEnd} />
+          )}
 
           {/* Money still out, beside the month's money in: live, as of today. */}
           <StillToCollectSection

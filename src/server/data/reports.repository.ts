@@ -128,6 +128,7 @@ interface AdvanceRow {
 const ADVANCE_COLUMNS = "id, advance_paid_on, advance_method, advance_reference";
 
 interface PaymentRow {
+  id: string;
   work_order_id: string;
   paid_on: string;
   amount: number | string;
@@ -207,14 +208,20 @@ export const reportsRepository = {
    * ledger and incentive instalments only for `range` (their own dates); service
    * tickets only once completed, from roughly the start of `range` (a superset —
    * the domain applies the exact IST day).
+   *
+   * `paymentsAfter` (a past month: its last day): the ledger entries dated
+   * after it too, for "still to collect as at the month end".
    */
-  async load(range: { from: string; to: string }): Promise<ReportData> {
+  async load(
+    range: { from: string; to: string },
+    { paymentsAfter }: { paymentsAfter?: string } = {},
+  ): Promise<ReportData> {
     const db = await createClient();
     // Visited in the range, or no visit date and last changed around its start
     // or later (a day early covers India being ahead of UTC).
     const visitedInRange = `service_date.gte.${range.from},and(service_date.is.null,updated_at.gte.${addDays(range.from, -1)})`;
 
-    const [saleRows, advanceRows, paymentRows, projectRows, ticketRows, incentiveRows] =
+    const [saleRows, advanceRows, paymentRows, projectRows, ticketRows, incentiveRows, laterRows] =
       await Promise.all([
         readAll<SaleRow>(
           "sales",
@@ -273,6 +280,16 @@ export const reportsRepository = {
             .order("id", { ascending: true })
             .range(from, to),
         ),
+        paymentsAfter
+          ? readAll<PaymentRow>("later payments", (from, to) =>
+              db
+                .from("payments")
+                .select(PAYMENT_COLUMNS)
+                .gt("paid_on", paymentsAfter)
+                .order("id", { ascending: true })
+                .range(from, to),
+            )
+          : Promise.resolve(null),
       ]);
 
     const advances = new Map(advanceRows.map((a) => [a.id, a]));
@@ -285,19 +302,19 @@ export const reportsRepository = {
       sales.push(toSale(row, advances.get(row.id)));
     }
 
+    const toPayment = (p: PaymentRow): ReportPayment => ({
+      workOrderId: p.work_order_id,
+      paidOn: p.paid_on,
+      amount: num(p.amount),
+      purpose: p.purpose,
+      paidByOffice: p.paid_by_office ?? false,
+      method: p.method,
+      reference: p.reference,
+    });
     return {
       sales,
-      payments: paymentRows.map(
-        (p): ReportPayment => ({
-          workOrderId: p.work_order_id,
-          paidOn: p.paid_on,
-          amount: num(p.amount),
-          purpose: p.purpose,
-          paidByOffice: p.paid_by_office ?? false,
-          method: p.method,
-          reference: p.reference,
-        }),
-      ),
+      payments: paymentRows.map(toPayment),
+      ...(laterRows ? { paymentsAfter: uniqueBy(laterRows, (p) => p.id).map(toPayment) } : {}),
       // Pages read together can repeat a row that moved across their boundary.
       projects: uniqueBy(projectRows, (p) => p.id).map(
         (p): ReportProject => ({
