@@ -19,7 +19,7 @@ export default async function EditServicePlantPage({
   const { id } = await params;
   const [plant, { sites }, suggestions] = await Promise.all([
     servicePlantsRepository.byId(id),
-    ticketsRepository.siteOptions(),
+    ticketsRepository.siteOptions({ pagesAtOnce: 2 }),
     knownBrands(),
   ]);
   if (!plant) notFound();

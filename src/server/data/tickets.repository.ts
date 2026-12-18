@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
-import { readAllPages } from "./read-all";
+import { selectColumns } from "@/lib/supabase/select";
+import { readAllPages, uniqueBy } from "./read-all";
 import type { Database } from "@/lib/supabase/database.types";
 import { brandFilterPattern, UNRECORDED_BRAND_FILTER } from "@/lib/domain/equipment";
 import {
@@ -21,7 +22,6 @@ import type {
   EngineerTicketRow,
   MpptReading,
   PlanType,
-  ProjectCancellation,
   ServiceTicket,
   SiteOption,
   SiteVisit,
@@ -89,24 +89,30 @@ const SITE_COLUMNS =
  */
 export const SITE_OPTIONS_LIMIT = 5000;
 
-/** What the ticket form's site picker reads of each site (`ticket_site_options`). */
-const SITE_OPTION_COLUMNS =
-  "kind, id, client_name, client_phone, address, consumer_number, kseb_section, plant_capacity, cancellation, is_completed, open_tickets, open_ticket_no";
+/**
+ * What the ticket form's site picker reads of each site (`ticket_site_options`):
+ * what it shows (siteLabel, siteDetails, openTicketsLabel), what it searches
+ * (SITE_SEARCH: name, phone, address, consumer no.) and what it posts — and
+ * nothing else, as every site the viewer may raise a ticket for is sent.
+ */
+const SITE_OPTION_COLUMNS = [
+  "kind",
+  "id",
+  "client_name",
+  "client_phone",
+  "address",
+  "consumer_number",
+  "kseb_section",
+  "plant_capacity",
+  "cancellation",
+  "open_tickets",
+  "open_ticket_no",
+] as const satisfies readonly (keyof SiteOptionViewRow)[];
 
-interface SiteOptionRow {
-  kind: string | null;
-  id: string | null;
-  client_name: string | null;
-  client_phone: string | null;
-  address: string | null;
-  consumer_number: string | null;
-  kseb_section: string | null;
-  plant_capacity: string | null;
-  cancellation: ProjectCancellation | null;
-  is_completed: boolean | null;
-  open_tickets: number | null;
-  open_ticket_no: string | null;
-}
+type SiteOptionViewRow = Database["public"]["Views"]["ticket_site_options"]["Row"];
+type SiteOptionRow = Pick<SiteOptionViewRow, (typeof SITE_OPTION_COLUMNS)[number]>;
+
+const SITE_OPTION_SELECT = selectColumns(SITE_OPTION_COLUMNS);
 
 function isSiteKind(value: unknown): value is TicketSiteKind {
   return value === "project" || value === "service_plant";
@@ -125,7 +131,6 @@ export function toSiteOption(row: SiteOptionRow): SiteOption | null {
     kseb_section: row.kseb_section,
     plant_capacity: row.plant_capacity,
     cancellation: row.cancellation ?? null,
-    is_completed: row.is_completed ?? false,
     open_tickets: row.open_tickets ?? 0,
     open_ticket_no: row.open_ticket_no,
   };
@@ -561,23 +566,30 @@ export const ticketsRepository = {
    * PostgREST answers at most 1000 rows a request — up to
    * {@link SITE_OPTIONS_LIMIT}: `truncated` says the list stopped there. The
    * picker searches what it is given, so a client last by name must be in it.
-   * A failed read throws.
+   * `pagesAtOnce` asks for that many pages together (the service desk's every
+   * site is two pages); a site that moved across a page boundary between the
+   * pages' statements is listed once. A failed read throws.
    */
-  async siteOptions(): Promise<{ sites: SiteOption[]; truncated: boolean }> {
+  async siteOptions({ pagesAtOnce = 1 }: { pagesAtOnce?: number } = {}): Promise<{
+    sites: SiteOption[];
+    truncated: boolean;
+  }> {
     const supabase = await createClient();
     const rows = await readAllPages<SiteOptionRow>(
       (from, to) =>
         supabase
           .from("ticket_site_options")
-          .select(SITE_OPTION_COLUMNS)
+          .select(SITE_OPTION_SELECT)
           .order("client_name", { ascending: true })
           .order("id", { ascending: true })
           .range(from, to),
       (message) => new Error(`Could not load the clients and plants: ${message}`),
       SITE_OPTIONS_LIMIT,
+      { pagesAtOnce },
     );
+    const sites = rows.map(toSiteOption).filter((site): site is SiteOption => site !== null);
     return {
-      sites: rows.map(toSiteOption).filter((site): site is SiteOption => site !== null),
+      sites: uniqueBy(sites, (site) => `${site.kind}:${site.id}`),
       truncated: rows.length >= SITE_OPTIONS_LIMIT,
     };
   },
@@ -590,7 +602,7 @@ export const ticketsRepository = {
     const supabase = await createClient();
     const { data } = await supabase
       .from("ticket_site_options")
-      .select(SITE_OPTION_COLUMNS)
+      .select(SITE_OPTION_SELECT)
       .eq("kind", site.kind)
       .eq("id", site.id)
       .maybeSingle();
@@ -610,7 +622,7 @@ export const ticketsRepository = {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("ticket_site_options")
-      .select(SITE_OPTION_COLUMNS)
+      .select(SITE_OPTION_SELECT)
       .like("consumer_key", `%${key}%`)
       .order("kind", { ascending: true })
       .order("id", { ascending: true });

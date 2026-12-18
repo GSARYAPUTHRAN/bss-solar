@@ -38,7 +38,7 @@ export default async function MoveTicketPage({
 
   const [ticket, { sites, truncated }] = await Promise.all([
     ticketsRepository.summary(id),
-    ticketsRepository.siteOptions(),
+    ticketsRepository.siteOptions({ pagesAtOnce: 2 }),
   ]);
   if (!ticket) notFound();
 

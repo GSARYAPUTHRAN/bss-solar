@@ -68,7 +68,9 @@ export default async function NewTicketPage({
       : null;
 
   const [{ sites, truncated }, preselected] = await Promise.all([
-    ticketsRepository.siteOptions(),
+    // The service desk's sites are every project and plant (two pages, asked
+    // for together); a coordinator's, their own clients.
+    ticketsRepository.siteOptions({ pagesAtOnce: manager ? 2 : 1 }),
     wanted ? ticketsRepository.siteOption(wanted) : Promise.resolve(null),
   ]);
   const listed =
