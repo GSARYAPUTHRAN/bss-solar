@@ -79,12 +79,14 @@ describe("work-order payment filter", () => {
     advance_amount: 20000,
     payments_total: 30000,
     status: "approved" as const,
+    project_id: "p1" as string | null,
   };
   const settled = {
     total_cost: 100000,
     advance_amount: 20000,
     payments_total: 80000,
     status: "approved" as const,
+    project_id: "p1" as string | null,
   };
 
   it("recognises only its own values", () => {
@@ -104,13 +106,34 @@ describe("work-order payment filter", () => {
     expect(matchesWorkOrderPayment({ ...owing, cancellation: "cancelled" }, "pending")).toBe(false);
   });
 
-  it("a rejected sale is never outstanding; a pending one with a balance is", () => {
-    expect(matchesWorkOrderPayment({ ...owing, cancellation: null, status: "rejected" }, "pending")).toBe(
-      false,
-    );
-    expect(matchesWorkOrderPayment({ ...owing, cancellation: null, status: "pending" }, "pending")).toBe(
-      true,
-    );
+  it("a rejected sale without a project is never outstanding; a pending one with a balance is", () => {
+    expect(
+      matchesWorkOrderPayment(
+        { ...owing, cancellation: null, status: "rejected", project_id: null },
+        "pending",
+      ),
+    ).toBe(false);
+    expect(
+      matchesWorkOrderPayment(
+        { ...owing, cancellation: null, status: "pending", project_id: null },
+        "pending",
+      ),
+    ).toBe(true);
+  });
+
+  it("a sale with a live project counts by the project, whatever its own status (as Still to collect)", () => {
+    expect(
+      matchesWorkOrderPayment(
+        { ...owing, cancellation: null, status: "rejected", project_id: "p1" },
+        "pending",
+      ),
+    ).toBe(true);
+    expect(
+      matchesWorkOrderPayment(
+        { ...owing, cancellation: "cancelled", status: "rejected", project_id: "p1" },
+        "pending",
+      ),
+    ).toBe(false);
   });
 
   it("paid in full is a settled balance, as before", () => {
@@ -125,6 +148,7 @@ describe("work-order payment filter", () => {
           payments_total: 150,
           cancellation: null,
           status: "approved",
+          project_id: "p1",
         },
         "settled",
       ),

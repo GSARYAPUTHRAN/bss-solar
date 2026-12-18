@@ -53,7 +53,7 @@ vi.mock("@/lib/supabase/server", () => ({
   })),
 }));
 
-import { workOrdersRepository, mapWorkOrder } from "./work-orders.repository";
+import { workOrdersRepository, mapWorkOrder, REJECT_REFUSED } from "./work-orders.repository";
 
 const RAHUL = "11111111-1111-4111-8111-111111111111";
 const PRIYA = "22222222-2222-4222-8222-222222222222";
@@ -126,11 +126,11 @@ describe("workOrdersRepository.page — filters", () => {
     expect(await filtersFor({ plan: "wind" })).toEqual([]);
   });
 
-  it("outstanding balance leaves out cancelled and refunded projects and rejected sales", async () => {
+  it("outstanding balance leaves out cancelled and refunded projects and rejected sales without a project", async () => {
     expect(await filtersFor({ payment: "pending" })).toEqual([
       ["gt", "balance_due", 0],
       ["is", "cancellation", null],
-      ["neq", "status", "rejected"],
+      ["or", "status.neq.rejected,project_id.not.is.null"],
     ]);
   });
 
@@ -155,7 +155,7 @@ describe("workOrdersRepository.page — filters", () => {
       ["eq", "plan_type", "custom"],
       ["gt", "balance_due", 0],
       ["is", "cancellation", null],
-      ["neq", "status", "rejected"],
+      ["or", "status.neq.rejected,project_id.not.is.null"],
     ]);
   });
 
@@ -624,5 +624,25 @@ describe("workOrdersRepository.existingIds", () => {
       ids: [],
       error: "statement timeout",
     });
+  });
+});
+
+describe("workOrdersRepository.reject", () => {
+  it("rejects only a sale that is not approved, in the same write, and asks the row back", async () => {
+    tableData = [{ id: "wo-1" }];
+    expect(await workOrdersRepository.reject("wo-1")).toEqual({ error: null });
+    expect(recorded).toEqual([
+      ["update", "work_orders", { status: "rejected" }],
+      ["eq", "id", "wo-1"],
+      ["neq", "status", "approved"],
+      ["select", "id"],
+    ]);
+  });
+
+  it("says so when nothing changed — approved meanwhile, gone, or not the caller's", async () => {
+    tableData = [];
+    expect(await workOrdersRepository.reject("wo-1")).toEqual({ error: REJECT_REFUSED });
+    tableData = null;
+    expect(await workOrdersRepository.reject("wo-1")).toEqual({ error: REJECT_REFUSED });
   });
 });
