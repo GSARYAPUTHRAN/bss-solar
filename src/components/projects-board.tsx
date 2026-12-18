@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ProjectBoardCard } from "@/components/projects/project-board-card";
-import { PROJECT_STAGES, STAGE_LABELS } from "@/lib/constants";
+import { PROJECT_STAGES, STAGE_LABELS, currentStageOf } from "@/lib/constants";
 import { isCustomPlan } from "@/lib/domain/plan";
 import {
   BOARD_ALL,
@@ -151,7 +151,7 @@ export function ProjectsBoard({
     const custom: ProjectBoardRow[] = [];
     filtered.forEach((p) => {
       if (isCustomPlan(p)) custom.push(p);
-      else byStage.get(p.current_stage)?.push(p);
+      else byStage.get(currentStageOf(p.current_stage))?.push(p);
     });
     const out: Lane[] = [];
     if (custom.length > 0) {

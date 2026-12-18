@@ -1,17 +1,13 @@
 import { CheckCircle2, Circle, Clock, Hourglass } from "lucide-react";
-import { updateMilestone } from "@/app/(app)/projects/actions";
-import { FormSelect } from "@/components/form-select";
-import { SubmitButton } from "@/components/submit-button";
 import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
-import { KSEB_FEES } from "@/lib/domain/kseb";
+import { milestoneStamp } from "@/lib/domain/milestone-dates";
 import { stageLabel } from "@/lib/domain/plan";
-import { FEASIBILITY_CAPTURE_STAGE } from "@/lib/domain/project-progress";
+import { COORDINATOR_STAGE } from "@/lib/domain/project-progress";
 import { currentStageNote, stageDaysTone } from "@/lib/domain/stage-clock";
-import { MILESTONE_STATUS, statusOptions } from "@/lib/domain/status";
-import { formatDate } from "@/lib/format";
+import { MILESTONE_STATUS } from "@/lib/domain/status";
 import type { MilestoneStatus, PlanType, ProjectMilestone } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { MilestoneForm } from "./milestone-form";
 import { STAGE_DAYS_TEXT_CLASS } from "./stage-days";
 
 const STATUS_ICON: Record<MilestoneStatus, React.ReactNode> = {
@@ -22,13 +18,13 @@ const STATUS_ICON: Record<MilestoneStatus, React.ReactNode> = {
   pending: <Circle className="h-5 w-5 text-muted-foreground" aria-hidden />,
 };
 
-const STATUS_OPTIONS = statusOptions(MILESTONE_STATUS);
-
 /**
- * A project's milestones as a vertical timeline: the nine KSEB/ANERT steps of a
- * solar plant, or the single Handover step of a custom plan. Office staff update
- * each one in place; everyone else reads it. (A cancelled project's page passes
- * `canEdit={false}`: its milestones stay as they were until it is reinstated.)
+ * A project's milestones as a vertical timeline: the eight steps of a solar
+ * plant, or the single Handover step of a custom plan. Each says when it was
+ * done and when, and by whom, it was last updated. Office staff update each
+ * one in place; a coordinator of the sale updates the Meter Installation step
+ * only (`meterEditable`); everyone else reads it. (A cancelled project's page
+ * passes neither: its milestones stay as they were until it is reinstated.)
  *
  * The current milestone (the first not completed) says how long the project
  * has been in it. For the office, the last open milestone of a solar plant
@@ -40,7 +36,8 @@ export function MilestoneTimeline({
   milestones,
   plan,
   canEdit,
-  feasibilityCaptured,
+  meterEditable = false,
+  today,
   stageDays = null,
   brandsMissing = false,
 }: {
@@ -49,8 +46,10 @@ export function MilestoneTimeline({
   milestones: ProjectMilestone[];
   plan: PlanType;
   canEdit: boolean;
-  /** A feasibility date is already recorded (so completing clearance keeps it). */
-  feasibilityCaptured: boolean;
+  /** A coordinator of the sale on a live solar project: the meter step only. */
+  meterEditable?: boolean;
+  /** IST date from the server: the latest "Done on" day. */
+  today: string;
   /** Days in the current stage; null once commissioned or cancelled. */
   stageDays?: number | null;
   /**
@@ -73,6 +72,8 @@ export function MilestoneTimeline({
       {milestones.map((m, i) => {
         const label = stageLabel(m.stage, plan);
         const meta = MILESTONE_STATUS[m.status];
+        const stamp = milestoneStamp(m);
+        const mode = canEdit ? "office" : meterEditable && m.stage === COORDINATOR_STAGE ? "meter" : null;
         return (
           <li key={m.id} className="relative pl-8">
             {i < milestones.length - 1 && (
@@ -97,9 +98,9 @@ export function MilestoneTimeline({
                 </Badge>
               </div>
 
-              {m.completed_at && (
-                <p className="text-xs text-muted-foreground">
-                  Completed {formatDate(m.completed_at)}
+              {stamp && (
+                <p className="text-xs text-muted-foreground" data-testid="milestone-stamp">
+                  {stamp}
                 </p>
               )}
 
@@ -115,46 +116,28 @@ export function MilestoneTimeline({
                 </p>
               )}
 
-              {canEdit ? (
-                <form action={updateMilestone} className="mt-1 flex flex-col gap-2">
-                  <input type="hidden" name="project_id" value={projectId} />
-                  <input type="hidden" name="milestone_id" value={m.id} />
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <FormSelect
-                      name="status"
-                      aria-label={`Status for ${label}`}
-                      defaultValue={m.status}
-                      className="w-full sm:w-44"
-                      options={STATUS_OPTIONS}
-                    />
-                    <Textarea
-                      name="notes"
-                      aria-label={`Notes for ${label}`}
-                      defaultValue={m.notes ?? ""}
-                      placeholder="Notes…"
-                      rows={1}
-                      className="flex-1"
-                    />
-                    <SubmitButton size="sm" variant="secondary" loadingText="Saving…">
-                      Save
-                    </SubmitButton>
-                  </div>
-                  {m.stage === FEASIBILITY_CAPTURE_STAGE &&
-                    m.status !== "completed" &&
-                    !feasibilityCaptured && (
-                      <p className="text-xs text-muted-foreground">
-                        Completing this records today as the KSEB feasibility
-                        date, which starts its {KSEB_FEES.feasibilityValidityDays}-day
-                        validity.
-                      </p>
-                    )}
-                  {brandsMissing && i === brandsHintAt && (
+              {mode ? (
+                <>
+                  <MilestoneForm
+                    mode={mode}
+                    projectId={projectId}
+                    milestoneId={m.id}
+                    label={label}
+                    status={m.status}
+                    completedOn={m.completed_on ?? null}
+                    notes={m.notes}
+                    today={today}
+                  />
+                  {mode === "meter" && m.notes && (
+                    <p className="text-xs text-muted-foreground">{m.notes}</p>
+                  )}
+                  {mode === "office" && brandsMissing && i === brandsHintAt && (
                     <p className="text-xs text-amber-800 dark:text-amber-300">
                       Record the panel and inverter brands under Plant equipment before
                       commissioning — a solar plant is commissioned with both on record.
                     </p>
                   )}
-                </form>
+                </>
               ) : (
                 m.notes && <p className="text-xs text-muted-foreground">{m.notes}</p>
               )}

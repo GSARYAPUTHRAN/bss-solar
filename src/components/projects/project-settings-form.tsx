@@ -3,8 +3,6 @@ import { updateProjectSettings } from "@/app/(app)/projects/actions";
 import { FormField, Section } from "@/components/layout";
 import { SubmitButton } from "@/components/submit-button";
 import { Input } from "@/components/ui/input";
-import { STAGE_LABELS } from "@/lib/constants";
-import { FEASIBILITY_CAPTURE_STAGE } from "@/lib/domain/project-progress";
 
 /**
  * Office-only: the KSEB feasibility date of a solar plant (a custom plan has
@@ -37,7 +35,7 @@ export function ProjectSettingsForm({
         <FormField
           label="KSEB feasibility date"
           htmlFor="feasibility_date"
-          hint={`Filled in automatically when “${STAGE_LABELS[FEASIBILITY_CAPTURE_STAGE]}” is completed. Clear it to remove.`}
+          hint="Recorded with the work order. Correct it here; clear it to remove."
         >
           <Input
             id="feasibility_date"
