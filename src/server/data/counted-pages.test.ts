@@ -162,7 +162,7 @@ describe("the office lists", () => {
       // nor a rejected sale.
       ["gt", "balance_due", 0],
       ["is", "cancellation", null],
-      ["neq", "status", "rejected"],
+      ["or", "status.neq.rejected,project_id.not.is.null"],
     ]);
   });
 
