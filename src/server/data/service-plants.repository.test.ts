@@ -106,7 +106,7 @@ describe("servicePlantsRepository.page", () => {
   it("searches name, phone, address and consumer number — a number however it was typed", async () => {
     await servicePlantsRepository.page({ ...PARAMS, q: "11456 7890-1234" });
     const or = String(callsOf("or")[0][1]).split(",");
-    expect(or).toContain("consumer_key.like.%1145678901234%");
+    expect(or).toContain("consumer_digits.like.%1145678901234%");
     expect(or).toContain("client_name.ilike.%11456 7890-1234%");
   });
 

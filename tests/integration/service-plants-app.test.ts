@@ -28,6 +28,7 @@ import {
 import { serviceReportRepository } from "@/server/data/service-report.repository";
 import { ticketsRepository } from "@/server/data/tickets.repository";
 import { normaliseConsumerNumber } from "@/lib/domain/duplicate-sales";
+import { plantFromForm } from "@/server/service-plants";
 import type { PageParams } from "@/lib/pagination";
 import type { ServicePlantInput } from "@/server/forms/service-plant";
 
@@ -173,6 +174,40 @@ describe("the ticket form's sites", () => {
     expect(sale.map((s) => [s.kind, s.id])).toEqual([["project", saleProjectId]]);
     const plant = await ticketsRepository.sitesWithConsumerKey(PLANT_KEY);
     expect(plant.map((s) => [s.kind, s.id])).toEqual([["service_plant", plantId]]);
+  });
+});
+
+describe("a sale's imported consumer number field", () => {
+  it("is searched number by number: trailing commas, or two connections in one field", async () => {
+    const padded = `1157${digits(9)}`;
+    const pair = [`1156${digits(9)}`, `1155${digits(9)}`];
+    const { projectId: paddedProject } = await fx.approvedProject({
+      workOrder: { client_name: `Padded ${RUN}`, consumer_number: `${padded},,,,,` },
+    });
+    const { projectId: pairProject } = await fx.approvedProject({
+      workOrder: { client_name: `Pair ${RUN}`, consumer_number: pair.join(", ") },
+    });
+    await as(USERS.supervisor);
+    expect((await ticketsRepository.sitesWithConsumerKey(padded)).map((s) => s.id)).toEqual([
+      paddedProject,
+    ]);
+    for (const number of pair) {
+      expect((await ticketsRepository.sitesWithConsumerKey(number)).map((s) => s.id)).toEqual([
+        pairProject,
+      ]);
+    }
+    // Part of a number is not the number.
+    expect(await ticketsRepository.sitesWithConsumerKey(padded.slice(1))).toEqual([]);
+
+    // So the plant form names the sale, before the database refuses it too.
+    const form = new FormData();
+    form.set("client_name", `Clash ${RUN}`);
+    form.set("consumer_number", `${padded.slice(0, 4)} ${padded.slice(4)}`);
+    form.set("installer_choice", "unknown");
+    expect(await plantFromForm(form)).toEqual({
+      ok: false,
+      error: `This consumer number belongs to Padded ${RUN}, a BSS project — raise the ticket on that project instead.`,
+    });
   });
 });
 

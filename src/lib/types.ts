@@ -376,6 +376,7 @@ export type TicketSite = Pick<
     | "installer"
     | "commissioned_on"
     | "location_url"
+    | "site_completed"
   >;
 
 /**
@@ -444,6 +445,14 @@ export interface EngineerTicketRow {
   client_phone_digits: string | null;
   /** "BSS" for a BSS project (or a plant BSS installed before the app), else the installer's name. */
   installer: string | null;
+  /**
+   * Whether the site is commissioned: a BSS project marked completed (its
+   * date may not be on record — an imported plant), or a service-only plant;
+   * null for a ticket with no site.
+   */
+  site_completed: boolean | null;
+  /** Every digit of the consumer number field (`digits_only()`): what a number search reads. */
+  consumer_digits: string | null;
 }
 
 /** What a ticket's site is: a BSS project or a plant BSS services but did not install. */

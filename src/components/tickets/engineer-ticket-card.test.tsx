@@ -38,6 +38,8 @@ function job(overrides: Partial<EngineerTicketRow> = {}): EngineerTicketRow {
     location_url: null,
     consumer_key: "1145678901234",
     client_phone_digits: "9847098765",
+    site_completed: true,
+    consumer_digits: "1145678901234",
     installer: "SunTech Installers",
     ...overrides,
   };

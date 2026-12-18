@@ -1,7 +1,7 @@
 import { SITE_SEARCH, digitsOnly, matchesSearch, phoneNeedle } from "@/lib/search";
 import type { SiteOption } from "@/lib/types";
 import { CANCELLATION } from "./cancellation";
-import { normaliseConsumerNumber } from "./duplicate-sales";
+import { consumerKeys, normaliseConsumerNumber } from "./duplicate-sales";
 
 /**
  * Service-only plants: plants BSS services but did not install (or installed
@@ -226,7 +226,7 @@ export function sitesOnRecord(
   const consumer = key
     ? (others.find(
         (s) =>
-          normaliseConsumerNumber(s.consumer_number) === key &&
+          holdsConsumerKey(s.consumer_number, key) &&
           (s.kind === "service_plant" || s.cancellation === null),
       ) ?? null)
     : null;
@@ -241,6 +241,16 @@ export function sitesOnRecord(
         });
 
   return { consumer, phone };
+}
+
+/**
+ * Whether a site's consumer number field names this number (as compared): any
+ * of its numbers — an imported sale's field may hold two, or trail a sheet's
+ * commas ("1145459024941,,,,,"). What the database's guard_service_plant()
+ * compares too.
+ */
+export function holdsConsumerKey(field: string | null | undefined, key: string): boolean {
+  return consumerKeys(field).includes(key);
 }
 
 /** The numbers in a phone field worth matching on: each piece's digits, at least ten long once a 91/0 is dropped. */

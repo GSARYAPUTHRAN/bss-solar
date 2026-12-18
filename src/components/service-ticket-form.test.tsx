@@ -27,6 +27,7 @@ const SITE: TicketSite = {
   installer: "SunTech Installers",
   commissioned_on: null,
   location_url: null,
+  site_completed: true,
 };
 
 function sheet(overrides: Partial<ServiceTicket> = {}): ServiceTicket {

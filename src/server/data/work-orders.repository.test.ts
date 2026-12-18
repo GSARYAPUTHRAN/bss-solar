@@ -177,7 +177,7 @@ describe("workOrdersRepository.page — filters", () => {
 
   it("finds a consumer number or a phone however it was typed, through the view's keys", async () => {
     const [[, consumer]] = await filtersFor({}, "1156 30-4/012.5");
-    expect(String(consumer)).toContain("consumer_key.like.%11563040125%");
+    expect(String(consumer)).toContain("consumer_digits.like.%11563040125%");
     const [[, phone]] = await filtersFor({}, "+91 98470 11111");
     expect(String(phone)).toContain("client_phone_digits.like.%9847011111%");
   });

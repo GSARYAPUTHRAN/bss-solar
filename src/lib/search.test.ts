@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normaliseConsumerNumber } from "@/lib/domain/duplicate-sales";
 import {
-  CONSUMER_KEY_COLUMN,
+  CONSUMER_DIGITS_COLUMN,
   ENGINEER_TICKET_SEARCH,
   MIN_SEARCH_DIGITS,
   PHONE_DIGITS_COLUMN,
@@ -115,13 +115,13 @@ describe("searchFilter — the PostgREST or()", () => {
     ]);
   });
 
-  it("finds a consumer number typed with spaces, dashes, slashes and dots by its key", () => {
+  it("finds a consumer number typed with spaces, dashes, slashes and dots by its digits", () => {
     const found = conditions("1156 30-4/012.5");
     expect(found).toContain("consumer_number.ilike.%1156 30-4/012.5%");
-    expect(found).toContain(`${CONSUMER_KEY_COLUMN}.like.%11563040125%`);
+    expect(found).toContain(`${CONSUMER_DIGITS_COLUMN}.like.%11563040125%`);
     expect(found).toContain(`${PHONE_DIGITS_COLUMN}.like.%11563040125%`);
-    // The same number typed straight finds the same key.
-    expect(conditions("11563040125")).toContain("consumer_key.like.%11563040125%");
+    // The same number typed straight finds the same digits.
+    expect(conditions("11563040125")).toContain("consumer_digits.like.%11563040125%");
   });
 
   it.each([
@@ -173,6 +173,18 @@ describe("matchesSearch — the same rows in the browser", () => {
     expect(matchesSearch(row(), typed, SPEC)).toBe(true);
   });
 
+  it.each([
+    "1,145,459,024,941",
+    "11,45,45,90,24,941",
+    "1145\u2013459024941",
+    "1145_459024941",
+    "1145459024941,,,,,",
+  ])("finds a consumer number stored as %j by its digits", (stored) => {
+    const imported = row({ consumer_number: stored, client_phone: null });
+    expect(matchesSearch(imported, "1145459024941", SPEC)).toBe(true);
+    expect(matchesSearch(imported, "1145 4590 24941", SPEC)).toBe(true);
+  });
+
   it.each(["+91 98470 11111", "098470-11111", "9847011111", "98470"])(
     "finds the phone 98470 11111 typed as %s",
     (typed) => {
@@ -204,6 +216,15 @@ describe("matchesSearch — the same rows in the browser", () => {
   it("sees the search as the server does: what or() cannot take is a space", () => {
     expect(matchesSearch(row(), "Anand,", SPEC)).toBe(true);
     expect(matchesSearch(row(), '"Anand"', SPEC)).toBe(true);
+  });
+
+  it("reads '_' as ILIKE does — any one character — so the board and the list agree", () => {
+    expect(matchesSearch(row(), "An_nd", SPEC)).toBe(true);
+    expect(matchesSearch(row(), "_", SPEC)).toBe(true);
+    expect(matchesSearch(row(), "Anand_X", SPEC)).toBe(false);
+    // Everything else in the needle is literal.
+    expect(matchesSearch(row(), "An.nd", SPEC)).toBe(false);
+    expect(matchesSearch(row({ client_name: "a_b [x]" }), "a_b [x]", SPEC)).toBe(true);
   });
 });
 
