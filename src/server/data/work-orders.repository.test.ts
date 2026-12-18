@@ -126,10 +126,11 @@ describe("workOrdersRepository.page — filters", () => {
     expect(await filtersFor({ plan: "wind" })).toEqual([]);
   });
 
-  it("outstanding balance leaves out cancelled and refunded projects", async () => {
+  it("outstanding balance leaves out cancelled and refunded projects and rejected sales", async () => {
     expect(await filtersFor({ payment: "pending" })).toEqual([
       ["gt", "balance_due", 0],
       ["is", "cancellation", null],
+      ["neq", "status", "rejected"],
     ]);
   });
 
@@ -154,6 +155,7 @@ describe("workOrdersRepository.page — filters", () => {
       ["eq", "plan_type", "custom"],
       ["gt", "balance_due", 0],
       ["is", "cancellation", null],
+      ["neq", "status", "rejected"],
     ]);
   });
 

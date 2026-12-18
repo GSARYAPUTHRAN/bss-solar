@@ -79,14 +79,17 @@ export function isWorkOrderPaymentFilter(
 /**
  * The payment filter as a row predicate. "Balance outstanding" is money still
  * to collect: a cancelled or refunded project's balance is no longer
- * receivable, so it is never outstanding. "Paid in full" is unchanged.
+ * receivable, and a rejected sale was never owed, so neither is outstanding.
+ * "Paid in full" is unchanged.
  */
 export function matchesWorkOrderPayment(
-  row: PaymentSource & Pick<WorkOrderListRow, "cancellation">,
+  row: PaymentSource & Pick<WorkOrderListRow, "cancellation" | "status">,
   filter: WorkOrderPaymentFilter,
 ): boolean {
   const { isSettled } = paymentSummary(row);
-  return filter === "pending" ? !isSettled && row.cancellation == null : isSettled;
+  return filter === "pending"
+    ? !isSettled && row.cancellation == null && row.status !== "rejected"
+    : isSettled;
 }
 
 /** How the work order's page describes the project it became. */
