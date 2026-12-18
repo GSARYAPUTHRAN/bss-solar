@@ -34,7 +34,12 @@ export function useInPlaceTransition(): InPlace {
   return useContext(InPlaceContext) ?? own;
 }
 
-/** What a change in the scope replaces: dimmed, and marked busy, until it has. */
+/**
+ * What a change in the scope replaces: dimmed, marked busy and inert until it
+ * has — the old figures stay readable, but nothing in them can be used: a
+ * download tapped meanwhile would export the previous month while the picker
+ * already shows the new one.
+ */
 export function InPlaceBody({
   children,
   className,
@@ -46,8 +51,13 @@ export function InPlaceBody({
   return (
     <div
       aria-busy={pending || undefined}
+      inert={pending || undefined}
       data-in-place-body=""
-      className={cn("transition-opacity", pending && "opacity-60", className)}
+      className={cn(
+        "transition-opacity",
+        pending && "pointer-events-none opacity-60",
+        className,
+      )}
     >
       {children}
     </div>

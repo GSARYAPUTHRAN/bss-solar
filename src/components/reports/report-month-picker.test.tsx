@@ -121,6 +121,9 @@ describe("ReportMonthPicker — while the month is on its way", () => {
     const body = screen.getByText("Figures for 2026-11").closest("[data-in-place-body]")!;
     expect(body).toHaveAttribute("aria-busy", "true");
     expect(body).toHaveClass("opacity-60");
+    // The old month's downloads cannot be used while the new month is on its way.
+    expect(body).toHaveAttribute("inert");
+    expect(body).toHaveClass("pointer-events-none");
     expect(screen.queryByText("Route skeleton")).toBeNull();
     expect(screen.getByLabelText("Loading the report")).toBeInTheDocument();
     // An in-place update: the page-level bar stays out of it.
@@ -129,6 +132,7 @@ describe("ReportMonthPicker — while the month is on its way", () => {
     await act(async () => answer());
     const arrived = screen.getByText("Figures for 2026-09").closest("[data-in-place-body]")!;
     expect(arrived).not.toHaveAttribute("aria-busy");
+    expect(arrived).not.toHaveAttribute("inert");
     expect(screen.getByRole("combobox", { name: "Month" })).toHaveTextContent("September 2026");
     expect(screen.queryByLabelText("Loading the report")).toBeNull();
     stop();
