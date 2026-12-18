@@ -3,6 +3,7 @@
 import { useFormStatus } from "react-dom";
 import { Loader2 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { useHoldDialog } from "@/components/ui/dialog";
 import type { VariantProps } from "class-variance-authority";
 
 type SubmitButtonProps = React.ComponentProps<"button"> &
@@ -17,6 +18,8 @@ export function SubmitButton({
   ...props
 }: SubmitButtonProps) {
   const { pending } = useFormStatus();
+  // In a dialog (a confirmation), the dialog stays open while this sends.
+  useHoldDialog(pending);
 
   return (
     <Button type="submit" disabled={disabled || pending} {...props}>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const actions = vi.hoisted(() => ({
@@ -139,6 +139,50 @@ describe("PaymentFormDialog — record", () => {
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).toMatch(/^[0-9a-f-]{36}$/);
     expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it("cannot be closed or sent again while it saves", async () => {
+    const user = userEvent.setup();
+    let answer!: (result: unknown) => void;
+    actions.recordPayment.mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    render(<PaymentFormDialog workOrderId="wo-1" today={TODAY} />);
+
+    await user.click(screen.getByRole("button", { name: /record payment/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(screen.getByLabelText(/amount/i), "25000");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await waitFor(() => expect(actions.recordPayment).toHaveBeenCalledTimes(1));
+
+    // A second send before the first is answered (a double tap that beat
+    // the button's disabling) is dropped, not queued behind the first.
+    fireEvent.submit(within(dialog).getByRole("button", { name: /saving/i }).closest("form")!);
+    await user.keyboard("{Escape}");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Close" })).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /saving/i })).toBeDisabled();
+
+    await act(async () => answer({ ok: true, data: { message: "Payment of ₹25,000.00 recorded." } }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(actions.recordPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it("can be closed again once the server has answered", async () => {
+    const user = userEvent.setup();
+    actions.recordPayment.mockResolvedValue({ ok: false, error: "Nothing is due on this contract." });
+    render(<PaymentFormDialog workOrderId="wo-1" today={TODAY} />);
+
+    await user.click(screen.getByRole("button", { name: /record payment/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(screen.getByLabelText(/amount/i), "100");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await screen.findByRole("alert");
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
   it("asks what the entry is for in plain choices — no raw purposes, no write-off", async () => {

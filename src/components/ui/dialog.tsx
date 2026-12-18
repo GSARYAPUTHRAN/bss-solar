@@ -7,10 +7,73 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 
+/**
+ * Whether something in the dialog is saving, and how to say so: while held,
+ * the dialog does not close on Escape, an outside tap, × or Cancel — the
+ * person sees the save through (or its error) instead of losing it halfway.
+ * The page can still close it (a successful save does).
+ */
+const DialogHoldContext = React.createContext<{
+  held: boolean
+  hold: () => () => void
+} | null>(null)
+
 function Dialog({
+  open: openProp,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  // Always controlled here, so a close asked for while held can be refused
+  // whether or not the caller controls `open`.
+  const [openState, setOpenState] = React.useState(defaultOpen ?? false)
+  const open = openProp ?? openState
+  const [holds, setHolds] = React.useState(0)
+  const held = holds > 0
+
+  const hold = React.useCallback(() => {
+    setHolds((n) => n + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      setHolds((n) => n - 1)
+    }
+  }, [])
+  const value = React.useMemo(() => ({ held, hold }), [held, hold])
+
+  function changeOpen(next: boolean) {
+    if (!next && held) return
+    if (openProp === undefined) setOpenState(next)
+    onOpenChange?.(next)
+  }
+
+  return (
+    <DialogHoldContext value={value}>
+      <DialogPrimitive.Root
+        data-slot="dialog"
+        open={open}
+        onOpenChange={changeOpen}
+        {...props}
+      />
+    </DialogHoldContext>
+  )
+}
+
+/**
+ * Keep the surrounding dialog open while `saving` (a form's pending state).
+ * Outside a dialog it does nothing.
+ */
+function useHoldDialog(saving: boolean) {
+  const hold = React.useContext(DialogHoldContext)?.hold
+  React.useLayoutEffect(() => {
+    if (saving && hold) return hold()
+  }, [saving, hold])
+}
+
+/** Whether the surrounding dialog is held open by a save on its way. */
+function useDialogHeld(): boolean {
+  return React.useContext(DialogHoldContext)?.held ?? false
 }
 
 function DialogTrigger({
@@ -26,9 +89,17 @@ function DialogPortal({
 }
 
 function DialogClose({
+  disabled,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Close>) {
-  return <DialogPrimitive.Close data-slot="dialog-close" {...props} />
+  const held = useDialogHeld()
+  return (
+    <DialogPrimitive.Close
+      data-slot="dialog-close"
+      disabled={disabled || held}
+      {...props}
+    />
+  )
 }
 
 function DialogOverlay({
@@ -55,6 +126,7 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const held = useDialogHeld()
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -73,6 +145,7 @@ function DialogContent({
               variant="ghost"
               className="absolute top-2 right-2"
               size="icon-sm"
+              disabled={held}
             >
               <XIcon
               />
@@ -114,9 +187,9 @@ function DialogFooter({
     >
       {children}
       {showCloseButton && (
-        <DialogPrimitive.Close asChild>
+        <DialogClose asChild>
           <Button variant="outline">Close</Button>
-        </DialogPrimitive.Close>
+        </DialogClose>
       )}
     </div>
   )
@@ -165,4 +238,6 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  useDialogHeld,
+  useHoldDialog,
 }
