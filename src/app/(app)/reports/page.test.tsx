@@ -73,6 +73,10 @@ function sale(id: string, orderDate: string, totalCost: number, names: string[])
     coordinatorIds: names.map((n) => `id-${n}`),
     coordinatorNames: names,
     projectState: "active",
+    projectId: null,
+    currentStage: null,
+    clientPhone: null,
+    lastPaymentOn: null,
     financing: "self",
     loanBank: null,
   };
@@ -200,10 +204,72 @@ describe("Reports page — sections", () => {
     expect(screen.getByText("How these numbers are counted")).toBeInTheDocument();
   });
 
-  it("offers the PDF and the three CSVs", async () => {
+  it("offers the PDF and the CSVs, still to collect among them", async () => {
     await renderPage();
-    for (const name of ["Download PDF", "Sales (CSV)", "Collections (CSV)", "12-month trend (CSV)"]) {
+    for (const name of [
+      "Download PDF",
+      "Sales (CSV)",
+      "Collections (CSV)",
+      "12-month trend (CSV)",
+      "Still to collect (CSV)",
+    ]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }
+  });
+});
+
+describe("Reports page — still to collect", () => {
+  const owing: ReportData = {
+    ...DATA,
+    sales: [
+      { ...sale("a", "2026-08-14", 100000, ["Sneha Das"]), projectState: "commissioned", balanceDue: 40000.5, projectId: "p-a" },
+      { ...sale("b", "2026-10-05", 200000, ["Rahul Menon"]), balanceDue: 150000 },
+      { ...sale("c", "2026-11-03", 300000, ["Rahul Menon", "Priya Suresh"]), projectState: "cancelled" },
+      { ...sale("d", "2026-11-04", 90000, ["Sneha Das"]), projectState: "none", status: "pending", balanceDue: 90000 },
+    ],
+  };
+
+  it("comes right after the headline figures, from the report's own rows", async () => {
+    load.mockResolvedValue(owing);
+    await renderPage();
+    const section = screen.getByTestId("still-to-collect");
+    expect(section).toHaveTextContent("Still to collect · as of 24 Nov 2026");
+    const tile = (name: RegExp) => within(section).getByRole("link", { name });
+    expect(tile(/^still to collect/i)).toHaveTextContent(formatCurrency(190000.5));
+    expect(tile(/commissioned · due now/i)).toHaveTextContent(formatCurrency(40000.5));
+    expect(tile(/^in progress/i)).toHaveTextContent(formatCurrency(150000));
+    expect(within(section).getByRole("link", { name: /1 sale awaiting approval/ })).toBeInTheDocument();
+    // Placed before Collections.
+    const collections = screen.getByRole("table", { name: "Collections" });
+    expect(section.compareDocumentPosition(collections) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("feeds the 'As of today' commissioned card from the same rows, even when the metrics disagree", async () => {
+    load.mockResolvedValue(owing);
+    await renderPage();
+    // METRICS says 2 plants and ₹1,20,000; the rows say 1 and ₹40,000.50.
+    const card = screen.getByRole("link", { name: /commissioned · balance due/i });
+    expect(card).toHaveTextContent(`${formatCurrency(40000.5)} due on commissioned plants`);
+    expect(card).not.toHaveTextContent(formatCurrency(120000));
+  });
+
+  it("stays live for a past month, and says it is not as at the month's end", async () => {
+    load.mockResolvedValue(owing);
+    await renderPage("2026-10");
+    const section = screen.getByTestId("still-to-collect");
+    expect(section).toHaveTextContent("as of 24 Nov 2026");
+    expect(section).toHaveTextContent("not as at the end of October 2026");
+    expect(within(section).getByRole("link", { name: /^still to collect/i })).toHaveTextContent(
+      formatCurrency(190000.5),
+    );
+  });
+
+  it("says nothing is owed when every live project is paid up", async () => {
+    load.mockResolvedValue({
+      ...DATA,
+      sales: DATA.sales.map((s) => ({ ...s, balanceDue: 0 })),
+    });
+    await renderPage();
+    expect(screen.getByText(/Nothing to collect: every live project is paid up/)).toBeInTheDocument();
   });
 });

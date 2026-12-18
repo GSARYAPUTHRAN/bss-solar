@@ -240,7 +240,7 @@ describe("import_projects — a mixed batch", () => {
         .eq("project_id", project.id),
       "milestones",
     );
-    expect(milestones).toHaveLength(9);
+    expect(milestones).toHaveLength(8);
     expect(milestones.every((m) => m.status === "completed")).toBe(true);
   });
 
@@ -343,10 +343,9 @@ describe("import_projects — a mixed batch", () => {
       "milestones",
     );
     expect(milestones.map((m) => m.status)).toEqual([
-      "completed",
-      "completed",
-      "completed", // before material_dispatch (sort 4)
+      "completed", // before material_dispatch (sort 2)
       "in_progress",
+      "pending",
       "pending",
       "pending",
       "pending",
@@ -409,7 +408,7 @@ describe("import_projects — resolved coordinators, plans and cancellations", (
       order_date: "2026-01-13",
       coordinator_ids: [RAHUL],
       consumer_number: consumerV3(n),
-      current_stage: "site_feasibility_survey",
+      current_stage: "kseb_portal_registration",
       is_completed: false,
       incentives: [],
       payments: [],
@@ -652,7 +651,7 @@ describe("import_projects — resolved coordinators, plans and cancellations", (
         });
         // Not completed, so the one step is under way (in progress).
         expect(await milestonesOf(project.id)).toEqual([
-          { stage: "plant_commissioning", sort_order: 9, status: "in_progress", completed_at: null },
+          { stage: "plant_commissioning", sort_order: 8, status: "in_progress", completed_at: null },
         ]);
       }
     });
@@ -726,7 +725,7 @@ describe("import_projects — resolved coordinators, plans and cancellations", (
         completed_at: null,
       });
       const milestones = await milestonesOf(project.id);
-      expect(milestones).toHaveLength(9);
+      expect(milestones).toHaveLength(8);
       for (const m of milestones) {
         expect(m).toMatchObject({ status: "completed", completed_at: null });
       }

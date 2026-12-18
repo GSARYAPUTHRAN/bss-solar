@@ -6,11 +6,12 @@ import { rolledBack, serviceClient, USERS } from "./helpers";
 import { createFixtures, uniqueTag } from "./fixtures";
 
 /**
- * The 2026-11-04 migrations, the three 2026-12-17 team-feedback ones and the
- * 2026-12-18 multi-role and service ones are idempotent and keep their
- * promises when replayed over a database that already has them (CI re-applies
- * migrations; a hand-run must be safe too). Each is replayed twice inside a
- * transaction that is rolled back, so the stored database is never touched.
+ * The 2026-11-04 migrations, the three 2026-12-17 team-feedback ones, the
+ * 2026-12-18 multi-role and service ones and the 2026-12-19 ledger request ids
+ * and single-pass KPIs are idempotent and keep their promises when replayed
+ * over a database that already has them (CI re-applies migrations; a hand-run
+ * must be safe too). Each is replayed twice inside a transaction that is
+ * rolled back, so the stored database is never touched.
  *
  * Only the latest migration that defines an object can be replayed over the
  * current database unchanged: 20261104120100 (the list views and the KPIs) and
@@ -29,6 +30,15 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * VIEW refuses — 20261217120200, which drops and recreates the list views,
  * goes first. 20261218120000 skips its service_tickets_list once the view has
  * the 2026-12-18 site columns, so it re-runs followed by the two service ones.
+ * 20261219120100 redefines dashboard_metrics() (one pass over projects_list),
+ * so every chain through 20261217120200, which drops and recreates it, ends
+ * with it.
+ *
+ * 20261220120100 (milestone dates, the meter step, the survey on the work
+ * order) redefines guard_work_order_update, create_project_on_approval,
+ * seed_project_milestones and import_projects, so every chain that replays an
+ * older definition of one of them ends with it (its data steps are
+ * idempotent: see tests/integration/milestone-dates-and-steps.test.ts).
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -113,6 +123,18 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
                              '|' order by conrelid::regclass::text, conname)) as v
          from pg_constraint where connamespace = 'public'::regnamespace`,
     ),
+    indexes: await one(
+      `select md5(string_agg(indexdef, '|' order by tablename, indexname)) as v
+         from pg_indexes where schemaname = 'public'`,
+    ),
+    // Who may write which ledger column (the request ids are insert-only).
+    ledger_grants: await one(
+      `select md5(string_agg(table_name || '.' || column_name || ':' || grantee || ':' || privilege_type,
+                             '|' order by table_name, column_name, grantee, privilege_type)) as v
+         from information_schema.column_privileges
+        where table_schema = 'public'
+          and table_name in ('payments', 'coordinator_incentive_payments')`,
+    ),
   };
 }
 
@@ -121,30 +143,34 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
  * and of the ones before.
  */
 const AFTER_TEAM_FEEDBACK_VIEWS =
-  "20261217130000+20261218120000+20261218120100+20261218120200";
+  "20261217130000+20261218120000+20261218120100+20261218120200+20261219120100+20261220120100";
 
 describe.each([
   ["20261104120000", "the purposes migration"],
   [
     `20261104120200+20261217120200+${AFTER_TEAM_FEEDBACK_VIEWS}`,
-    "the import v4 migration, then the team-feedback views, documents-before-tracking, multi-role and service ones",
+    "the import v4 migration, then the team-feedback views, documents-before-tracking, multi-role, service and single-pass KPIs ones",
   ],
   ["20261217120000", "the supervisor enum migration"],
   [
     `20261217120100+20261217120200+${AFTER_TEAM_FEEDBACK_VIEWS}`,
-    "the team-feedback schema and views migrations, then the documents-before-tracking, multi-role and service ones",
+    "the team-feedback schema and views migrations, then the documents-before-tracking, multi-role, service and single-pass KPIs ones",
   ],
   [
     `20261217120200+${AFTER_TEAM_FEEDBACK_VIEWS}`,
-    "the team-feedback views migration, then the documents-before-tracking, multi-role and service ones",
+    "the team-feedback views migration, then the documents-before-tracking, multi-role, service and single-pass KPIs ones",
   ],
   [
-    "20261218120000+20261218120100+20261218120200",
-    "the multi-role migration, then the two service ones",
+    "20261218120000+20261218120100+20261218120200+20261220120100",
+    "the multi-role migration, then the two service ones and the milestone dates and steps one",
   ],
   ["20261218120100", "the service-only plants migration"],
   ["20261218120200", "the service views migration"],
   ["20261218120100+20261218120200", "the two service migrations"],
+  ["20261219120000", "the ledger request ids migration"],
+  ["20261219120100", "the single-pass KPIs migration"],
+  ["20261220120000", "the meter installation stage migration"],
+  ["20261220120100", "the milestone dates and steps migration"],
 ])("re-running %s", (prefixes, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({

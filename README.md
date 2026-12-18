@@ -78,7 +78,7 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   project reopened on an old date whose deadline has passed comes back expired, and the
   dialog says so).
   The dashboard has a *Cancelled / Refunded* tile, and the lists filter on both.
-- **Project Tracker** — Kanban board (default view) plus a filterable list. Approving a work order creates an active project that auto-seeds the 9 KSEB/ANERT milestones with per-milestone status and notes. A solar sale approved with its KSEB feasibility date starts at *Material Dispatch*: the survey, KSEB registration and feasibility clearance steps are marked done, dated the feasibility day.
+- **Project Tracker** — Kanban board (default view) plus a filterable list. Approving a work order creates an active project that auto-seeds the 8 KSEB/ANERT milestones (Portal Registration, Material Dispatch, Structure Fabrication, Panel Installation, WCR Submitted, Meter Installation, KSEB Inspection, Plant Commissioning) with per-milestone status, notes, the day each was **done** and who last updated it. A solar work order is approved only with its **site survey date** and its **KSEB feasibility date** (both on the work order; a coordinator of the sale may set them while it is pending, only the office after). The **Meter Installation** step is the one a coordinator of the sale updates themselves; the sale's coordinators and the office are told when WCR is submitted, when the meter is in, and every week it waits. Approval completes no step.
 - **Days in stage** — every live project shows how long it has been in its current stage
   (IST calendar days since the database last restamped `projects.stage_entered_at`): a chip
   on the board card, "· 12 days" after the stage in the list plus a sortable *In stage*
@@ -134,8 +134,7 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   filter, and a badge wherever the project is shown.
 - **KSEB feasibility & fees** — the feasibility date is entered when a solar work order is
   logged (required; a coordinator can no longer change it once the office has reviewed the
-  order, the office can always correct it). Older projects without one capture it when the
-  *KSEB Feasibility Clearance* milestone completes. KSEB's rule: a feasibility is valid for
+  order, the office can always correct it). The site survey date is recorded beside it. KSEB's rule: a feasibility is valid for
   **30 days** from its date and is **never renewed** — the plant must be commissioned by
   the deadline. Work orders, projects, the board and the list show the days left ("Expiring"
   in the last 10 days, "Expired N days ago" after), the lists filter on *expiring*,
@@ -214,8 +213,23 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   incentives paid, each compared with the previous month and the same month last year (the
   current month is compared day-for-day, "1–24 Nov vs 1–24 Oct"). It adds the financial year
   to date (April–March) against last year, a 12-month trend, a by-coordinator table (a shared
-  sale is split exactly between its coordinators) and an *as of today* snapshot. Downloads:
-  a **PDF** report and **CSV** files of the month's sales, collections and the trend.
+  sale is split exactly between its coordinators) and an *as of today* snapshot. Right after
+  the headline figures, **Still to collect** shows what clients still owe, live as of today
+  whichever month is picked: every live project's balance due (contract − advance − contract
+  payments + refunds − write-offs; KSEB fees never count; an overpaid project never lowers
+  it), split into *Commissioned · due now* — exactly the dashboard's *Outstanding
+  Collections* — and *In progress*; sales awaiting approval and overpaid projects are shown
+  apart, cancelled and refunded projects owe nothing. A per-coordinator table (shared sales
+  split evenly) and the ten largest commissioned balances follow; a **Live projects by stage** table (also in the PDF and CSV) lists the eight steps and Commissioned with projects, contract value, received and still to collect, as of today, its to-collect total equal to the Still-to-collect figure; each tile and name opens the
+  projects list filtered to exactly those rows (*Payment: Balance outstanding*). The figure is
+  only as good as the ledger: imported sales whose later payments were never entered show as
+  owing. (The work-orders list's *Balance outstanding* is larger by design: it includes sales
+  awaiting approval.) On a past month the section says its figures are today's, not as at the
+  end of that month (contracts are not versioned, so a month-end balance cannot be rebuilt).
+  Downloads: a **PDF** report (with the still-to-collect block, no phone numbers) and **CSV**
+  files of the month's sales, collections and the trend, and of still to collect (named by
+  the day; no phone numbers). The report reads every sale, advance and project two
+  1,000-row pages at a time, with no date filter (still to collect needs every project).
 - **Services report** (office and supervisors, *Reports → Services*) — service visits
   completed per engineer and in total for a month or all time (routine / ad-hoc, charges
   billed), what each engineer has open, in progress and overdue now, a 12-month trend,
@@ -224,6 +238,30 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   **BSS projects** and **service-only plants**; the CSV has each visit's consumer number and
   kind of site. Complaints by brand stay BSS projects only.
 - **Scalable lists** — every list paginates, filters, sorts and searches **server-side** (URL-driven) via RLS-respecting Postgres views, so they hold up at large data volumes.
+- **Loading and waiting** — built for phones on mobile data:
+  - a thin **top bar** shows only while a page the person asked for is on its way (a link or
+    a button that opens another page); it never shows for Next's prefetches, a server action,
+    a background refresh, the bell's unread-count check or analytics, ends when the new page
+    has rendered, and is never left running after a Ctrl/Cmd/middle-click or a download.
+    After 8 seconds a small *Still loading — check your connection* note offers **Retry**;
+  - **filters, search, sort, paging, tabs and the report's month picker** show the new value
+    at once and keep the old rows on screen, dimmed and marked busy, until the new ones
+    arrive — never an empty table, never an overlay. A filter that matches nothing says
+    *No matches* with *Clear filters*, not the first-time "nothing here yet";
+  - a page opened from a list shows a **skeleton shaped like it**; the dashboard's tiles and
+    tables, and the projects incentive totals, stream in on their own, each with its own
+    *Try again* if it fails (only an error reference is shown);
+  - **only actions whose result must be seen before acting again block**, and only their own
+    form, dialog or button: payments, write-offs, refunds, incentive payments, approvals,
+    milestones, cancellations, deletes, team and role changes, import, sign-in and out. A
+    **money dialog** cannot be closed or sent twice while it saves, and carries one request
+    id per opening, so a retry after a lost answer records nothing new (the database refuses
+    a second row with the same id);
+  - the **projects board** reads only the columns its cards and search use, two pages at a
+    time, and draws 25 cards per lane with **Show all N** (the lane's count is always whole);
+    **Back** from a project returns to the board or list it was opened from, with its
+    filters. Dense lists of links (board cards, ticket cards, tiles) prefetch on touch,
+    hover or focus, not for being on screen.
 - **Search by consumer number and phone** — every search box (work orders, projects list and
   board, service tickets for the desk and coordinators, an engineer's worklist) finds a client
   by name, phone or KSEB consumer number however it was typed: "1156 30-4/012.5" is found as
@@ -465,6 +503,21 @@ public/brand/                  # Official logo assets from bsssolar.com
 ¹ For now: admins hold the delete permission until the owner takes it back — see
 [Making deletes Super Admin-only again](#making-deletes-super-admin-only-again).
 
+### Sessions
+
+- The proxy (`src/proxy.ts` → `src/lib/supabase/middleware.ts`) asks Supabase Auth
+  (`getUser()`) on **every** request — pages, navigations, prefetches and server actions — so
+  signing out (which ends the account's sessions on every device), a revoked session or a
+  deleted account is refused on the very next request. Its matcher must cover every route:
+  `src/proxy.test.ts` compiles it with Next's own code and checks each page and route.
+- Behind it, pages and actions take **who** is calling from the session's token, verified
+  locally (`getClaims()`, ES256: no second Auth round trip), and **what they may do** from their
+  `profiles` row, read fresh on every request — never from the token or a request header.
+- The actions that use the service role (adding, editing and deleting team members) ask Auth
+  again themselves (`assertLiveSession`): there RLS does not apply.
+- An account without a staff profile is turned away by every page and stays on the sign-in page
+  (signing in tells it to contact the office) — it never bounces between a page and `/login`.
+
 ### The Super Admin seat
 
 - There is **exactly one**, enforced by a partial unique index on `profiles`.
@@ -674,7 +727,12 @@ Then make sure the team's accounts exist, **Check file**, and bulk-import. See
   the bell it rings), a solar sale from its required KSEB feasibility date through
   approval at Material Dispatch, the board's days-in-stage chip, commissioning with the
   panel and inverter brands (and the ticket filters by brand), to the invoices and
-  certificates handover and its WhatsApp message. Every spec owns the data it changes —
+  certificates handover and its WhatsApp message. The speed release adds: *Still to
+  collect* against the rows behind it (and office-only), a filter that keeps its rows while
+  it loads and a refresh with no overlay, a long board lane with *Show all* and Back to the
+  board or list, a money dialog that sends once (and records once after a lost answer), the
+  top bar for navigations only, and a 375 px phone pass over the dashboard, projects, board,
+  reports and new ticket. Every spec owns the data it changes —
   it deletes only what it created — so the suite can be re-run without resetting the
   database.
 - The **integration** suite counts some seed rows exactly (the one sale Rahul and Priya

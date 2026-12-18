@@ -294,10 +294,11 @@ describe("parseImportRow — required columns and defaults", () => {
       consumer_number: null,
       kseb_section: null,
       notes: null,
-      current_stage: "site_feasibility_survey",
+      current_stage: "kseb_portal_registration",
       is_completed: false,
       commissioned_on: null,
       feasibility_date: null,
+      site_survey_on: null,
       incentives: [],
       cancellation: null,
       cancelled_on: null,
@@ -519,8 +520,27 @@ describe("parseImportRow — stage, commissioning and feasibility", () => {
     expect(problems({ ...BASE, current_stage: "bogus" })).toMatch(/current_stage "bogus"/);
   });
 
+  it("a sheet from before the change: the removed steps start at the first step, the old combined step is the meter", () => {
+    for (const old of ["site_feasibility_survey", "Site Feasibility Survey", "kseb_feasibility_clearance", "KSEB Feasibility Clearance"]) {
+      expect(parsed({ ...BASE, current_stage: old }).current_stage).toBe("kseb_portal_registration");
+    }
+    expect(parsed({ ...BASE, current_stage: "KSEB Inspection & Bi-directional Meter" }).current_stage).toBe("meter_installation");
+    expect(parsed({ ...BASE, current_stage: "meter_installation" }).current_stage).toBe("meter_installation");
+    expect(parsed({ ...BASE, current_stage: "KSEB Inspection" }).current_stage).toBe("kseb_inspection_meter");
+  });
+
+  it("reads the optional site survey date; blank is not recorded", () => {
+    expect(parsed(BASE).site_survey_on).toBeNull();
+    expect(parsed({ ...BASE, site_survey_on: "2026-08-14" }).site_survey_on).toBe("2026-08-14");
+  });
+
+  it("refuses a survey date in the future, or on a custom plan", () => {
+    expect(problems({ ...BASE, site_survey_on: "2999-01-01" })).toMatch(/site_survey_on/);
+    expect(problems({ ...BASE, plan_type: "custom", site_survey_on: "2026-08-14" })).toMatch(/custom plan has no site survey/);
+  });
+
   it("starts a blank stage at the first KSEB stage", () => {
-    expect(parsed(BASE).current_stage).toBe("site_feasibility_survey");
+    expect(parsed(BASE).current_stage).toBe("kseb_portal_registration");
   });
 
   it("forces the final stage when commissioned", () => {
@@ -712,7 +732,7 @@ describe("parseImportRow — custom plans", () => {
   });
 
   it("never carries a stage its plan has no milestone for", () => {
-    const stages = ["", "site_feasibility_survey", "panel_installation", "plant_commissioning", "completed", "plant_complete"];
+    const stages = ["", "kseb_portal_registration", "panel_installation", "plant_commissioning", "completed", "plant_complete"];
     for (const plan_type of ["", "solar", "custom"]) {
       for (const current_stage of stages) {
         for (const is_completed of ["", "yes", "no"]) {
@@ -748,7 +768,7 @@ describe("parseImportRow — cancelled and refunded", () => {
       cancellation: "refunded",
       cancelled_on: "2025-02-01",
       cancellation_remarks: "REFUNDED",
-      current_stage: "site_feasibility_survey",
+      current_stage: "kseb_portal_registration",
       is_completed: false,
     });
   });
@@ -1654,7 +1674,7 @@ describe("a sheet with every quirk of the real one", () => {
       cancellation_remarks: "REFUNDED",
       cancelled_on: null,
       is_completed: false,
-      current_stage: "site_feasibility_survey",
+      current_stage: "kseb_portal_registration",
       order_date: "2025-01-13",
     });
   });

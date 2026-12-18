@@ -26,6 +26,7 @@ import { ServicesBrandTable } from "@/components/reports/services-brand-table";
 import { ServicesCompletedList } from "@/components/reports/services-completed-list";
 import { ServicesCsvButton } from "@/components/reports/services-csv-button";
 import { ServicesEngineerTable } from "@/components/reports/services-engineer-table";
+import { InPlaceBody, InPlaceScope } from "@/components/layout/in-place";
 import { ServicesPeriodPicker } from "@/components/reports/services-period-picker";
 import { ServicesTrend } from "@/components/reports/services-trend";
 
@@ -71,145 +72,152 @@ export default async function ServicesReportPage({
   const report = buildServiceReport({ tickets, engineers, brandStats, period, today });
   const { total, bySite } = report;
 
+  // A period picked: the figures stay, dimmed, until the new period's are in.
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold tracking-tight">Services · {report.label}</h2>
-          <p className="text-sm text-muted-foreground">
-            Service visits completed by each engineer, and what is on their list now.
-          </p>
+    <InPlaceScope>
+      <div className="space-y-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="space-y-1">
+            <h2 className="text-lg font-semibold tracking-tight">Services · {report.label}</h2>
+            <p className="text-sm text-muted-foreground">
+              Service visits completed by each engineer, and what is on their list now.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <ServicesPeriodPicker value={periodParam(period)} options={report.options} />
+            <InPlaceBody>
+              <ServicesCsvButton
+                csv={servicesCsv(report.completed)}
+                filename={servicesCsvFilename(period)}
+              />
+            </InPlaceBody>
+          </div>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <ServicesPeriodPicker value={periodParam(period)} options={report.options} />
-          <ServicesCsvButton
-            csv={servicesCsv(report.completed)}
-            filename={servicesCsvFilename(period)}
-          />
-        </div>
+
+        <InPlaceBody className="space-y-6">
+          <KpiGroup title={report.label}>
+            <StatCard
+              label="Completed"
+              value={total.completed}
+              icon={CheckCircle2}
+              accent={ACCENT.emerald}
+              hint="Routine and ad-hoc visits"
+            />
+            <StatCard
+              label="Routine 6-month"
+              value={total.routine}
+              icon={CalendarCheck}
+              accent={ACCENT.indigo}
+              hint="6-month checks completed"
+            />
+            <StatCard
+              label="Ad-hoc"
+              value={total.adhoc}
+              icon={Wrench}
+              accent={ACCENT.amber}
+              hint="Visits for a reported issue"
+            />
+            <StatCard
+              label="Service charges billed"
+              value={formatCurrency(total.charges)}
+              icon={IndianRupee}
+              accent={ACCENT.emerald}
+              hint="Ticket totals of completed visits"
+            />
+          </KpiGroup>
+
+          <KpiGroup
+            title="Completed, by site"
+            description={`The ${total.completed} completed visits in ${report.label}: plants BSS installed, and plants it only services.`}
+          >
+            <StatCard
+              label="BSS projects"
+              value={bySite.project}
+              icon={KanbanSquare}
+              accent={ACCENT.indigo}
+              hint="Plants BSS installed"
+            />
+            <StatCard
+              label="Service-only plants"
+              value={bySite.servicePlant}
+              icon={SunMedium}
+              accent={ACCENT.amber}
+              hint="Plants BSS services but did not install"
+            />
+            {bySite.none > 0 && (
+              <StatCard
+                label="No site"
+                value={bySite.none}
+                icon={Wrench}
+                accent={ACCENT.blue}
+                hint="Tickets whose project was deleted"
+              />
+            )}
+          </KpiGroup>
+
+          <KpiGroup title="Right now" description="Where every ticket stands today, whatever the period.">
+            <StatCard
+              label="Open + scheduled"
+              value={total.openScheduled}
+              icon={Clock}
+              accent={ACCENT.blue}
+              hint="Waiting for a visit"
+            />
+            <StatCard
+              label="In progress"
+              value={total.inProgress}
+              icon={Hammer}
+              accent={ACCENT.indigo}
+              hint="Work started"
+            />
+            <StatCard
+              label="Overdue"
+              value={total.overdue}
+              icon={AlertTriangle}
+              accent={ACCENT.red}
+              hint="Past the scheduled date, not done"
+            />
+          </KpiGroup>
+
+          <Section
+            title="By engineer"
+            description={`Completed, routine, ad-hoc, charges and cancelled: ${report.label}. Open, in progress and overdue: now.`}
+          >
+            <ServicesEngineerTable rows={report.rows} total={total} />
+          </Section>
+
+          {report.trend && period.kind === "month" && (
+            <Section
+              title="Completed per month"
+              description={`The 12 months to ${monthName(period.month)}.`}
+            >
+              <ServicesTrend trend={report.trend} today={today} />
+            </Section>
+          )}
+
+          <Section
+            title="Complaints by brand"
+            description={`Ad-hoc tickets raised${
+              period.kind === "month" ? ` in ${report.label}` : ""
+            } on BSS projects' plants with each brand, against the commissioned plants with it. Highest rate first.`}
+          >
+            <div className="grid gap-6 lg:grid-cols-2">
+              <ServicesBrandTable kind="panel" rows={report.brands.panel} />
+              <ServicesBrandTable kind="inverter" rows={report.brands.inverter} />
+            </div>
+          </Section>
+
+          <Section
+            title="Completed visits"
+            description={`${report.completed.length} in ${report.label}, latest first.`}
+          >
+            <ServicesCompletedList services={report.completed} periodLabel={report.label} />
+          </Section>
+
+          <CountingNote />
+        </InPlaceBody>
       </div>
-
-      <KpiGroup title={report.label}>
-        <StatCard
-          label="Completed"
-          value={total.completed}
-          icon={CheckCircle2}
-          accent={ACCENT.emerald}
-          hint="Routine and ad-hoc visits"
-        />
-        <StatCard
-          label="Routine 6-month"
-          value={total.routine}
-          icon={CalendarCheck}
-          accent={ACCENT.indigo}
-          hint="6-month checks completed"
-        />
-        <StatCard
-          label="Ad-hoc"
-          value={total.adhoc}
-          icon={Wrench}
-          accent={ACCENT.amber}
-          hint="Visits for a reported issue"
-        />
-        <StatCard
-          label="Service charges billed"
-          value={formatCurrency(total.charges)}
-          icon={IndianRupee}
-          accent={ACCENT.emerald}
-          hint="Ticket totals of completed visits"
-        />
-      </KpiGroup>
-
-      <KpiGroup
-        title="Completed, by site"
-        description={`The ${total.completed} completed visits in ${report.label}: plants BSS installed, and plants it only services.`}
-      >
-        <StatCard
-          label="BSS projects"
-          value={bySite.project}
-          icon={KanbanSquare}
-          accent={ACCENT.indigo}
-          hint="Plants BSS installed"
-        />
-        <StatCard
-          label="Service-only plants"
-          value={bySite.servicePlant}
-          icon={SunMedium}
-          accent={ACCENT.amber}
-          hint="Plants BSS services but did not install"
-        />
-        {bySite.none > 0 && (
-          <StatCard
-            label="No site"
-            value={bySite.none}
-            icon={Wrench}
-            accent={ACCENT.blue}
-            hint="Tickets whose project was deleted"
-          />
-        )}
-      </KpiGroup>
-
-      <KpiGroup title="Right now" description="Where every ticket stands today, whatever the period.">
-        <StatCard
-          label="Open + scheduled"
-          value={total.openScheduled}
-          icon={Clock}
-          accent={ACCENT.blue}
-          hint="Waiting for a visit"
-        />
-        <StatCard
-          label="In progress"
-          value={total.inProgress}
-          icon={Hammer}
-          accent={ACCENT.indigo}
-          hint="Work started"
-        />
-        <StatCard
-          label="Overdue"
-          value={total.overdue}
-          icon={AlertTriangle}
-          accent={ACCENT.red}
-          hint="Past the scheduled date, not done"
-        />
-      </KpiGroup>
-
-      <Section
-        title="By engineer"
-        description={`Completed, routine, ad-hoc, charges and cancelled: ${report.label}. Open, in progress and overdue: now.`}
-      >
-        <ServicesEngineerTable rows={report.rows} total={total} />
-      </Section>
-
-      {report.trend && period.kind === "month" && (
-        <Section
-          title="Completed per month"
-          description={`The 12 months to ${monthName(period.month)}.`}
-        >
-          <ServicesTrend trend={report.trend} today={today} />
-        </Section>
-      )}
-
-      <Section
-        title="Complaints by brand"
-        description={`Ad-hoc tickets raised${
-          period.kind === "month" ? ` in ${report.label}` : ""
-        } on BSS projects' plants with each brand, against the commissioned plants with it. Highest rate first.`}
-      >
-        <div className="grid gap-6 lg:grid-cols-2">
-          <ServicesBrandTable kind="panel" rows={report.brands.panel} />
-          <ServicesBrandTable kind="inverter" rows={report.brands.inverter} />
-        </div>
-      </Section>
-
-      <Section
-        title="Completed visits"
-        description={`${report.completed.length} in ${report.label}, latest first.`}
-      >
-        <ServicesCompletedList services={report.completed} periodLabel={report.label} />
-      </Section>
-
-      <CountingNote />
-    </div>
+    </InPlaceScope>
   );
 }
 

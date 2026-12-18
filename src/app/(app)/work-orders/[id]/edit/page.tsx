@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireWorkOrderRole } from "@/lib/auth";
 import { canEditContractTerms } from "@/lib/domain/payment";
-import { feasibilityDateLocked } from "@/lib/domain/work-order-feasibility";
+import { feasibilityDateLocked, siteSurveyLocked } from "@/lib/domain/work-order-feasibility";
 import { workOrdersRepository } from "@/server/data";
 import { updateWorkOrder } from "../../actions";
 import { Page, PageHeader, Section } from "@/components/layout";
@@ -43,6 +43,7 @@ export default async function EditWorkOrderPage({
           workOrder={wo}
           contractTermsLocked={!canEditContractTerms(profile.role, wo.status)}
           feasibilityLocked={feasibilityDateLocked(profile.role, wo)}
+          siteSurveyLocked={siteSurveyLocked(profile.role, wo)}
           error={error}
           cancelHref={`/work-orders/${wo.id}`}
           submitLabel="Save Changes"

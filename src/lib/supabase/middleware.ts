@@ -72,6 +72,13 @@ export async function updateSession(request: NextRequest) {
   );
 
   // IMPORTANT: Do not run code between createServerClient and getUser().
+  //
+  // getUser() — not the cheaper local getClaims() — on purpose: it asks the
+  // Auth server, so a session signed out or revoked elsewhere, or an account
+  // that was deleted, is refused on its very next request (pages, navigations,
+  // prefetches and server actions alike), and it refreshes an expiring session
+  // into the cookies the page then reads. The pages behind this proxy rely on
+  // it: they only verify the token locally (lib/supabase/verified-user.ts).
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -89,11 +96,32 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (user && path === "/login") {
+  // A signed-in person is sent on to the console only when it will admit them.
+  // An account with no staff profile is turned away by every page guard
+  // (lib/auth.ts → /login), so bouncing it back would loop "/" ⇄ "/login": it
+  // stays on the sign-in page instead. One read, and only on /login.
+  if (user && path === "/login" && (await hasStaffProfile(supabase, user.id))) {
     const url = request.nextUrl.clone();
     url.pathname = "/";
     return NextResponse.redirect(url);
   }
 
   return supabaseResponse;
+}
+
+/**
+ * Whether the signed-in account has its `profiles` row (read with its own
+ * session: RLS lets anyone read their own). A failed read counts as no: the
+ * sign-in page is a safe place to leave someone, a bounce is not.
+ */
+async function hasStaffProfile(
+  supabase: ReturnType<typeof createServerClient>,
+  userId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id")
+    .eq("id", userId)
+    .maybeSingle();
+  return !error && data !== null;
 }

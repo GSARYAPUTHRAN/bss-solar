@@ -6,8 +6,8 @@ import { fillFeasibilityDate } from "./support/work-orders";
 
 /**
  * The monthly management report (/reports): office only, a month picker that
- * navigates, every section on the page, and the four downloads (PDF + three
- * CSVs) built in the browser.
+ * navigates, every section on the page, and the downloads (PDF + four CSVs)
+ * built in the browser.
  *
  * Seeded figures move with the day the seed was loaded and with what other
  * specs create, so nothing here asserts a total: the spec creates its own sale
@@ -140,6 +140,54 @@ test("the monthly report shows a new sale and its advance, on screen and in ever
   });
 });
 
+/** ₹1,84,32,500.5 → 18432500.5 */
+function rupees(text: string): number {
+  return Number(text.replace(/[^\d.]/g, ""));
+}
+
+test("still to collect adds up, and its tiles open exactly the rows counted", async ({ page }) => {
+  await signIn(page, ACCOUNTS.admin);
+  await page.goto("/reports");
+  const section = page.getByTestId("still-to-collect");
+  await expect(section.getByRole("heading", { name: /^Still to collect · as of / })).toBeVisible();
+
+  const tile = (name: RegExp) => section.getByRole("link", { name });
+  const amount = async (name: RegExp) =>
+    rupees((await tile(name).locator("p").nth(1).textContent()) ?? "");
+  const total = await amount(/^still to collect/i);
+  const commissioned = await amount(/commissioned · due now/i);
+  const inProgress = await amount(/^in progress/i);
+  expect(Math.round(total * 100)).toBe(Math.round((commissioned + inProgress) * 100));
+
+  // The commissioned figure is the dashboard's Outstanding Collections.
+  await page.goto("/");
+  const outstanding = page.getByRole("link", { name: /outstanding collections/i });
+  await expect(outstanding).toBeVisible();
+  expect(rupees((await outstanding.locator("p").nth(1).textContent()) ?? "")).toBe(commissioned);
+
+  await page.goto("/reports");
+  await tile(/^in progress/i).click();
+  await expect(page).toHaveURL(/\/projects\?view=list&status=active&payment=pending/);
+  // The list says why it is narrowed, and can be cleared.
+  await expect(page.getByRole("combobox").filter({ hasText: "Balance outstanding" })).toBeVisible();
+  await expect(page.getByRole("combobox").filter({ hasText: /^Active$/ })).toBeVisible();
+
+  await page.goto("/reports");
+  const csv = await download(page, "Still to collect (CSV)");
+  expect(csv.name).toMatch(/^bss-to-collect-\d{4}-\d{2}-\d{2}\.csv$/);
+  expect([...csv.bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  const lines = csv.text.replace(/^\uFEFF/, "").split("\n");
+  expect(lines[0]).toBe(
+    "as_of,section,name,coordinators,projects,commissioned_due_now,in_progress,total,last_payment_on,contract_value,received",
+  );
+  expect(lines[1]).toContain(",summary,Still to collect,");
+  // The by-stage table: the eight steps and Commissioned, then its total.
+  const byStage = lines.filter((l) => l.includes(",by_stage,"));
+  expect(byStage).toHaveLength(9);
+  expect(byStage[5]).toContain("Meter Installation");
+  expect(lines.some((l) => l.includes(",by_stage_total,"))).toBe(true);
+});
+
 test("choosing a month navigates to it, and a bad month falls back to now", async ({ page }) => {
   const month = currentMonth();
   const previous = previousMonth(month);
@@ -204,8 +252,30 @@ test("on a phone the report never scrolls the page sideways", async ({ page }) =
   const scrolls = await scroller.evaluate((el) => el.scrollWidth > el.clientWidth);
   expect(scrolls).toBe(true);
   // Tap targets.
-  for (const name of ["Download PDF", "Sales (CSV)"]) {
+  for (const name of ["Download PDF", "Sales (CSV)", "Still to collect (CSV)"]) {
     const box = await page.getByRole("button", { name }).boundingBox();
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(40);
   }
+  // Still to collect: tiles with paise fit, its tables scroll inside their cards,
+  // and a call button is a 40 px target.
+  const section = page.getByTestId("still-to-collect");
+  await expect(section).toBeVisible();
+  for (const tile of await section.getByRole("link", { name: /still to collect|due now|in progress/i }).all()) {
+    const fits = await tile
+      .locator("p")
+      .nth(1)
+      .evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+    expect(fits).toBe(true);
+  }
+  const call = section.getByRole("link", { name: /^Call / }).first();
+  if (await call.count()) {
+    const box = await call.boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(40);
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(40);
+  }
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
 });

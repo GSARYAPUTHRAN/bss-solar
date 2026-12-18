@@ -231,7 +231,6 @@ async function createAsManager(profile: Profile, formData: FormData): Promise<Re
       kseb_section: plant.data.kseb_section,
       plant_capacity: plant.data.plant_capacity,
       cancellation: null,
-      is_completed: true,
       open_tickets: 0,
       open_ticket_no: null,
     };

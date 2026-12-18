@@ -1,6 +1,6 @@
 "use client";
 
-import { useOptimistic, useTransition } from "react";
+import { useOptimistic } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import {
@@ -11,7 +11,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useInPlaceTransition } from "@/components/layout/in-place";
 import { ALL_TIME, type PeriodOption } from "@/lib/domain/service-report";
+import { navigateInPlace } from "@/lib/loading/navigation-events";
 
 /** The Services report's own route. */
 export const SERVICES_REPORT_PATH = "/reports/services";
@@ -23,8 +25,8 @@ export function servicesReportHref(value: string): string {
 
 /**
  * Month (or "All time") picker for the Services report. Picking one navigates;
- * the new choice shows at once and a spinner runs until the page has the new
- * figures.
+ * the new choice shows at once, and the report stays (dimmed, InPlaceBody) with
+ * a spinner here until the page has the new figures.
  */
 export function ServicesPeriodPicker({
   value,
@@ -36,14 +38,14 @@ export function ServicesPeriodPicker({
   options: PeriodOption[];
 }) {
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useInPlaceTransition();
   const [shown, setShown] = useOptimistic(value);
 
   function pick(next: string) {
     if (next === shown) return;
     startTransition(() => {
       setShown(next);
-      router.push(servicesReportHref(next), { scroll: false });
+      navigateInPlace(() => router.push(servicesReportHref(next), { scroll: false }));
     });
   }
 

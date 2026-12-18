@@ -52,7 +52,7 @@ describe("deriveProjectStage", () => {
   it("marks complete and uses the last stage when all milestones are done", () => {
     const res = deriveProjectStage([
       M("site_feasibility_survey", 1, "completed"),
-      M("plant_commissioning", 9, "completed"),
+      M("plant_commissioning", 8, "completed"),
     ]);
     expect(res).toEqual({ currentStage: "plant_commissioning", isCompleted: true });
   });
@@ -79,10 +79,10 @@ describe("projectProgress", () => {
     ).toEqual({ done: 2, total: 3, pct: 67 });
   });
 
-  it("falls back to the 9-stage denominator when milestones are absent", () => {
+  it("falls back to the 8-stage denominator when milestones are absent", () => {
     const p = projectProgress({ milestones: null });
     expect(p.done).toBe(0);
-    expect(p.total).toBe(9); // PROJECT_STAGES.length, never a stale magic 8
+    expect(p.total).toBe(8); // PROJECT_STAGES.length, never a stale magic number
     expect(p.pct).toBe(0);
   });
 });

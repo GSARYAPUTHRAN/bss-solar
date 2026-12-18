@@ -51,7 +51,7 @@ const SELECT = `id, coordinator_id, client_name, client_phone, address,
   plan_type, plant_capacity, plant_capacity_kw, advance_amount, advance_method,
   advance_paid_on, advance_reference, total_cost, order_date,
   status, consumer_number, notes, kseb_section, financing_type, loan_bank_name,
-  feasibility_date, location_url, created_at, updated_at,
+  feasibility_date, site_survey_on, location_url, created_at, updated_at,
   coordinators:work_order_coordinators!work_order_coordinators_work_order_id_fkey(
     coordinator_id, sort_order, created_at,
     profile:profiles!work_order_coordinators_coordinator_id_fkey(id, full_name)
@@ -145,6 +145,12 @@ export interface WorkOrderDetailsInput {
    */
   feasibility_date: string | null;
   /**
+   * The day the site survey was done (solar only — the database refuses one on a
+   * custom plan, or one in the future). A solar order is approved only with it
+   * and the feasibility date. Left out, the stored date is kept.
+   */
+  site_survey_on?: string | null;
+  /**
    * An optional Google Maps link to the site (https only — the database checks
    * it). Left out, the stored link is kept (a form from before the field).
    */
@@ -187,6 +193,10 @@ export interface SetCoordinatorsResult {
   code?: string;
 }
 
+/** A reject that changed nothing: approved meanwhile, gone, or not the caller's. */
+export const REJECT_REFUSED =
+  "The work order was not rejected — it may have been approved meanwhile. Refresh the page.";
+
 export const workOrdersRepository = {
   async list(limit: number = LIST_QUERY_LIMIT): Promise<WorkOrderDetail[]> {
     const supabase = await createClient();
@@ -201,16 +211,22 @@ export const workOrdersRepository = {
   },
 
   /** Most-recent slice (flattened rows) for dashboard/overview contexts. */
+  /**
+   * The dashboard's latest sales: the list's default order (`page()` with no
+   * sort — newest order date, then newest created, then `id`), one read and
+   * no count of the whole view, which nothing here shows. A failed read throws.
+   */
   async recent(limit: number): Promise<WorkOrderListRow[]> {
-    const { rows } = await this.page({
-      page: 1,
-      pageSize: limit,
-      q: "",
-      sort: null,
-      dir: "desc",
-      filters: {},
-    });
-    return rows;
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("work_orders_list")
+      .select("*")
+      .order("order_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(0, limit - 1);
+    if (error) throw new Error(`Could not load work orders: ${error.message}`);
+    return (data ?? []) as WorkOrderListRow[];
   },
 
   /**
@@ -262,9 +278,14 @@ export const workOrdersRepository = {
       const plan = params.filters.plan;
       if (isPlanFilter(plan)) query = query.eq("plan_type", plan);
       // "Money still to collect" across the CRM, regardless of project stage. A
-      // cancelled or refunded project's balance is no longer receivable.
+      // cancelled or refunded project's balance is no longer receivable, and a
+      // rejected sale without a project was never owed (one with a live
+      // project counts by the project, as Still to collect does).
       if (params.filters.payment === "pending") {
-        query = query.gt("balance_due", 0).is("cancellation", null);
+        query = query
+          .gt("balance_due", 0)
+          .is("cancellation", null)
+          .or("status.neq.rejected,project_id.not.is.null");
       } else if (params.filters.payment === "settled") {
         query = query.lte("balance_due", 0);
       }
@@ -401,6 +422,26 @@ export const workOrdersRepository = {
       .update({ status })
       .eq("id", id);
     return { error: error?.message ?? null };
+  },
+
+  /**
+   * Reject a sale — only while it is not approved. Approving makes the project,
+   * so a sale rejected after that (a second office user on a page loaded before
+   * the approval) would be "rejected" with a live project. The status is checked
+   * in the same UPDATE, so the two cannot race; a row RLS filters out changes
+   * nothing without raising, so the changed row is asked back.
+   */
+  async reject(id: string): Promise<{ error: string | null }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("work_orders")
+      .update({ status: "rejected" })
+      .eq("id", id)
+      .neq("status", "approved")
+      .select("id");
+    if (error) return { error: error.message };
+    if (!data || data.length === 0) return { error: REJECT_REFUSED };
+    return { error: null };
   },
 
   /**

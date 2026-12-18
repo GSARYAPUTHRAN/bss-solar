@@ -31,7 +31,6 @@ function site(overrides: Partial<SiteOption> = {}): SiteOption {
     kseb_section: "Kowdiar",
     plant_capacity: "3kW",
     cancellation: null,
-    is_completed: true,
     open_tickets: 0,
     open_ticket_no: null,
     ...overrides,
@@ -137,10 +136,29 @@ describe("the site picker on the new-ticket page", () => {
   });
 });
 
+describe("the new-ticket page's reads", () => {
+  it("asks the service desk's engineers and brands beside the sites, not after them", async () => {
+    let release!: (v: { sites: SiteOption[]; truncated: boolean }) => void;
+    vi.mocked(ticketsRepository.siteOptions).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    const page = NewTicketPage({ searchParams: Promise.resolve({}) });
+    await vi.waitFor(() => expect(ticketsRepository.siteOptions).toHaveBeenCalled());
+    expect(profilesRepository.serviceEngineers).toHaveBeenCalledTimes(1);
+    expect(knownBrands).toHaveBeenCalledTimes(1);
+    release({ sites: [ANAND], truncated: false });
+    render(await page);
+    expect(screen.getByRole("heading", { name: "New Service Ticket" })).toBeInTheDocument();
+  });
+});
+
 describe("who raises what", () => {
   it("the office picks from every site and assigns an engineer", async () => {
     await render_();
-    expect(ticketsRepository.siteOptions).toHaveBeenCalled();
+    // Every site: two pages, asked for together.
+    expect(ticketsRepository.siteOptions).toHaveBeenCalledWith({ pagesAtOnce: 2 });
     expect(screen.getByRole("heading", { name: "New Service Ticket" })).toBeInTheDocument();
     expect(screen.getByText("Service engineer")).toBeInTheDocument();
     expect(screen.getByLabelText(/scheduled date/i)).toBeInTheDocument();
@@ -196,7 +214,8 @@ describe("who raises what", () => {
     as("coordinator");
     sitesAre([ANAND]);
     await render_({ project_id: "p1" });
-    expect(ticketsRepository.siteOptions).toHaveBeenCalled();
+    // Their own clients fit one page.
+    expect(ticketsRepository.siteOptions).toHaveBeenCalledWith({ pagesAtOnce: 1 });
     expect(profilesRepository.serviceEngineers).not.toHaveBeenCalled();
     expect(knownBrands).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: "Raise a service ticket" })).toBeInTheDocument();

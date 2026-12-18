@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const actions = vi.hoisted(() => ({
@@ -13,6 +13,7 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
 import { PaymentFormDialog } from "./payment-form-dialog";
+import { MONEY_NO_ANSWER_MESSAGE, SAVE_NO_ANSWER_MS } from "@/components/use-no-answer";
 
 const TODAY = "2026-10-10";
 
@@ -109,6 +110,144 @@ describe("PaymentFormDialog — record", () => {
     await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(actions.recordPayment).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends one request id per opening: the same on a retry, a new one the next time", async () => {
+    const user = userEvent.setup();
+    actions.recordPayment
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue({ ok: true, data: { message: "Payment of ₹25,000.00 recorded." } });
+    render(<PaymentFormDialog workOrderId="wo-1" today={TODAY} />);
+
+    await user.click(screen.getByRole("button", { name: /record payment/i }));
+    let dialog = await screen.findByRole("dialog");
+    await user.type(screen.getByLabelText(/amount/i), "25000");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await screen.findByRole("alert");
+    // The first send may have landed before the connection dropped: the retry
+    // carries the same id, so the server records the payment once.
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: /record payment/i }));
+    dialog = await screen.findByRole("dialog");
+    await user.type(screen.getByLabelText(/amount/i), "1000");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await waitFor(() => expect(actions.recordPayment).toHaveBeenCalledTimes(3));
+
+    const ids = actions.recordPayment.mock.calls.map(([, fd]) => (fd as FormData).get("request_id"));
+    expect(ids[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it("cannot be closed or sent again while it saves", async () => {
+    const user = userEvent.setup();
+    let answer!: (result: unknown) => void;
+    actions.recordPayment.mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    render(<PaymentFormDialog workOrderId="wo-1" today={TODAY} />);
+
+    await user.click(screen.getByRole("button", { name: /record payment/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(screen.getByLabelText(/amount/i), "25000");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await waitFor(() => expect(actions.recordPayment).toHaveBeenCalledTimes(1));
+
+    // A second send before the first is answered (a double tap that beat
+    // the button's disabling) is dropped, not queued behind the first.
+    fireEvent.submit(within(dialog).getByRole("button", { name: /saving/i }).closest("form")!);
+    await user.keyboard("{Escape}");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Close" })).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /saving/i })).toBeDisabled();
+
+    await act(async () => answer({ ok: true, data: { message: "Payment of ₹25,000.00 recorded." } }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(actions.recordPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it("a send left unanswered lets go after a while, and a resend after reopening carries the same id", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // React entangles async actions: the stalled one is settled at the end so
+    // it does not hold later tests' sends pending.
+    let settleStalled = () => {};
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      // The first send stalls on a weak signal and is not answered in time.
+      actions.recordPayment
+        .mockImplementationOnce(
+          () => new Promise((resolve) => (settleStalled = () => resolve({ ok: false, error: "late" }))),
+        )
+        .mockResolvedValue({ ok: true, data: { message: "Payment of ₹25,000.00 recorded." } });
+      render(<PaymentFormDialog workOrderId="wo-1" today={TODAY} />);
+
+      await user.click(screen.getByRole("button", { name: /record payment/i }));
+      let dialog = await screen.findByRole("dialog");
+      await user.type(screen.getByLabelText(/amount/i), "25000");
+      await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+      await waitFor(() => expect(actions.recordPayment).toHaveBeenCalledTimes(1));
+      expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(SAVE_NO_ANSWER_MS);
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent(MONEY_NO_ANSWER_MESSAGE);
+      // Never a spinner the person cannot get away from.
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+      // Reopened and sent again: the same id, so the server records it once.
+      await user.click(screen.getByRole("button", { name: /record payment/i }));
+      dialog = await screen.findByRole("dialog");
+      await user.type(screen.getByLabelText(/amount/i), "25000");
+      await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+      const ids = actions.recordPayment.mock.calls.map(([, fd]) => (fd as FormData).get("request_id"));
+      expect(ids).toHaveLength(2);
+      expect(ids[1]).toBe(ids[0]);
+    } finally {
+      await act(async () => settleStalled());
+      vi.useRealTimers();
+    }
+  });
+
+  it("a dialog closed after the server answered opens next time with a new id", async () => {
+    const user = userEvent.setup();
+    actions.recordPayment.mockResolvedValue({ ok: false, error: "Nothing is due on this contract." });
+    render(<PaymentFormDialog workOrderId="wo-1" today={TODAY} />);
+
+    for (let i = 0; i < 2; i++) {
+      await user.click(screen.getByRole("button", { name: /record payment/i }));
+      const dialog = await screen.findByRole("dialog");
+      await user.type(screen.getByLabelText(/amount/i), "100");
+      await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+      await screen.findByRole("alert");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    }
+    const ids = actions.recordPayment.mock.calls.map(([, fd]) => (fd as FormData).get("request_id"));
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it("can be closed again once the server has answered", async () => {
+    const user = userEvent.setup();
+    actions.recordPayment.mockResolvedValue({ ok: false, error: "Nothing is due on this contract." });
+    render(<PaymentFormDialog workOrderId="wo-1" today={TODAY} />);
+
+    await user.click(screen.getByRole("button", { name: /record payment/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(screen.getByLabelText(/amount/i), "100");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await screen.findByRole("alert");
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
   it("asks what the entry is for in plain choices — no raw purposes, no write-off", async () => {
@@ -244,6 +383,8 @@ describe("PaymentFormDialog — edit", () => {
     expect(formData.get("id")).toBe("pay-2");
     expect(formData.get("kind")).toBe("contract");
     expect(formData.get("work_order_id")).toBeNull();
+    // A correction rewrites one row: nothing to record twice.
+    expect(formData.get("request_id")).toBeNull();
     expect(actions.recordPayment).not.toHaveBeenCalled();
   });
 

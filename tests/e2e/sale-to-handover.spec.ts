@@ -119,38 +119,31 @@ test("a solar sale needs its KSEB feasibility date, and the order counts down fr
   await rahul.context().close();
 });
 
-test("approval starts the project at Material Dispatch with the feasibility steps done, and the board counts its days", async ({
+test("approval starts the project at portal registration with no step done, and the board counts its days", async ({
   browser,
 }) => {
   const admin = await signedInPage(browser, ACCOUNTS.admin);
   await admin.goto(sale.workOrder);
+  // Logged with both dates (fillFeasibilityDate fills the survey date too): approvable.
+  await expect(admin.getByTestId("approve-blocked")).toHaveCount(0);
   await admin.getByRole("button", { name: /approve & create project/i }).click();
-  await expectFlash(
-    admin,
-    `Work order approved — project created. The survey, KSEB registration and feasibility steps are marked done (${displayDate(FEASIBILITY_DATE)}); it starts at material dispatch.`,
-  );
+  await expectFlash(admin, "Work order approved — project created.");
   await admin.getByRole("link", { name: /view project/i }).click();
   await expect(admin).toHaveURL(/\/projects\/[^/?#]+/);
   await expect(admin.getByRole("heading", { name: CLIENT })).toBeVisible();
   sale.project = new URL(admin.url()).pathname;
 
-  await expect(summaryRow(admin, "Current stage")).toContainText("Material Dispatch");
-  // The three steps before it, done on the feasibility day.
-  for (const step of [
-    "Site Feasibility Survey",
-    "KSEB Portal Registration / PM Surya Ghar",
-    "KSEB Feasibility Clearance",
-  ]) {
-    await expect(milestone(admin, step)).toContainText(`Completed ${displayDate(FEASIBILITY_DATE)}`);
-  }
-  await expect(milestone(admin, "Material Dispatch")).toContainText(STAGE_NOTE_TODAY);
+  await expect(summaryRow(admin, "Current stage")).toContainText("KSEB Portal Registration");
+  // Approval completes nothing: no step has a "Done" stamp.
+  await expect(admin.getByTestId("milestone-stamp")).toHaveCount(0);
+  await expect(milestone(admin, "KSEB Portal Registration / PM Surya Ghar")).toContainText(STAGE_NOTE_TODAY);
   // The deadline carries over from the work order.
   await expect(admin.getByText(validBadge()).first()).toBeVisible();
 
   // The board: a chip with the days in the stage on every live card.
   await admin.goto("/projects");
   const boardCard = admin
-    .getByRole("region", { name: "Material Dispatch (Panels & Structure)" })
+    .getByRole("region", { name: "KSEB Portal Registration / PM Surya Ghar" })
     .getByRole("link")
     .filter({ hasText: CLIENT });
   await expect(boardCard.getByText(STAGE_CHIP_TODAY)).toBeVisible();
@@ -177,10 +170,12 @@ test("commissioning asks for the panel and inverter brands; Plant equipment show
 
   // Work through to the last step.
   for (const next of [
+    "Material Dispatch (Panels & Structure)",
     "Structure Fabrication",
     "Panel Installation",
     "WCR Submitted to KSEB",
-    "KSEB Inspection & Bi-directional Meter",
+    "Meter Installation",
+    "KSEB Inspection",
     "Plant Commissioning",
   ]) {
     await admin.getByRole("button", { name: /complete next milestone/i }).click();

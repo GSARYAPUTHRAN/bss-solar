@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useRef, useState, useTransition, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useOptimistic,
+  useRef,
+  useState,
+  useTransition,
+  type ReactNode,
+} from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowDown, ArrowUp, ArrowUpDown, Loader2, Search } from "lucide-react";
 import {
@@ -21,11 +29,18 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DataPagination } from "@/components/data-pagination";
-import { useLoadingRouter } from "@/lib/loading/use-loading-router";
+import { Button } from "@/components/ui/button";
+import { navigateInPlace } from "@/lib/loading/navigation-events";
 import { cn } from "@/lib/utils";
+import { NoMatches } from "./no-matches";
 import type { ColumnDef, FilterDef, SearchDef } from "./types";
 
 const ALL = "all";
+
+/** A filter value that narrows the list (not empty, not the "all" sentinel). */
+function narrows(value: string | null): boolean {
+  return value !== null && value !== "" && value !== ALL;
+}
 
 export interface ServerDataTableProps<T> {
   rows: T[];
@@ -43,6 +58,17 @@ export interface ServerDataTableProps<T> {
   defaultSort?: { key: string; asc: boolean };
 }
 
+/**
+ * A server-paginated table: the rows come from the page's server render, and
+ * every filter, search, sort and page change is an in-place navigation
+ * (`router.replace` in a transition). While one is on its way the old rows
+ * stay, dimmed, with a spinner over them, and the controls already show what
+ * was picked (useOptimistic) — the page-level progress bar stays out of it.
+ *
+ * Empty: filters or a search that match nothing say so, with a way to clear
+ * them; the first-time "nothing yet" copy is only for a list with no rows at
+ * all. Nothing empty is shown while a request is on its way.
+ */
 export function ServerDataTable<T>({
   rows,
   total,
@@ -59,32 +85,50 @@ export function ServerDataTable<T>({
   defaultSort,
 }: ServerDataTableProps<T>) {
   const router = useRouter();
-  const navRouter = useLoadingRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
   const [isPending, startTransition] = useTransition();
 
+  // The address the rows were read with, and the one on its way (shown at
+  // once by the filters, sort arrows and pager while the rows catch up).
+  const confirmed = sp.toString();
+  const [query, setQuery] = useOptimistic(confirmed);
+  const shown = new URLSearchParams(query);
+  // Changes build on the latest pick, even one still on its way: two quick
+  // filter changes keep both.
+  const latest = useRef(query);
+  useEffect(() => {
+    latest.current = query;
+  }, [query]);
+
   const visibleColumns = columns.filter((c) => !c.hidden);
   const visibleFilters = (filters ?? []).filter((f) => !f.hidden);
+  const filterIds = (filters ?? []).map((f) => f.id);
 
-  const currentSort = sp.get("sort") ?? defaultSort?.key ?? null;
+  const currentSort = shown.get("sort") ?? defaultSort?.key ?? null;
   const currentDir =
-    sp.get("dir") ?? (defaultSort && !defaultSort.asc ? "desc" : "asc");
+    shown.get("dir") ?? (defaultSort && !defaultSort.asc ? "desc" : "asc");
+  const shownPage = query === confirmed ? page : Number(shown.get("page") ?? 1) || 1;
+  const shownSize = query === confirmed ? pageSize : Number(shown.get("size") ?? pageSize) || pageSize;
 
   const update = useCallback(
     (changes: Record<string, string | null>, resetPage = true) => {
-      const params = new URLSearchParams(sp.toString());
+      const params = new URLSearchParams(latest.current);
       for (const [k, v] of Object.entries(changes)) {
         if (v === null || v === "" || v === ALL) params.delete(k);
         else params.set(k, v);
       }
       if (resetPage && !("page" in changes)) params.delete("page");
       const qs = params.toString();
-      startTransition(() =>
-        router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false }),
-      );
+      latest.current = qs;
+      startTransition(() => {
+        setQuery(qs);
+        navigateInPlace(() =>
+          router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false }),
+        );
+      });
     },
-    [sp, pathname, router],
+    [pathname, router, setQuery],
   );
 
   // Debounced free-text search.
@@ -107,8 +151,54 @@ export function ServerDataTable<T>({
 
   const clickable = Boolean(getRowHref);
   const hasToolbar = Boolean(search) || visibleFilters.length > 0;
-  // The search the rows were read with (the box may be ahead of it).
+  // The search and filters the rows were read with (the box may be ahead).
   const searched = (sp.get("q") ?? "").trim();
+  const filtered = filterIds.some((id) => narrows(sp.get(id)));
+
+  function clearFilters() {
+    if (timer.current) clearTimeout(timer.current);
+    setTerm("");
+    update(Object.fromEntries([...filterIds, "q"].map((id) => [id, null])));
+  }
+
+  function emptyBody(): ReactNode {
+    // A request is on its way: what was empty before says nothing about it.
+    if (isPending) return <div className="h-24" aria-hidden />;
+    if (total > 0) {
+      // Past the last page (the list shrank since the link was made).
+      return (
+        <div className="flex h-24 flex-col items-center justify-center gap-2 text-muted-foreground">
+          <p>Nothing on this page.</p>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 md:h-8"
+            onClick={() => update({ page: null }, false)}
+          >
+            Go to the first page
+          </Button>
+        </div>
+      );
+    }
+    if (searched || filtered) {
+      return (
+        <div className="py-6">
+          <NoMatches
+            search={searched}
+            filtered={filtered}
+            onClear={clearFilters}
+            answer={searched && search?.noMatches ? search.noMatches(searched) : undefined}
+          />
+        </div>
+      );
+    }
+    if (emptyState) return <div className="py-6">{emptyState}</div>;
+    return (
+      <div className="flex h-24 items-center justify-center text-muted-foreground">
+        {emptyMessage}
+      </div>
+    );
+  }
 
   return (
     <Card className="p-4">
@@ -129,7 +219,7 @@ export function ServerDataTable<T>({
           {visibleFilters.map((filter) => (
             <Select
               key={filter.id}
-              value={sp.get(filter.id) ?? ALL}
+              value={shown.get(filter.id) ?? ALL}
               onValueChange={(v) => update({ [filter.id]: v })}
             >
               <SelectTrigger
@@ -155,7 +245,7 @@ export function ServerDataTable<T>({
         </div>
       )}
 
-      <div className="relative overflow-x-auto">
+      <div className="relative overflow-x-auto" aria-busy={isPending || undefined}>
         {isPending && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/40">
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -199,18 +289,7 @@ export function ServerDataTable<T>({
             {rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={visibleColumns.length} className="p-0">
-                  {total === 0 && searched && search?.noMatches ? (
-                    <div className="py-6">{search.noMatches(searched)}</div>
-                  ) : total === 0 && emptyState && !searched ? (
-                    // "Nothing yet" only when nothing was searched for.
-                    <div className="py-6">{emptyState}</div>
-                  ) : (
-                    <div className="flex h-24 items-center justify-center text-muted-foreground">
-                      {total === 0 && !searched
-                        ? emptyMessage
-                        : "No matches for your search or filters."}
-                    </div>
-                  )}
+                  {emptyBody()}
                 </TableCell>
               </TableRow>
             ) : (
@@ -222,7 +301,7 @@ export function ServerDataTable<T>({
                     clickable
                       ? () => {
                           const href = getRowHref?.(row);
-                          if (href) navRouter.push(href);
+                          if (href) router.push(href);
                         }
                       : undefined
                   }
@@ -240,8 +319,8 @@ export function ServerDataTable<T>({
       </div>
 
       <DataPagination
-        page={page}
-        pageSize={pageSize}
+        page={shownPage}
+        pageSize={shownSize}
         total={total}
         noun={noun}
         onPageChange={(p) => update({ page: String(p) }, false)}

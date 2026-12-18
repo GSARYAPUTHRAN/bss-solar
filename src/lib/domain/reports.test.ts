@@ -67,6 +67,10 @@ function sale(overrides: Partial<ReportSale> = {}): ReportSale {
     coordinatorIds: ["c-rahul"],
     coordinatorNames: ["Rahul Menon"],
     projectState: "active",
+    projectId: null,
+    currentStage: null,
+    clientPhone: null,
+    lastPaymentOn: null,
     financing: "self",
     loanBank: null,
     ...overrides,
@@ -1036,10 +1040,42 @@ describe("buildMonthlyReport", () => {
     expect(report.kpis[0]).toMatchObject({ key: "salesCount", value: 1, previous: 1 });
     expect(report.trend).toHaveLength(12);
     expect(report.sales).toHaveLength(1);
-    expect(report.snapshot).toEqual(SNAPSHOT);
+    // Nothing commissioned with a balance among these sales: the snapshot's
+    // commissioned figures come from the same rows, not from the metrics.
+    expect(report.snapshot).toEqual({ ...SNAPSHOT, commissionedUnpaid: 0, outstandingAmount: 0 });
+    expect(report.toCollect.asOf).toBe(TODAY);
+    expect(report.toCollect.inProgress).toEqual({ count: 2, amount: 200000 });
     expect(report.coordinators.totals.value).toBe(120000);
     // Plain data: it is handed to client components as is.
     expect(JSON.parse(JSON.stringify(report))).toEqual(report);
+  });
+
+  it("feeds the snapshot's commissioned balance from still to collect, whatever the metrics said", () => {
+    const d = data({
+      sales: [
+        sale({ projectState: "commissioned", balanceDue: 1000.1 }),
+        sale({ projectState: "commissioned", balanceDue: 2000.2 }),
+        sale({ projectState: "commissioned", balanceDue: -50 }),
+        sale({ projectState: "active", balanceDue: 70000 }),
+      ],
+    });
+    const report = buildMonthlyReport(d, reportPeriod("2026-11", TODAY), SNAPSHOT, TODAY);
+    expect(report.snapshot).toEqual({
+      ...SNAPSHOT,
+      commissionedUnpaid: 2,
+      outstandingAmount: 3000.3,
+    });
+    expect(report.toCollect.commissioned).toEqual({ count: 2, amount: 3000.3 });
+    expect(report.toCollect.total).toEqual({ count: 3, amount: 73000.3 });
+  });
+
+  it("is the same live figure whichever month is picked", () => {
+    const d = data({
+      sales: [sale({ projectState: "commissioned", balanceDue: 5000, orderDate: "2025-01-02" })],
+    });
+    const now = buildMonthlyReport(d, reportPeriod("2026-11", TODAY), SNAPSHOT, TODAY);
+    const past = buildMonthlyReport(d, reportPeriod("2025-03", TODAY), SNAPSHOT, TODAY);
+    expect(past.toCollect).toEqual(now.toCollect);
   });
 
   it("is a report of zeros for an empty business", () => {
@@ -1064,5 +1100,14 @@ describe("formatKw and the notes", () => {
       expect(terms).toContain(term);
     }
     expect(REPORT_NOTES.find((n) => n.term === "Commissioned")?.text).toMatch(/not counted in any month/);
+  });
+
+  it("explains still to collect: live, overpaid never nets, cancelled and pending left out", () => {
+    const text = REPORT_NOTES.find((n) => n.term === "Still to collect")?.text ?? "";
+    expect(text).toMatch(/As of today, whichever month is selected/);
+    expect(text).toMatch(/overpaid project never lowers it/);
+    expect(text).toMatch(/Cancelled and refunded projects owe nothing/);
+    expect(text).toMatch(/awaiting approval and KSEB fees are not in it/);
+    expect(text).toMatch(/Outstanding Collections/);
   });
 });

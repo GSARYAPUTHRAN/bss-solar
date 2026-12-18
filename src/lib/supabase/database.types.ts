@@ -43,6 +43,7 @@ export type Database = {
           note: string | null;
           paid_on: string;
           recorded_by: string | null;
+          request_id: string | null;
           updated_at: string;
           work_order_id: string;
         };
@@ -55,6 +56,7 @@ export type Database = {
           note?: string | null;
           paid_on: string;
           recorded_by?: string | null;
+          request_id?: string | null;
           updated_at?: string;
           work_order_id: string;
         };
@@ -66,6 +68,7 @@ export type Database = {
           note?: string | null;
           paid_on?: string;
           recorded_by?: string | null;
+          request_id?: string | null;
           updated_at?: string;
           work_order_id?: string;
         };
@@ -259,6 +262,7 @@ export type Database = {
           purpose: Database["public"]["Enums"]["payment_purpose"];
           recorded_by: string | null;
           reference: string | null;
+          request_id: string | null;
           updated_at: string;
           work_order_id: string;
         };
@@ -275,6 +279,7 @@ export type Database = {
           purpose?: Database["public"]["Enums"]["payment_purpose"];
           recorded_by?: string | null;
           reference?: string | null;
+          request_id?: string | null;
           updated_at?: string;
           work_order_id: string;
         };
@@ -290,6 +295,7 @@ export type Database = {
           purpose?: Database["public"]["Enums"]["payment_purpose"];
           recorded_by?: string | null;
           reference?: string | null;
+          request_id?: string | null;
           updated_at?: string;
           work_order_id?: string;
         };
@@ -348,31 +354,40 @@ export type Database = {
       project_milestones: {
         Row: {
           completed_at: string | null;
+          completed_on: string | null;
           id: string;
           notes: string | null;
           project_id: string;
           sort_order: number;
           stage: Database["public"]["Enums"]["project_stage"];
           status: Database["public"]["Enums"]["milestone_status"];
+          updated_at: string | null;
+          updated_by: string | null;
         };
         ComputedFields: never;
         Insert: {
           completed_at?: string | null;
+          completed_on?: string | null;
           id?: string;
           notes?: string | null;
           project_id: string;
           sort_order: number;
           stage: Database["public"]["Enums"]["project_stage"];
           status?: Database["public"]["Enums"]["milestone_status"];
+          updated_at?: string | null;
+          updated_by?: string | null;
         };
         Update: {
           completed_at?: string | null;
+          completed_on?: string | null;
           id?: string;
           notes?: string | null;
           project_id?: string;
           sort_order?: number;
           stage?: Database["public"]["Enums"]["project_stage"];
           status?: Database["public"]["Enums"]["milestone_status"];
+          updated_at?: string | null;
+          updated_by?: string | null;
         };
         Relationships: [
           {
@@ -402,6 +417,13 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: "work_orders_list";
             referencedColumns: ["project_id"];
+          },
+          {
+            foreignKeyName: "project_milestones_updated_by_fkey";
+            columns: ["updated_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
           },
         ];
       };
@@ -901,6 +923,7 @@ export type Database = {
           plan_type: Database["public"]["Enums"]["plan_type"];
           plant_capacity: string;
           plant_capacity_kw: number | null;
+          site_survey_on: string | null;
           status: Database["public"]["Enums"]["work_order_status"];
           total_cost: number;
           updated_at: string;
@@ -928,6 +951,7 @@ export type Database = {
           plan_type?: Database["public"]["Enums"]["plan_type"];
           plant_capacity: string;
           plant_capacity_kw?: never;
+          site_survey_on?: string | null;
           status?: Database["public"]["Enums"]["work_order_status"];
           total_cost?: number;
           updated_at?: string;
@@ -954,6 +978,7 @@ export type Database = {
           plan_type?: Database["public"]["Enums"]["plan_type"];
           plant_capacity?: string;
           plant_capacity_kw?: never;
+          site_survey_on?: string | null;
           status?: Database["public"]["Enums"]["work_order_status"];
           total_cost?: number;
           updated_at?: string;
@@ -1501,6 +1526,19 @@ export type Database = {
         };
         Returns: string;
       };
+      set_meter_installation: {
+        Args: {
+          p_completed_on?: string;
+          p_project: string;
+          p_status: Database["public"]["Enums"]["milestone_status"];
+        };
+        Returns: {
+          done_on: string;
+          milestone_id: string;
+          new_status: Database["public"]["Enums"]["milestone_status"];
+          previous_status: Database["public"]["Enums"]["milestone_status"];
+        }[];
+      };
       set_work_order_coordinators: {
         Args: { p_coordinator_ids: string[]; p_work_order_id: string };
         Returns: {
@@ -1563,6 +1601,7 @@ export type Database = {
         | "structure_fabrication"
         | "panel_installation"
         | "wcr_submitted"
+        | "meter_installation"
         | "kseb_inspection_meter"
         | "plant_commissioning";
       ticket_status:
@@ -1733,6 +1772,7 @@ export const Constants = {
         "structure_fabrication",
         "panel_installation",
         "wcr_submitted",
+        "meter_installation",
         "kseb_inspection_meter",
         "plant_commissioning",
       ],

@@ -1,16 +1,32 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   ARUN,
   PRIYA,
   RAHUL,
-  projectListRow,
-  sharedSale,
+  projectListRow as fullRow,
+  sharedSale as fullSharedSale,
+  toBoardRow,
 } from "@/components/projects/project-list-row.fixture";
+import { BOARD_LANE_CAP, type ProjectBoardRow } from "@/lib/domain/project-list";
 import type { ProjectListRow } from "@/lib/types";
 import { ProjectsBoard } from "./projects-board";
+
+// The board starts from the address, as Next.js gives it.
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
+// The board only ever has the columns it reads (projectsRepository.board):
+// every row here is cut down to them, so a card or filter reading anything
+// else would show it.
+const projectListRow = (overrides: Partial<ProjectListRow> = {}) => toBoardRow(fullRow(overrides));
+const sharedSale = (overrides: Partial<ProjectListRow> = {}) =>
+  toBoardRow(fullSharedSale(overrides));
+
+beforeEach(() => window.history.replaceState(null, "", "/projects"));
 
 // jsdom lacks what Radix Select needs to open its list.
 beforeAll(() => {
@@ -57,7 +73,7 @@ const CUSTOM = projectListRow({
 const ALL = [LIVE, COMMISSIONED, CANCELLED, REFUNDED, CUSTOM];
 
 function renderBoard(
-  projects: ProjectListRow[] = ALL,
+  projects: ProjectBoardRow[] = ALL,
   props: Partial<Parameters<typeof ProjectsBoard>[0]> = {},
 ) {
   return render(
@@ -152,7 +168,7 @@ describe("ProjectsBoard — custom plans", () => {
 
     const lanes = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
     expect(lanes[0]).toBe("Custom plans");
-    expect(lanes[1]).toBe("Site Feasibility Survey");
+    expect(lanes[1]).toBe("KSEB Portal Registration / PM Surya Ghar");
   });
 
   it("does not also put a custom plan in the stage it is stored at", () => {
@@ -264,7 +280,6 @@ describe("ProjectsBoard — search", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    window.history.replaceState(null, "", "/");
   });
 
   function searchBox(): HTMLElement {
@@ -345,8 +360,9 @@ describe("ProjectsBoard — search", () => {
     expect(replaceState).toHaveBeenLastCalledWith(null, "", "/projects?coordinator=x");
   });
 
-  it("opens with the search the page was opened with", () => {
-    renderBoard([LIVE, CALLER], { initialQuery: "Sathyan" });
+  it("opens with the search in the address", () => {
+    window.history.replaceState(null, "", "/projects?q=Sathyan");
+    renderBoard([LIVE, CALLER]);
     expect(searchBox()).toHaveValue("Sathyan");
     expect(onBoardOf([LIVE, CALLER])).toEqual(["Sathyan Nambiar"]);
   });
@@ -373,6 +389,211 @@ describe("ProjectsBoard — when the board stops at its limit", () => {
 });
 
 /** Names of the given projects that are on the board. */
-function onBoardOf(projects: ProjectListRow[]): string[] {
+function onBoardOf(projects: ProjectBoardRow[]): string[] {
   return projects.map((p) => p.client_name as string).filter((name) => screen.queryByText(name));
 }
+
+describe("ProjectsBoard — the filters in the address", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("opens with the status, feasibility and coordinator in the address", () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/projects?status=closed&coordinator=${ARUN}&feasibility=expired`,
+    );
+    renderBoard();
+    expect(screen.getByRole("combobox", { name: "Project status" })).toHaveTextContent(
+      "Cancelled or refunded",
+    );
+    expect(screen.getByRole("combobox", { name: "Feasibility" })).toHaveTextContent(
+      "Feasibility expired",
+    );
+    expect(screen.getByRole("combobox", { name: "Coordinator" })).toHaveTextContent(
+      "Arun Krishnan",
+    );
+  });
+
+  it("shows what the address asks for", () => {
+    window.history.replaceState(null, "", "/projects?status=refunded");
+    renderBoard();
+    expect(onBoard()).toEqual(["Refunded Sale"]);
+  });
+
+  it("ignores a coordinator in the address on a coordinator's own board", () => {
+    window.history.replaceState(null, "", `/projects?coordinator=${PRIYA}`);
+    renderBoard([LIVE], { isAdmin: false });
+    expect(onBoard()).toEqual(["Live Sale"]);
+  });
+
+  it("keeps each change in the address, a default leaving it, without reloading the board", async () => {
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    renderBoard();
+    await pickStatus("Refunded");
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/projects?status=refunded");
+    await pickStatus("All projects");
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/projects?status=all");
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Coordinator" }));
+    await user.click(await screen.findByRole("option", { name: "Priya Suresh" }));
+    expect(replaceState).toHaveBeenLastCalledWith(
+      null,
+      "",
+      `/projects?status=all&coordinator=${PRIYA}`,
+    );
+
+    await pickStatus("Active");
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", `/projects?coordinator=${PRIYA}`);
+  });
+});
+
+describe("ProjectsBoard — long lanes", () => {
+  /** `n` active projects in one stage, newest first: "Client 1", "Client 2"… */
+  function lane(n: number, overrides: Partial<ProjectListRow> = {}): ProjectBoardRow[] {
+    return Array.from({ length: n }, (_, i) =>
+      projectListRow({
+        id: `lane-${overrides.plan_type ?? "solar"}-${i + 1}`,
+        client_name: `Client ${i + 1}`,
+        current_stage: "kseb_portal_registration",
+        ...overrides,
+      }),
+    );
+  }
+
+  const cardsIn = (name: string) => within(lane_(name)).queryAllByRole("link");
+  const lane_ = (name: string) => screen.getByRole("region", { name });
+
+  it(`draws the first ${BOARD_LANE_CAP} cards of a longer lane, and offers the rest`, async () => {
+    renderBoard(lane(30));
+    const survey = lane_("KSEB Portal Registration / PM Surya Ghar");
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(BOARD_LANE_CAP);
+    // The newest come first; the count is the whole lane's.
+    expect(within(survey).getByText("Client 1")).toBeInTheDocument();
+    expect(within(survey).queryByText("Client 26")).toBeNull();
+    expect(within(survey).getByText("30")).toBeInTheDocument();
+    expect(screen.getByText("30 projects")).toBeInTheDocument();
+
+    const more = within(survey).getByRole("button", {
+      name: "Show all 30 in KSEB Portal Registration / PM Surya Ghar",
+    });
+    expect(more).toHaveTextContent("Show all 30");
+    // A phone-sized tap target (44 px), and never under 40 px on a wider screen.
+    expect(more.className).toMatch(/\bh-11\b/);
+    expect(more.className).toMatch(/\bsm:h-10\b/);
+
+    await userEvent.setup().click(more);
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(30);
+    expect(within(survey).getByText("Client 30")).toBeInTheDocument();
+    expect(within(survey).queryByRole("button", { name: /show all/i })).toBeNull();
+  });
+
+  it("can be opened from the keyboard", async () => {
+    renderBoard(lane(26));
+    const user = userEvent.setup();
+    within(lane_("KSEB Portal Registration / PM Surya Ghar"))
+      .getByRole("button", { name: /show all 26/i })
+      .focus();
+    await user.keyboard("{Enter}");
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(26);
+    // Focus moves on to the first card it brought in, not back to the page.
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")[BOARD_LANE_CAP]).toHaveFocus();
+  });
+
+  it(`draws a lane of ${BOARD_LANE_CAP} whole, with nothing to show`, () => {
+    renderBoard(lane(BOARD_LANE_CAP));
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(BOARD_LANE_CAP);
+    expect(screen.queryByRole("button", { name: /show all/i })).toBeNull();
+  });
+
+  it("caps the custom plans lane too", async () => {
+    renderBoard(lane(27, { plan_type: "custom", plant_capacity: "Inverter" }));
+    expect(cardsIn("Custom plans")).toHaveLength(BOARD_LANE_CAP);
+    expect(within(lane_("Custom plans")).getByText("27")).toBeInTheDocument();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Show all 27 in Custom plans" }));
+    expect(cardsIn("Custom plans")).toHaveLength(27);
+  });
+
+  it("caps the last lane under Commissioned", async () => {
+    renderBoard(lane(40, { current_stage: "plant_commissioning", is_completed: true }));
+    await pickStatus("Commissioned");
+    expect(cardsIn("Plant Commissioning")).toHaveLength(BOARD_LANE_CAP);
+    expect(screen.getByRole("button", { name: "Show all 40 in Plant Commissioning" })).toBeVisible();
+  });
+
+  it("caps a search's matches too, and counts every one of them", async () => {
+    renderBoard([...lane(28), projectListRow({ id: "x", client_name: "Someone Else" })]);
+    await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search projects" }), "client");
+    expect(screen.getByText("28 matches across all statuses")).toBeInTheDocument();
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(BOARD_LANE_CAP);
+    expect(screen.getByRole("button", { name: "Show all 28 in KSEB Portal Registration / PM Surya Ghar" })).toBeVisible();
+  });
+
+  it("closes an opened lane again when the filters change", async () => {
+    renderBoard(lane(30));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /show all 30/i }));
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(30);
+
+    await pickStatus("All projects");
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(BOARD_LANE_CAP);
+    expect(screen.getByRole("button", { name: /show all 30/i })).toBeVisible();
+  });
+
+  it("keeps other lanes as they are when one is opened", async () => {
+    renderBoard([
+      ...lane(30),
+      ...lane(30, { current_stage: "panel_installation" }).map((p, i) => ({
+        ...p,
+        id: `panel-${i}`,
+      })),
+    ]);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Show all 30 in KSEB Portal Registration / PM Surya Ghar" }));
+    expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(30);
+    expect(cardsIn("Panel Installation")).toHaveLength(BOARD_LANE_CAP);
+  });
+});
+
+describe("ProjectsBoard — nothing matches", () => {
+  it("says No matches — not a board of empty lanes — and clears back to the default view", async () => {
+    window.history.replaceState(null, "", "/projects?feasibility=expired&coordinator=" + ARUN);
+    renderBoard();
+    expect(screen.getByText("No matches")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /stage|commission/i })).toBeNull();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByText("Live Sale")).toBeInTheDocument();
+    expect(screen.queryByText("No matches")).toBeNull();
+    // The address is the board's default again (no reload).
+    expect(window.location.search).toBe("");
+    expect(screen.getByRole("combobox", { name: "Feasibility" })).toHaveTextContent(
+      "Any feasibility",
+    );
+  });
+
+  it("a search that finds nothing offers to clear it", async () => {
+    renderBoard();
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search projects" }), "nobody at all");
+    expect(await screen.findByText("Nothing matches your search.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByRole("searchbox", { name: "Search projects" })).toHaveValue("");
+    expect(screen.getByText("Live Sale")).toBeInTheDocument();
+  });
+
+  it("an office or coordinator with no projects yet is told how they start", () => {
+    renderBoard([]);
+    expect(screen.getByText("No projects yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /clear/i })).toBeNull();
+  });
+
+  it("keeps the lanes when the default view is merely empty", () => {
+    renderBoard([COMMISSIONED]);
+    expect(screen.queryByText("No matches")).toBeNull();
+    expect(screen.getAllByText("Empty").length).toBeGreaterThan(0);
+  });
+});

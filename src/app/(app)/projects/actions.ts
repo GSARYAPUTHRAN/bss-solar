@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireAdmin, requireDeleter } from "@/lib/auth";
+import { requireAdmin, requireDeleter, requireWorkOrderRole } from "@/lib/auth";
 import {
   equipmentRepository,
   projectsRepository,
@@ -11,7 +11,9 @@ import {
 import { paymentsRepository } from "@/server/data/payments.repository";
 import type {
   MilestoneSlice,
+  IncentivePaymentInput,
   ProjectBrief,
+  RecordedInstalment,
 } from "@/server/data/projects.repository";
 import { announceDocumentsReady, type DocumentsSale } from "@/server/documents-ready";
 import { notify } from "@/server/notifications";
@@ -28,6 +30,7 @@ import {
 import {
   checkIncentiveAmount,
   derivedPaidOn,
+  incentivePending,
   planIncentiveInstalment,
 } from "@/lib/domain/incentives";
 import {
@@ -50,7 +53,6 @@ import {
   completionStamp,
   isNewlyCompleted,
   progressEvents,
-  shouldCaptureFeasibility,
 } from "@/lib/domain/project-progress";
 import {
   CUSTOM_PLAN_FEASIBILITY_ERROR,
@@ -63,6 +65,14 @@ import {
   UNDATED_COMMISSIONING_FEASIBILITY_ERROR,
   unpaidIncentives,
 } from "@/lib/domain/project-settings";
+import {
+  parseRequestId,
+  REQUEST_ID_FIELD,
+  REQUEST_ID_REUSED,
+  alreadySavedAs,
+} from "@/lib/domain/request-id";
+import { isIsoDate } from "@/lib/domain/dates";
+import { round2 } from "@/lib/domain/rounding";
 import { MILESTONE_STATUS } from "@/lib/domain/status";
 import { str, text } from "@/server/form";
 import { withFlash } from "@/lib/flash";
@@ -144,6 +154,37 @@ function saleOf(project: ProjectBrief): DocumentsSale {
 
 function isMilestoneStatus(value: string): value is MilestoneStatus {
   return Object.hasOwn(MILESTONE_STATUS, value);
+}
+
+const DONE_ON_PROBLEM = "Enter the day it was done as a real date — today or earlier.";
+
+/**
+ * The "Done on" day a form posts: blank (none posted) is null; anything else is
+ * a real calendar day that is not in the future (IST). The database refuses a
+ * future day too (`stamp_milestone_update`).
+ */
+function parseDoneOn(value: FormDataEntryValue | null): ActionResult<string | null> {
+  const day = text(value);
+  if (!day) return ok(null);
+  if (!isIsoDate(day) || day > todayISO()) return fail(DONE_ON_PROBLEM);
+  return ok(day);
+}
+
+/**
+ * The day a step is recorded as done: none unless it is completed; the day
+ * typed; else (nothing typed) the day it already carried, else today — a step
+ * completed now was done today.
+ */
+function milestoneDoneOn(input: {
+  status: MilestoneStatus;
+  posted: string | null;
+  previous: string | null;
+  wasCompleted: boolean;
+  today: string;
+}): string | null {
+  if (input.status !== "completed") return null;
+  if (input.posted) return input.posted;
+  return input.wasCompleted ? input.previous : input.today;
 }
 
 /**
@@ -241,15 +282,16 @@ async function prepareCommissioning(
 
 /**
  * Everything that follows a milestone change: the project's stage and
- * completion are recomputed, the feasibility date is captured when KSEB clears
- * it, and the sale's coordinators are notified. Runs after the milestone is
- * saved. Says whether the change commissioned the project.
+ * completion are recomputed and the people concerned are notified. Runs after
+ * the milestone is saved. Says whether the change commissioned the project.
+ * `doneOn`: the day the step was done, for the notice.
  */
 async function afterMilestoneChange(
   actor: Profile,
   project: ProjectBrief,
   milestone: MilestoneSlice,
   nextStatus: MilestoneStatus,
+  doneOn: string | null = null,
 ): Promise<{ error: string | null; commissioned: boolean }> {
   const newlyCompleted = isNewlyCompleted(milestone.status, nextStatus);
 
@@ -270,25 +312,6 @@ async function afterMilestoneChange(
     commissioned = derived.isCompleted && !project.is_completed;
   }
 
-  // Completing "KSEB Feasibility Clearance" means KSEB issued the feasibility
-  // today, which starts its 30-day validity clock. Captured automatically so
-  // the clock is never forgotten; the office can correct it in Project settings.
-  if (
-    shouldCaptureFeasibility({
-      stage: milestone.stage,
-      newlyCompleted,
-      feasibilityDate: project.feasibility_date,
-    })
-  ) {
-    const { error } = await projectsRepository.captureFeasibilityDate(
-      project.id,
-      todayISO(),
-    );
-    if (error) {
-      return { error: `Milestone saved, but the feasibility date was not: ${error}`, commissioned };
-    }
-  }
-
   notify(
     ...progressEvents({
       actorId: actor.id,
@@ -300,6 +323,7 @@ async function afterMilestoneChange(
       },
       completedStage: newlyCompleted ? milestone.stage : null,
       commissioned,
+      doneOn,
     }),
   );
 
@@ -347,6 +371,8 @@ export async function updateMilestone(formData: FormData) {
   const back = projectPath(projectId);
 
   if (!isMilestoneStatus(status)) failTo(back, "Choose a valid milestone status.");
+  const doneOn = parseDoneOn(formData.get("completed_on"));
+  if (!doneOn.ok) failTo(back, doneOn.error);
 
   const project = await loadProject(projectId);
   const locked = progressLockedReason(project);
@@ -359,6 +385,13 @@ export async function updateMilestone(formData: FormData) {
   const refusal = await prepareCommissioning(project, milestones, milestone.id, status);
   if (refusal) failTo(back, refusal);
 
+  const completedOn = milestoneDoneOn({
+    status,
+    posted: doneOn.data,
+    previous: milestone.completed_on ?? null,
+    wasCompleted: milestone.status === "completed",
+    today: todayISO(),
+  });
   const { error } = await projectsRepository.updateMilestone(milestone.id, {
     status,
     notes,
@@ -368,13 +401,70 @@ export async function updateMilestone(formData: FormData) {
       completed: status === "completed",
       now: new Date().toISOString(),
     }),
+    completed_on: completedOn,
   });
   if (error) failTo(back, error);
 
-  const after = await afterMilestoneChange(actor, project, milestone, status);
+  const after = await afterMilestoneChange(actor, project, milestone, status, completedOn);
   revalidateProject(project.id);
   if (after.error) failTo(back, after.error);
   redirect(afterMilestonePath(back, milestone, status, after.commissioned));
+}
+
+/**
+ * The Meter Installation step, from the project page: the office, or a
+ * coordinator of the sale (their ONE milestone write — `set_meter_installation`
+ * decides who may and what is refused, and the page's sentence is the
+ * database's). Completing it asks the day it was installed (today by default,
+ * never in the future). The sale's other coordinators and the office are told
+ * the meter is in and KSEB inspection is next.
+ */
+export async function setMeterInstallation(formData: FormData) {
+  const actor = await requireWorkOrderRole();
+
+  const projectId = text(formData.get("project_id"));
+  const status = text(formData.get("status"));
+  const back = projectPath(projectId);
+
+  if (!isMilestoneStatus(status)) failTo(back, "Choose a valid meter installation status.");
+  const doneOn = parseDoneOn(formData.get("completed_on"));
+  if (!doneOn.ok) failTo(back, doneOn.error);
+
+  const project = await loadProject(projectId);
+  const locked = progressLockedReason(project);
+  if (locked) failTo(back, locked);
+
+  const { error, change } = await projectsRepository.setMeterInstallation(
+    project.id,
+    status,
+    status === "completed" ? doneOn.data : null,
+  );
+  if (error || !change) failTo(back, error ?? "The meter installation was not saved.");
+
+  const newlyCompleted = isNewlyCompleted(change.previousStatus, change.status);
+  notify(
+    ...progressEvents({
+      actorId: actor.id,
+      project: {
+        id: project.id,
+        coordinatorIds: coordinatorIdsOf(project),
+        clientName: project.client_name,
+        planType: project.plan_type,
+      },
+      completedStage: newlyCompleted ? "meter_installation" : null,
+      commissioned: false,
+      doneOn: change.doneOn,
+    }),
+  );
+  revalidateProject(project.id);
+  redirect(
+    afterMilestonePath(
+      back,
+      { id: "", stage: "meter_installation", sort_order: 0, status: change.previousStatus, completed_at: null },
+      change.status,
+      false,
+    ),
+  );
 }
 
 /**
@@ -696,12 +786,67 @@ export async function updateCoordinatorIncentive(
   return ok({ message: `Incentive saved for ${person.data.full_name}.` });
 }
 
+/** What the toast says once an instalment is in. */
+function instalmentRecordedMessage(amount: number, payee: string, pendingAfter: number): string {
+  return `${formatCurrency(amount)} recorded for ${payee} — ${
+    pendingAfter > 0 ? `${formatCurrency(pendingAfter)} still to pay.` : "fully paid."
+  }`;
+}
+
+/**
+ * The answer to an instalment form sent again (a double tap, a retry after a
+ * lost response): the instalment its first send recorded, as that send would
+ * have reported it — no second notice. An id already used for another person
+ * or sale is refused: that is not a repeat. Nor is the form sent again with a
+ * different amount, date or note (corrected after a lost answer): it is refused,
+ * naming what was saved, so the correction is never reported as saved.
+ */
+function instalmentAlreadyRecorded(
+  recorded: RecordedInstalment,
+  project: ProjectBrief,
+  person: SaleCoordinator,
+  sent: IncentivePaymentInput,
+): ProjectFormState {
+  if (
+    recorded.work_order_id !== project.work_order_id ||
+    recorded.coordinator_id !== person.id
+  ) {
+    return fail(REQUEST_ID_REUSED);
+  }
+  if (
+    Math.round(recorded.amount * 100) !== Math.round(sent.amount * 100) ||
+    recorded.paid_on !== sent.paid_on ||
+    (recorded.note ?? null) !== (sent.note ?? null)
+  ) {
+    revalidateProject(project.id);
+    return fail(
+      alreadySavedAs(
+        `an instalment of ${formatCurrency(recorded.amount)} to ${person.full_name}`,
+        formatDate(recorded.paid_on),
+      ),
+    );
+  }
+  const incentive = person.incentive;
+  // The project was read before the twin landed when the two sends raced.
+  const counted = incentive?.payments.some((p) => p.id === recorded.id) ?? false;
+  const paid = round2((incentive?.paid ?? 0) + (counted ? 0 : recorded.amount));
+  revalidateProject(project.id);
+  return ok({
+    message: instalmentRecordedMessage(
+      recorded.amount,
+      person.full_name,
+      incentivePending({ amount: incentive?.amount ?? null, paid }),
+    ),
+  });
+}
+
 /**
  * Record one instalment paid to a coordinator against their agreed incentive.
  * It needs the amount set first, is dated no later than today and — with the
  * others — cannot exceed the agreed amount (`planIncentiveInstalment`, the
  * database's own rules). Only that coordinator is told, never the person who
- * recorded it.
+ * recorded it. Idempotent per submission: a form sent again with its request id
+ * is answered with the instalment its first send recorded.
  */
 export async function recordIncentivePayment(
   _prev: ProjectFormState,
@@ -709,14 +854,26 @@ export async function recordIncentivePayment(
 ): Promise<ProjectFormState> {
   const actor = await requireAdmin();
 
-  const project = await projectsRepository.brief(text(formData.get("project_id")));
+  const requestId = parseRequestId(formData.get(REQUEST_ID_FIELD));
+  if (!requestId.ok) return requestId;
+  const [project, earlier] = await Promise.all([
+    projectsRepository.brief(text(formData.get("project_id"))),
+    requestId.data ? projectsRepository.incentivePaymentByRequestId(requestId.data) : null,
+  ]);
   if (!project) return fail(PROJECT_GONE);
 
   const person = personOf(project, text(formData.get("coordinator_id")));
   if (!person.ok) return person;
-
   const input = instalmentFields(formData);
   if (!input.ok) return input;
+  const instalment = {
+    amount: input.data.amount,
+    paid_on: input.data.paidOn,
+    note: input.data.note,
+  };
+  // Sent before: answer with what the first send recorded, before the cap is
+  // checked (the incentive now counts it as paid).
+  if (earlier) return instalmentAlreadyRecorded(earlier, project, person.data, instalment);
 
   const incentive = person.data.incentive;
   const plan = planIncentiveInstalment({
@@ -731,9 +888,20 @@ export async function recordIncentivePayment(
   const { error } = await projectsRepository.recordIncentivePayment(
     project.work_order_id,
     person.data.id,
-    { amount: input.data.amount, paid_on: input.data.paidOn, note: input.data.note },
+    instalment,
+    requestId.data,
   );
-  if (error) return fail(error);
+  if (error) {
+    // Two sends at once: the database kept the one that landed first (the
+    // other is refused by the unique request id, or by the cap once the first
+    // counts as paid).
+    const twin = requestId.data
+      ? await projectsRepository.incentivePaymentByRequestId(requestId.data)
+      : null;
+    return twin
+      ? instalmentAlreadyRecorded(twin, project, person.data, instalment)
+      : fail(error);
+  }
 
   notify({
     type: "incentive.paid",
@@ -746,11 +914,12 @@ export async function recordIncentivePayment(
   });
 
   revalidateProject(project.id);
-  const { pendingAfter } = plan.data;
   return ok({
-    message: `${formatCurrency(input.data.amount)} recorded for ${person.data.full_name} — ${
-      pendingAfter > 0 ? `${formatCurrency(pendingAfter)} still to pay.` : "fully paid."
-    }`,
+    message: instalmentRecordedMessage(
+      input.data.amount,
+      person.data.full_name,
+      plan.data.pendingAfter,
+    ),
   });
 }
 

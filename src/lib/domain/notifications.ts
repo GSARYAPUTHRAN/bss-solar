@@ -1,6 +1,7 @@
 import { formatCurrency, formatDate } from "@/lib/format";
 import { STAGE_LABELS, TICKET_STATUS_LABELS, TICKET_TYPE_LABELS } from "@/lib/constants";
 import { coordinatorsLabel } from "./coordinators";
+import { diffDays, istDateOf } from "./dates";
 import { feasibilityStatus, FEASIBILITY_WARNING_DAYS } from "./kseb";
 import { isActiveTicket } from "./ticket-workflow";
 import type {
@@ -48,6 +49,9 @@ export const NOTIFICATION_TYPES = {
   "work_order.coordinator_added": { label: "Added to a sale", push: true, category: "sales" },
   "work_order.coordinator_removed": { label: "Removed from a sale", push: false, category: "sales" },
   "project.milestone_completed": { label: "Milestone completed", push: false, category: "project" },
+  "project.meter_due": { label: "Meter installation due", push: true, category: "project" },
+  "project.meter_installed": { label: "Meter installed", push: true, category: "project" },
+  "project.meter_reminder": { label: "Meter installation reminder", push: true, category: "project" },
   "project.commissioned": { label: "Plant commissioned", push: true, category: "project" },
   "project.cancelled": { label: "Project cancelled or refunded", push: true, category: "project" },
   "project.reinstated": { label: "Project reinstated", push: true, category: "project" },
@@ -176,6 +180,33 @@ export type NotificationEvent = Actor &
         projectId: string;
         clientName: string;
         stage: ProjectStage;
+      }
+    | {
+        /** WCR was submitted: the bi-directional meter is next. Once per project. */
+        type: "project.meter_due";
+        coordinatorIds: readonly string[];
+        projectId: string;
+        clientName: string;
+      }
+    | {
+        /** The meter is in: KSEB inspection is next. */
+        type: "project.meter_installed";
+        coordinatorIds: readonly string[];
+        projectId: string;
+        clientName: string;
+        /** The day it was installed (YYYY-MM-DD), when known. */
+        doneOn: string | null;
+      }
+    | {
+        /** The daily reminder while a live project sits at Meter Installation. */
+        type: "project.meter_reminder";
+        coordinatorIds: readonly string[];
+        projectId: string;
+        clientName: string;
+        /** Whole days at the step: 7, 14, 21, … */
+        days: number;
+        /** The day the project entered the step (dedupe key: a later visit starts again). */
+        enteredOn: string;
       }
     | {
         type: "project.commissioned";
@@ -367,6 +398,9 @@ export function audienceFor(event: NotificationEvent): Audience {
     case "payment.recorded":
       return { office: false, supervisors: false, users: [...event.coordinatorIds] };
     case "work_order.updated":
+    case "project.meter_due":
+    case "project.meter_installed":
+    case "project.meter_reminder":
     case "project.commissioned":
     case "project.cancelled":
     case "project.reinstated":
@@ -650,6 +684,32 @@ export function describe(event: NotificationEvent): NotificationMessage {
         event.clientName,
         `/projects/${event.projectId}`,
       );
+    case "project.meter_due":
+      return {
+        title: "Arrange the bi-directional meter",
+        body: `${event.clientName} — WCR is submitted. Arrange the bi-directional meter with KSEB.`,
+        link: `/projects/${event.projectId}`,
+        // Once per project: WCR can be reopened and submitted again.
+        dedupeKey: `project.meter_due:${event.projectId}`,
+      };
+    case "project.meter_installed":
+      return plain(
+        "Meter installed — KSEB inspection next",
+        `${event.clientName} — meter installed${
+          event.doneOn ? ` on ${formatDate(event.doneOn)}` : ""
+        }. KSEB inspection is next.`,
+        `/projects/${event.projectId}`,
+      );
+    case "project.meter_reminder":
+      return {
+        title: `Meter installation pending for ${event.days} days`,
+        body: `${event.clientName} — WCR is submitted but the meter is not installed yet.`,
+        link: `/projects/${event.projectId}`,
+        // One reminder per week at the step, per visit to it.
+        dedupeKey: `project.meter_reminder:${event.projectId}:${event.enteredOn}:d${event.days}`,
+        // This week's takes the place of last week's on the device.
+        pushTag: `meter:${event.projectId}`,
+      };
     case "project.commissioned":
       return event.planType === "custom"
         ? plain(
@@ -846,6 +906,44 @@ export function feasibilityAlertStep(daysLeft: number): number {
     if (candidate >= daysLeft) step = candidate;
   }
   return step;
+}
+
+/** Remind every this many days while a project sits at Meter Installation. */
+export const METER_REMINDER_EVERY_DAYS = 7;
+
+/** A live project at Meter Installation, as the daily reminder reads it. */
+export interface MeterWait {
+  projectId: string;
+  /** Everyone on the sale, in order. */
+  coordinatorIds: readonly string[];
+  clientName: string;
+  /** timestamptz: when it entered the step. */
+  stageEnteredAt: string;
+}
+
+/**
+ * The reminder a project at Meter Installation warrants today: one at 7, 14,
+ * 21, … whole IST days at the step (a missed run is not made up, and the
+ * dedupe key keeps a re-run harmless). Goes to the office and every
+ * coordinator of the sale.
+ */
+export function meterReminderEvents(wait: MeterWait, today: string): NotificationEvent[] {
+  const entered = new Date(wait.stageEnteredAt);
+  if (Number.isNaN(entered.getTime())) return [];
+  const enteredOn = istDateOf(entered);
+  const days = diffDays(enteredOn, today);
+  if (days < METER_REMINDER_EVERY_DAYS || days % METER_REMINDER_EVERY_DAYS !== 0) return [];
+  return [
+    {
+      type: "project.meter_reminder",
+      actorId: null,
+      coordinatorIds: wait.coordinatorIds,
+      projectId: wait.projectId,
+      clientName: wait.clientName,
+      days,
+      enteredOn,
+    },
+  ];
 }
 
 /** One sale's feasibility clock, as the daily alerts read it. */

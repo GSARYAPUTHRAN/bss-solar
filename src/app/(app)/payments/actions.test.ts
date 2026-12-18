@@ -18,6 +18,7 @@ vi.mock("@/server/data/payments.repository", () => ({
   paymentsRepository: {
     listForWorkOrder: vi.fn(),
     byId: vi.fn(),
+    byRequestId: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
@@ -37,6 +38,7 @@ import { notify } from "@/server/notifications";
 import { paymentsRepository } from "@/server/data/payments.repository";
 import { workOrdersRepository } from "@/server/data/work-orders.repository";
 import { WRITE_OFF_REASON_ERROR } from "@/server/forms/payment";
+import { REQUEST_ID_INVALID, REQUEST_ID_REUSED } from "@/lib/domain/request-id";
 import {
   deletePayment,
   recordPayment,
@@ -132,6 +134,9 @@ beforeEach(() => {
   payments.listForWorkOrder.mockResolvedValue([STAGE_1]);
   payments.byId.mockResolvedValue(STAGE_1);
   payments.create.mockResolvedValue({ id: "pay-2", error: null });
+  // mockReset: a test that stops early leaves its queued Once reads behind.
+  payments.byRequestId.mockReset();
+  payments.byRequestId.mockResolvedValue(null);
   payments.update.mockResolvedValue({ error: null });
   payments.remove.mockResolvedValue({ error: null });
 });
@@ -190,6 +195,7 @@ describe("recordPayment", () => {
         notes: null,
       },
       "admin-1",
+      null,
     );
     expect(notify).toHaveBeenCalledWith({
       type: "payment.recorded",
@@ -267,6 +273,7 @@ describe("recordPayment", () => {
         "wo-1",
         expect.objectContaining({ purpose: "kseb_fees", paid_by_office: false }),
         "admin-1",
+        null,
       );
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -293,6 +300,7 @@ describe("recordPayment", () => {
         "wo-1",
         expect.objectContaining({ purpose: "kseb_fees", paid_by_office: true }),
         "admin-1",
+        null,
       );
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({ purpose: "kseb_fees", paidByOffice: true, balanceDue: 0 }),
@@ -321,6 +329,7 @@ describe("recordPayment", () => {
         "wo-1",
         expect.objectContaining({ purpose: "refund", amount: 10000, paid_by_office: false }),
         "admin-1",
+        null,
       );
       // ₹10,000 of the ₹1,95,000 went back, so ₹10,000 is due again — and the
       // sale is still a live, commissioned project (no cancellation).
@@ -444,6 +453,7 @@ describe("writeOffBalance", () => {
         notes: WRITE_OFF.reason,
       },
       "admin-1",
+      null,
     );
     expect(notify).toHaveBeenCalledWith({
       type: "payment.recorded",
@@ -559,6 +569,168 @@ describe("writeOffBalance", () => {
     const res = await writeOffBalance(null, form({ ...WRITE_OFF, work_order_id: "wo-1" }));
     expect(res?.ok).toBe(false);
     expect(notify).not.toHaveBeenCalled();
+  });
+});
+
+describe("once per submission (the form's request id)", () => {
+  const REQUEST_ID = "6F1C2D3E-4B5A-4C6D-8E7F-9A0B1C2D3E4F";
+  const sent = { ...ENTRY, work_order_id: "wo-1", request_id: REQUEST_ID };
+  /** What the first send of the payment form recorded. */
+  const RECORDED = {
+    id: "pay-2",
+    work_order_id: "wo-1",
+    amount: 45000,
+    paid_on: "2026-10-01",
+    method: "bank_transfer" as const,
+    purpose: "contract" as const,
+    paid_by_office: false,
+    reference: "UTR 1",
+    notes: null,
+  };
+
+  it("sends the id with the entry (lower-cased)", async () => {
+    await recordPayment(null, form(sent));
+    expect(payments.byRequestId).toHaveBeenCalledWith(REQUEST_ID.toLowerCase());
+    expect(payments.create).toHaveBeenCalledWith(
+      "wo-1",
+      expect.objectContaining({ amount: 45000, purpose: "contract" }),
+      "admin-1",
+      REQUEST_ID.toLowerCase(),
+    );
+  });
+
+  it("a form sent again is answered with what its first send recorded: no second entry, no second notice", async () => {
+    payments.byRequestId.mockResolvedValue(RECORDED);
+    payments.listForWorkOrder.mockResolvedValue([STAGE_1, stored({ ...RECORDED })]);
+    const res = await recordPayment(null, form(sent));
+    expect(res).toEqual({ ok: true, data: { message: "Payment of ₹45,000.00 recorded." } });
+    expect(payments.create).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    // The first response may never have arrived: every view is refreshed again.
+    expect(vi.mocked(revalidatePath)).toHaveBeenCalledWith("/projects/proj-1");
+    expect(vi.mocked(revalidatePath)).toHaveBeenCalledWith("/work-orders/wo-1");
+  });
+
+  it("answers a repeat that settled the contract, which the cap would refuse as a new payment", async () => {
+    // ₹95,000 settled the contract; sent again it would overpay it.
+    const settled = { ...RECORDED, amount: 95000 };
+    payments.byRequestId.mockResolvedValue(settled);
+    payments.listForWorkOrder.mockResolvedValue([STAGE_1, stored({ ...settled })]);
+    const res = await recordPayment(null, form({ ...sent, amount: "95000" }));
+    expect(res).toEqual({ ok: true, data: { message: "Payment of ₹95,000.00 recorded." } });
+    expect(payments.create).not.toHaveBeenCalled();
+  });
+
+  it("two sends at once: the one the database refused is answered with the one it kept", async () => {
+    // A ₹800 write-off settling a commissioned contract. Both sends read the
+    // ledger before either landed; the database refuses the second insert.
+    workOrders.byId.mockResolvedValue(commissioned(100800, 20000));
+    const writeOff = {
+      ...RECORDED,
+      amount: 800,
+      method: "other" as const,
+      purpose: "write_off" as const,
+      reference: null,
+      notes: WRITE_OFF.reason,
+    };
+    payments.byRequestId.mockResolvedValueOnce(null).mockResolvedValueOnce(writeOff);
+    payments.create.mockResolvedValue({
+      id: null,
+      error: "This entry was already recorded — refresh the page to see it.",
+    });
+    const res = await writeOffBalance(
+      null,
+      form({ ...WRITE_OFF, work_order_id: "wo-1", request_id: REQUEST_ID }),
+    );
+    expect(res).toEqual({
+      ok: true,
+      data: { message: "₹800.00 written off — the balance is settled." },
+    });
+    expect(payments.create).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a corrected amount", { amount: "4500" }],
+    ["another kind (a refund)", { kind: "refund" }],
+    ["another kind (a KSEB fee the office paid)", { kind: "kseb_office" }],
+    ["a corrected date", { paid_on: "2026-09-30" }],
+    ["another method", { method: "cash" }],
+    ["a corrected reference", { reference: "UTR 2" }],
+  ])(
+    "a form sent again with %s is refused, naming what was saved, and records nothing",
+    async (_label, change) => {
+      payments.byRequestId.mockResolvedValue(RECORDED);
+      payments.listForWorkOrder.mockResolvedValue([STAGE_1, stored({ ...RECORDED })]);
+      const res = await recordPayment(null, form({ ...sent, ...change }));
+      expect(res).toEqual({
+        ok: false,
+        error:
+          "This form was already saved as a payment of ₹45,000.00 on 01 Oct 2026. " +
+          "Close it and edit that entry instead.",
+      });
+      expect(payments.create).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+      // The first send landed: the pages behind the dialog show it.
+      expect(vi.mocked(revalidatePath)).toHaveBeenCalledWith("/projects/proj-1");
+    },
+  );
+
+  it("a write-off sent again with another reason is refused, not reported as saved", async () => {
+    workOrders.byId.mockResolvedValue(commissioned(100800, 20000));
+    const writeOff = {
+      ...RECORDED,
+      amount: 800,
+      method: "other" as const,
+      purpose: "write_off" as const,
+      reference: null,
+      notes: WRITE_OFF.reason,
+    };
+    payments.byRequestId.mockResolvedValue(writeOff);
+    const res = await writeOffBalance(
+      null,
+      form({ ...WRITE_OFF, reason: "Waived", work_order_id: "wo-1", request_id: REQUEST_ID }),
+    );
+    expect(res).toEqual({
+      ok: false,
+      error:
+        "This form was already saved as a write-off of ₹800.00 on 01 Oct 2026. " +
+        "Close it and edit that entry instead.",
+    });
+    expect(payments.create).not.toHaveBeenCalled();
+  });
+
+  it("an id already used on another sale is refused, not replayed", async () => {
+    payments.byRequestId.mockResolvedValue({ ...RECORDED, work_order_id: "wo-9" });
+    expect(await recordPayment(null, form(sent))).toEqual({ ok: false, error: REQUEST_ID_REUSED });
+    expect(payments.create).not.toHaveBeenCalled();
+    expect(vi.mocked(revalidatePath)).not.toHaveBeenCalled();
+  });
+
+  it("a malformed id is refused before anything is read", async () => {
+    expect(
+      await recordPayment(null, form({ ...sent, request_id: "'; drop table payments; --" })),
+    ).toEqual({ ok: false, error: REQUEST_ID_INVALID });
+    expect(workOrders.byId).not.toHaveBeenCalled();
+    expect(payments.byRequestId).not.toHaveBeenCalled();
+    expect(payments.create).not.toHaveBeenCalled();
+  });
+
+  it("a refusal with no twin behind it is reported as it was", async () => {
+    payments.create.mockResolvedValue({ id: null, error: "Payment was not recorded — office staff only." });
+    expect(await recordPayment(null, form(sent))).toEqual({
+      ok: false,
+      error: "Payment was not recorded — office staff only.",
+    });
+    expect(payments.byRequestId).toHaveBeenCalledTimes(2);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("a form without an id (a page from the previous build) records as before, without a look-up", async () => {
+    const res = await recordPayment(null, form({ ...ENTRY, work_order_id: "wo-1" }));
+    expect(res?.ok).toBe(true);
+    expect(payments.byRequestId).not.toHaveBeenCalled();
+    expect(payments.create).toHaveBeenCalledWith("wo-1", expect.any(Object), "admin-1", null);
   });
 });
 

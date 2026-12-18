@@ -24,7 +24,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/projects",
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/lib/loading/loading-context", () => ({ useLoading: () => ({ trackStart: vi.fn() }) }));
 
 // jsdom lacks what Radix Select needs to open its list.
 beforeAll(() => {
@@ -513,6 +512,36 @@ describe("ProjectsTable — filters", () => {
     ]);
   });
 
+  it("offers the payment filter worded as on the work-orders list", async () => {
+    renderTable(ALL, { isAdmin: true });
+    const user = userEvent.setup();
+    await user.click(
+      screen.getAllByRole("combobox").find((c) => c.textContent === "Any payment state")!,
+    );
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual([
+      "Any payment state",
+      "Balance outstanding",
+      "Paid in full",
+    ]);
+  });
+
+  it("Balance outstanding lists live projects with a balance at any stage; Paid in full the rest", async () => {
+    const PAID = projectListRow({
+      id: "6",
+      client_name: "Paid Sale",
+      payments_total: 175000,
+      balance_due: 0,
+    });
+    const rows = [...ALL, PAID];
+    renderTable(rows, { isAdmin: true });
+    await pickFilter("Any payment state", "Balance outstanding");
+    const listed = () =>
+      rows.map((p) => p.client_name as string).filter((name) => screen.queryByText(name));
+    expect(listed()).toEqual(["Live Sale", "Commissioned Sale", "Custom Sale"]);
+    await pickFilter("Balance outstanding", "Paid in full");
+    expect(listed()).toEqual(["Paid Sale"]);
+  });
+
   it("matches a coordinator on any of the sale's team, not only its first", async () => {
     renderTable(
       [
@@ -724,6 +753,6 @@ describe("ProjectsTable — search by consumer number and phone", () => {
       screen.getByRole("link", { name: /search all projects for “1145678901234”/i }),
     ).toHaveAttribute("href", "/projects?view=list&q=1145678901234");
     await userEvent.setup().keyboard("{Enter}");
-    expect(push).toHaveBeenCalledWith("/projects?view=list&q=1145678901234", undefined);
+    expect(push).toHaveBeenCalledWith("/projects?view=list&q=1145678901234");
   });
 });

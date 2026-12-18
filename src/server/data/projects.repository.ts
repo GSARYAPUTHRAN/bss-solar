@@ -16,17 +16,20 @@ import {
   type IncentiveSetting,
 } from "@/lib/domain/project-settings";
 import {
+  BOARD_SELECT,
   isDocumentsFilter,
   isFeasibilityFilter,
   isIncentiveFilter,
   isPlanFilter,
+  isProjectPaymentFilter,
   isProjectSortColumn,
   isProjectStatusFilter,
+  type ProjectBoardRow,
   type ProjectSortColumn,
 } from "@/lib/domain/project-list";
 import { deleteRolesLabel } from "@/lib/domain/role";
 import { oneToOne } from "./embeds";
-import { readAllPages } from "./read-all";
+import { readAllPages, uniqueBy } from "./read-all";
 import type { PlantEquipment } from "@/lib/domain/equipment";
 import type { DocumentsHandoverInput } from "@/lib/domain/documents-handover";
 import type {
@@ -91,7 +94,9 @@ const SELECT_DETAIL = `${PROJECT_COLUMNS},
     ${coordinatorsEmbed(true)}),
   cancelled_by_profile:profiles!projects_cancelled_by_fkey(full_name),
   documents_by_profile:profiles!projects_documents_handed_over_by_fkey(full_name),
-  milestones:project_milestones(id, project_id, stage, sort_order, status, notes, completed_at)`;
+  milestones:project_milestones(id, project_id, stage, sort_order, status, notes, completed_at,
+    completed_on, updated_at, updated_by,
+    updated_by_profile:profiles!project_milestones_updated_by_fkey(full_name))`;
 
 const SELECT_BRIEF = `id, work_order_id, is_completed, completed_at, feasibility_date,
   cancellation, cancelled_on, cancellation_remarks,
@@ -171,8 +176,16 @@ export interface ProjectBrief
 
 export type MilestoneSlice = Pick<
   ProjectMilestone,
-  "id" | "stage" | "sort_order" | "status" | "completed_at"
+  "id" | "stage" | "sort_order" | "status" | "completed_at" | "completed_on"
 >;
+
+/** What `set_meter_installation` reports: the step as it was and as it is now. */
+export interface MeterChange {
+  previousStatus: MilestoneStatus;
+  status: MilestoneStatus;
+  /** The day it was installed (YYYY-MM-DD); null unless completed. */
+  doneOn: string | null;
+}
 
 /**
  * Coordinator incentive totals (rupees) over projects with an incentive set:
@@ -194,6 +207,16 @@ type WriteResult = { error: string | null };
 
 /** What an instalment's writable columns take (who recorded it is the database's). */
 export interface IncentivePaymentInput {
+  amount: number;
+  paid_on: string;
+  note: string | null;
+}
+
+/** An instalment as found by the request id it was recorded with. */
+export interface RecordedInstalment {
+  id: string;
+  work_order_id: string;
+  coordinator_id: string;
   amount: number;
   paid_on: string;
   note: string | null;
@@ -295,6 +318,11 @@ type DetailRow = Omit<
   documents_by_profile?: { full_name: string } | { full_name: string }[] | null;
 };
 
+/** A milestone as the detail select returns it (who changed it is an embed). */
+type MilestoneRow = ProjectMilestone & {
+  updated_by_profile?: { full_name: string } | { full_name: string }[] | null;
+};
+
 type BriefRow = Omit<
   ProjectBrief,
   "client_name" | "plan_type" | "order_date" | "total_cost" | "advance_amount" | "coordinators"
@@ -309,6 +337,12 @@ type BriefRow = Omit<
   } | null;
 };
 
+/** The board's projects, and whether the read stopped at its limit. */
+export interface BoardRead {
+  rows: ProjectBoardRow[];
+  truncated: boolean;
+}
+
 /**
  * Projects. RLS decides visibility (a coordinator reads the projects of sales
  * they share) and makes every write office-only. A write that RLS filters out
@@ -319,20 +353,29 @@ export const projectsRepository = {
   /**
    * Rows for the board, newest first: every project the caller may see — read
    * a page at a time, past PostgREST's 1000 rows a request, since the board's
-   * search looks across all of them — up to `limit` ({@link BOARD_LIMIT}; the
-   * board says when it stopped there). The board reads the flattened view:
-   * payment state comes from the payments ledger and the feasibility clock
-   * from SQL, neither of which a plain projects select can provide. A failed
-   * read is logged and shows an empty board, as before.
+   * search looks across all of them — up to `limit` ({@link BOARD_LIMIT};
+   * `truncated` says the read stopped there). The board reads the flattened
+   * view, only the columns it shows, filters and searches
+   * (`BOARD_COLUMNS`, lib/domain/project-list.ts): payment state comes from the payments ledger and
+   * the feasibility clock from SQL, neither of which a plain projects select
+   * can provide.
+   *
+   * `pagesAtOnce` asks for that many pages together (one round trip for the
+   * office's ~1,500 rows instead of two); a project that moved across a page
+   * boundary between the pages' statements is kept once. A failed read is
+   * logged and shows an empty board, as before.
    */
-  async board(limit: number = BOARD_LIMIT): Promise<ProjectListRow[]> {
+  async board({
+    limit = BOARD_LIMIT,
+    pagesAtOnce = 1,
+  }: { limit?: number; pagesAtOnce?: number } = {}): Promise<BoardRead> {
     const supabase = await createClient();
     try {
-      return await readAllPages<ProjectListRow>(
+      const rows = await readAllPages<ProjectBoardRow>(
         (from, to) =>
           supabase
             .from("projects_list")
-            .select("*")
+            .select(BOARD_SELECT)
             .order("created_at", { ascending: false })
             // Unique last (an import's rows share one created_at): the pages
             // neither skip nor repeat a row, and the same rows make the cut.
@@ -340,24 +383,31 @@ export const projectsRepository = {
             .range(from, to),
         (message) => new Error(message),
         limit,
+        { pagesAtOnce },
       );
+      return { rows: uniqueBy(rows, (row) => row.id), truncated: rows.length >= limit };
     } catch (error) {
       console.error("[projects] board unavailable:", error);
-      return [];
+      return { rows: [], truncated: false };
     }
   },
 
   /** Most-recent slice (flattened rows) for dashboard/overview contexts. */
+  /**
+   * The dashboard's latest projects: the list's default order (`page()` with
+   * no sort — newest first, then `id`), one read and no count of the whole
+   * view, which nothing here shows. A failed read throws.
+   */
   async recent(limit: number): Promise<ProjectListRow[]> {
-    const { rows } = await this.page({
-      page: 1,
-      pageSize: limit,
-      q: "",
-      sort: null,
-      dir: "desc",
-      filters: {},
-    });
-    return rows;
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("projects_list")
+      .select("*")
+      .order("created_at", { ascending: false, nullsFirst: false })
+      .order("id", { ascending: true })
+      .range(0, limit - 1);
+    if (error) throw new Error(`Could not load projects: ${error.message}`);
+    return (data ?? []) as ProjectListRow[];
   },
 
   /**
@@ -368,14 +418,24 @@ export const projectsRepository = {
    *
    * The filters mirror the row predicates in lib/domain/project-list.ts
    * (matchesProjectStatus, matchesFeasibilityFilter, matchesCoordinator,
-   * matchesSaleIncentiveFilter), which the board and client-mode tables apply to
-   * the same rows; projects.repository.test.ts pins the two together.
+   * matchesSaleIncentiveFilter, matchesProjectPayment), which the board and
+   * client-mode tables apply to the same rows; projects.repository.test.ts
+   * pins the two together.
    */
   async page(params: PageParams): Promise<PageResult<ProjectListRow>> {
     const supabase = await createClient();
     const [from, to] = rangeFor(params.page, params.pageSize);
-    const { status, stage, coordinator, financing, feasibility, incentive, plan, documents } =
-      params.filters;
+    const {
+      status,
+      stage,
+      coordinator,
+      financing,
+      feasibility,
+      incentive,
+      plan,
+      documents,
+      payment,
+    } = params.filters;
     // A person from the URL: anything that is not a uuid would only make
     // Postgres reject the whole query.
     const [coordinatorId] = normalizeCoordinatorIds([coordinator]);
@@ -454,6 +514,16 @@ export const projectsRepository = {
       // view works it out).
       if (isDocumentsFilter(documents)) query = query.eq("documents_pending", true);
 
+      // The contract balance at any stage, as the work-orders list has it: money
+      // still to collect is a live project's balance above zero (the report's
+      // "Still to collect" counts exactly these); paid in full is nothing left.
+      if (isProjectPaymentFilter(payment)) {
+        query =
+          payment === "pending"
+            ? query.gt("balance_due", 0).is("cancellation", null)
+            : query.lte("balance_due", 0);
+      }
+
       // The incentive columns are the caller's own (RLS): the office sees every
       // coordinator's, so it may narrow to one person; a coordinator only ever
       // sees theirs. "Unpaid" is instalments short of the agreed amount.
@@ -529,6 +599,12 @@ export const projectsRepository = {
     const { coordinators, ...workOrder } = work_order ?? { coordinators: null };
     return {
       ...project,
+      milestones: ((project.milestones ?? []) as MilestoneRow[]).map(
+        ({ updated_by_profile, ...milestone }): ProjectMilestone => ({
+          ...milestone,
+          updated_by_name: oneToOne(updated_by_profile)?.full_name ?? null,
+        }),
+      ),
       work_order: work_order ? (workOrder as ProjectWorkOrder) : null,
       coordinators: mapCoordinators(coordinators),
       cancelled_by_name: oneToOne(cancelled_by_profile)?.full_name ?? null,
@@ -716,20 +792,43 @@ export const projectsRepository = {
   },
 
   /**
+   * The instalment recorded with `requestId` (see `@/lib/domain/request-id`),
+   * or null when there is none — or when it cannot be read: the unique index on
+   * `request_id` still refuses a second row.
+   */
+  async incentivePaymentByRequestId(requestId: string): Promise<RecordedInstalment | null> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("coordinator_incentive_payments")
+      .select("id, work_order_id, coordinator_id, amount, paid_on, note")
+      .eq("request_id", requestId)
+      .maybeSingle();
+    if (error || !data) return null;
+    return { ...data, amount: Number(data.amount) };
+  },
+
+  /**
    * Record one instalment against a person's incentive. Who recorded it is
    * stamped by the database from the session. The database refuses one that
    * would take the instalments past the agreed amount, or one on an incentive
-   * with no amount.
+   * with no amount, and a second one with the same `requestId` (the
+   * submission's; null from a form without one, sent exactly as before).
    */
   async recordIncentivePayment(
     workOrderId: string,
     coordinatorId: string,
     payment: IncentivePaymentInput,
+    requestId: string | null,
   ): Promise<WriteResult> {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("coordinator_incentive_payments")
-      .insert({ work_order_id: workOrderId, coordinator_id: coordinatorId, ...payment })
+      .insert({
+        work_order_id: workOrderId,
+        coordinator_id: coordinatorId,
+        ...payment,
+        ...(requestId ? { request_id: requestId } : {}),
+      })
       .select("id");
     if (error) {
       return {
@@ -737,7 +836,9 @@ export const projectsRepository = {
           // The incentive row went with the person when they left the sale.
           error.code === "23503"
             ? "That person no longer has an incentive on this sale."
-            : incentiveWriteMessage(error.message),
+            : error.code === "23505"
+              ? "This payment was already recorded — refresh the page to see it."
+              : incentiveWriteMessage(error.message),
       };
     }
     if (!data || data.length === 0) {
@@ -900,7 +1001,7 @@ export const projectsRepository = {
     const supabase = await createClient();
     const { data } = await supabase
       .from("project_milestones")
-      .select("id, stage, sort_order, status, completed_at")
+      .select("id, stage, sort_order, status, completed_at, completed_on")
       .eq("project_id", projectId)
       .order("sort_order", { ascending: true });
     return data ?? [];
@@ -912,6 +1013,8 @@ export const projectsRepository = {
       status: MilestoneStatus;
       notes?: string | null;
       completed_at: string | null;
+      /** The day it was done: set with a completed step, null otherwise (the database clears it anyway). */
+      completed_on?: string | null;
     },
   ): Promise<WriteResult> {
     const supabase = await createClient();
@@ -925,5 +1028,36 @@ export const projectsRepository = {
       return { error: "Milestone not found, or you cannot edit it." };
     }
     return { error: null };
+  },
+
+  /**
+   * The coordinator's one milestone write (`set_meter_installation`): the
+   * Meter Installation step of a live solar project of their own sale, or the
+   * office's. The database decides who may and what is refused; its sentence
+   * comes back as `error`.
+   */
+  async setMeterInstallation(
+    projectId: string,
+    status: MilestoneStatus,
+    completedOn: string | null,
+  ): Promise<{ error: string | null; change: MeterChange | null }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .rpc("set_meter_installation", {
+        p_project: projectId,
+        p_status: status,
+        ...(completedOn ? { p_completed_on: completedOn } : {}),
+      })
+      .maybeSingle();
+    if (error) return { error: error.message, change: null };
+    if (!data) return { error: "The meter installation was not saved.", change: null };
+    return {
+      error: null,
+      change: {
+        previousStatus: data.previous_status,
+        status: data.new_status,
+        doneOn: data.done_on ?? null,
+      },
+    };
   },
 };

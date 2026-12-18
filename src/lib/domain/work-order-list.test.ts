@@ -74,8 +74,20 @@ describe("work-order status filters", () => {
 });
 
 describe("work-order payment filter", () => {
-  const owing = { total_cost: 100000, advance_amount: 20000, payments_total: 30000 };
-  const settled = { total_cost: 100000, advance_amount: 20000, payments_total: 80000 };
+  const owing = {
+    total_cost: 100000,
+    advance_amount: 20000,
+    payments_total: 30000,
+    status: "approved" as const,
+    project_id: "p1" as string | null,
+  };
+  const settled = {
+    total_cost: 100000,
+    advance_amount: 20000,
+    payments_total: 80000,
+    status: "approved" as const,
+    project_id: "p1" as string | null,
+  };
 
   it("recognises only its own values", () => {
     expect(isWorkOrderPaymentFilter("pending")).toBe(true);
@@ -94,13 +106,50 @@ describe("work-order payment filter", () => {
     expect(matchesWorkOrderPayment({ ...owing, cancellation: "cancelled" }, "pending")).toBe(false);
   });
 
+  it("a rejected sale without a project is never outstanding; a pending one with a balance is", () => {
+    expect(
+      matchesWorkOrderPayment(
+        { ...owing, cancellation: null, status: "rejected", project_id: null },
+        "pending",
+      ),
+    ).toBe(false);
+    expect(
+      matchesWorkOrderPayment(
+        { ...owing, cancellation: null, status: "pending", project_id: null },
+        "pending",
+      ),
+    ).toBe(true);
+  });
+
+  it("a sale with a live project counts by the project, whatever its own status (as Still to collect)", () => {
+    expect(
+      matchesWorkOrderPayment(
+        { ...owing, cancellation: null, status: "rejected", project_id: "p1" },
+        "pending",
+      ),
+    ).toBe(true);
+    expect(
+      matchesWorkOrderPayment(
+        { ...owing, cancellation: "cancelled", status: "rejected", project_id: "p1" },
+        "pending",
+      ),
+    ).toBe(false);
+  });
+
   it("paid in full is a settled balance, as before", () => {
     expect(matchesWorkOrderPayment({ ...settled, cancellation: null }, "settled")).toBe(true);
     expect(matchesWorkOrderPayment({ ...owing, cancellation: null }, "settled")).toBe(false);
     // Overpaid counts as settled (nothing left to collect).
     expect(
       matchesWorkOrderPayment(
-        { total_cost: 100, advance_amount: 0, payments_total: 150, cancellation: null },
+        {
+          total_cost: 100,
+          advance_amount: 0,
+          payments_total: 150,
+          cancellation: null,
+          status: "approved",
+          project_id: "p1",
+        },
         "settled",
       ),
     ).toBe(true);

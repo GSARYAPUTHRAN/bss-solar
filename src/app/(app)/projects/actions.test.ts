@@ -13,6 +13,7 @@ vi.mock("@/lib/auth", () => ({
   requireAdmin: vi.fn(),
   requireDeleter: vi.fn(),
   requireSuperAdmin: vi.fn(),
+  requireWorkOrderRole: vi.fn(),
 }));
 vi.mock("@/server/notifications", () => ({ notify: vi.fn() }));
 vi.mock("@/server/data/projects.repository", () => ({
@@ -21,10 +22,12 @@ vi.mock("@/server/data/projects.repository", () => ({
     milestones: vi.fn(),
     updateMilestone: vi.fn(),
     setProgress: vi.fn(),
+    setMeterInstallation: vi.fn(),
     captureFeasibilityDate: vi.fn(),
     setFeasibilityDate: vi.fn(),
     setCoordinatorIncentive: vi.fn(),
     recordIncentivePayment: vi.fn(),
+    incentivePaymentByRequestId: vi.fn(),
     updateIncentivePayment: vi.fn(),
     deleteIncentivePayment: vi.fn(),
     deleteCoordinatorIncentive: vi.fn(),
@@ -50,8 +53,9 @@ vi.mock("@/lib/format", async (importOriginal) => ({
 }));
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin, requireDeleter } from "@/lib/auth";
-import { formatCurrency } from "@/lib/format";
+import { requireAdmin, requireDeleter, requireWorkOrderRole } from "@/lib/auth";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { REQUEST_ID_INVALID, REQUEST_ID_REUSED } from "@/lib/domain/request-id";
 import { notify } from "@/server/notifications";
 import {
   equipmentRepository,
@@ -71,6 +75,7 @@ import {
   deleteProject,
   recordIncentivePayment,
   reinstateProject,
+  setMeterInstallation,
   setProjectCancellation,
   updateCoordinatorIncentive,
   updateIncentivePayment,
@@ -169,9 +174,9 @@ function form(fields: Record<string, string>): FormData {
 }
 
 const MILESTONES = [
-  { id: "m1", stage: "site_feasibility_survey", sort_order: 1, status: "completed", completed_at: "2026-08-02T05:00:00Z" },
-  { id: "m2", stage: "kseb_portal_registration", sort_order: 2, status: "in_progress", completed_at: null },
-  { id: "m3", stage: "kseb_feasibility_clearance", sort_order: 3, status: "pending", completed_at: null },
+  { id: "m1", stage: "kseb_portal_registration", sort_order: 1, status: "completed", completed_at: "2026-08-02T05:00:00Z" },
+  { id: "m2", stage: "material_dispatch", sort_order: 2, status: "in_progress", completed_at: null },
+  { id: "m3", stage: "structure_fabrication", sort_order: 3, status: "pending", completed_at: null },
 ] as const;
 
 beforeEach(() => {
@@ -237,7 +242,7 @@ describe("updateMilestone", () => {
         actorId: "admin-1",
         coordinatorIds: ["c1", "c2"],
         projectId: "p1",
-        stage: "kseb_portal_registration",
+        stage: "material_dispatch",
       }),
     );
   });
@@ -279,8 +284,8 @@ describe("updateMilestone", () => {
 
     /** Every milestone completed, none with a date: what an import without commissioned_on leaves. */
     const UNDATED_DONE = [
-      { id: "m1", stage: "site_feasibility_survey", sort_order: 1, status: "completed", completed_at: null },
-      { id: "m2", stage: "kseb_feasibility_clearance", sort_order: 2, status: "completed", completed_at: null },
+      { id: "m1", stage: "kseb_portal_registration", sort_order: 1, status: "completed", completed_at: null },
+      { id: "m2", stage: "material_dispatch", sort_order: 2, status: "completed", completed_at: null },
     ] as const;
 
     it("stamps now on a real completion, and the project when that commissions it", async () => {
@@ -297,9 +302,10 @@ describe("updateMilestone", () => {
         status: "completed",
         notes: null,
         completed_at: NOW,
+        completed_on: "2026-10-10",
       });
       expect(projects.setProgress).toHaveBeenCalledWith("p1", {
-        current_stage: "kseb_portal_registration",
+        current_stage: "material_dispatch",
         is_completed: true,
         completed_at: NOW,
       });
@@ -321,9 +327,10 @@ describe("updateMilestone", () => {
         status: "completed",
         notes: "Handed over",
         completed_at: null,
+        completed_on: null,
       });
       expect(projects.setProgress).toHaveBeenCalledWith("p1", {
-        current_stage: "kseb_feasibility_clearance",
+        current_stage: "material_dispatch",
         is_completed: true,
         completed_at: null,
       });
@@ -439,6 +446,134 @@ const NO_BRANDS = encodeURIComponent("Record the panel and inverter brands befor
 const LAST_STEP_OPEN = [MILESTONES[0], MILESTONES[1]];
 const LAST_STEP_DONE = [MILESTONES[0], { ...MILESTONES[1], status: "completed" as const }];
 
+describe("updateMilestone — the day a step was done", () => {
+  const body = { project_id: "p1", milestone_id: "m2", status: "completed", notes: "" };
+  const done = (fields: Record<string, string>) => updateMilestone(form({ ...body, ...fields }));
+
+  it("records the day typed", async () => {
+    await expect(done({ completed_on: "2026-10-03" })).rejects.toThrow("REDIRECT:/projects/p1");
+    expect(projects.updateMilestone).toHaveBeenCalledWith(
+      "m2",
+      expect.objectContaining({ status: "completed", completed_on: "2026-10-03" }),
+    );
+  });
+
+  it("a step completed now with no day typed was done today", async () => {
+    await expect(done({})).rejects.toThrow("REDIRECT:/projects/p1");
+    expect(projects.updateMilestone).toHaveBeenCalledWith(
+      "m2",
+      expect.objectContaining({ completed_on: "2026-10-10" }),
+    );
+  });
+
+  it("refuses a day in the future, or one that is not a date, and saves nothing", async () => {
+    for (const day of ["2026-10-11", "2999-01-01", "2026-02-30", "yesterday"]) {
+      await expect(done({ completed_on: day })).rejects.toThrow(
+        /^REDIRECT:\/projects\/p1\?error=Enter%20the%20day%20it%20was%20done/,
+      );
+    }
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+  });
+
+  it("a step that is not completed carries no day", async () => {
+    await expect(
+      done({ status: "in_progress", completed_on: "2026-10-03" }),
+    ).rejects.toThrow("REDIRECT:/projects/p1");
+    expect(projects.updateMilestone).toHaveBeenCalledWith(
+      "m2",
+      expect.objectContaining({ status: "in_progress", completed_on: null }),
+    );
+  });
+
+  it("correcting the day of an already-completed step keeps it completed and moves only the day", async () => {
+    projects.milestones.mockResolvedValue([
+      MILESTONES[0],
+      { ...MILESTONES[1], status: "completed", completed_at: "2026-10-05T05:00:00Z" },
+      MILESTONES[2],
+    ] as never);
+    await expect(done({ completed_on: "2026-10-04" })).rejects.toThrow("REDIRECT:/projects/p1");
+    expect(projects.updateMilestone).toHaveBeenCalledWith(
+      "m2",
+      expect.objectContaining({ completed_at: "2026-10-05T05:00:00Z", completed_on: "2026-10-04" }),
+    );
+  });
+});
+
+describe("setMeterInstallation — the coordinator's one write", () => {
+  const COORD = { id: "coord-1", role: "coordinator", full_name: "Rahul" } as Profile;
+  const mark = (fields: Record<string, string> = {}) =>
+    setMeterInstallation(
+      form({ project_id: "p1", status: "completed", completed_on: "2026-10-09", ...fields }),
+    );
+
+  beforeEach(() => {
+    vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+    projects.setMeterInstallation.mockResolvedValue({
+      error: null,
+      change: { previousStatus: "in_progress", status: "completed", doneOn: "2026-10-09" },
+    });
+  });
+
+  it("sends the status and day to the RPC (never a milestone id) and tells the office and the team", async () => {
+    await expect(mark()).rejects.toThrow(/^REDIRECT:\/projects\/p1/);
+    expect(projects.setMeterInstallation).toHaveBeenCalledWith("p1", "completed", "2026-10-09");
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+    expect(projects.setProgress).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "project.meter_installed",
+        actorId: "coord-1",
+        projectId: "p1",
+        doneOn: "2026-10-09",
+      }),
+    );
+  });
+
+  it("a reopened or in-progress meter notifies nobody and carries no day", async () => {
+    projects.setMeterInstallation.mockResolvedValue({
+      error: null,
+      change: { previousStatus: "completed", status: "in_progress", doneOn: null },
+    });
+    await expect(mark({ status: "in_progress" })).rejects.toThrow(/^REDIRECT:\/projects\/p1/);
+    expect(projects.setMeterInstallation).toHaveBeenCalledWith("p1", "in_progress", null);
+    expect(vi.mocked(notify).mock.calls.flat()).toEqual([]);
+  });
+
+  it("refuses a bad status, a future day and a non-date before touching the database", async () => {
+    await expect(mark({ status: "done" })).rejects.toThrow(/error=/);
+    await expect(mark({ completed_on: "2026-10-11" })).rejects.toThrow(/error=Enter%20the%20day/);
+    await expect(mark({ completed_on: "nope" })).rejects.toThrow(/error=Enter%20the%20day/);
+    expect(projects.setMeterInstallation).not.toHaveBeenCalled();
+  });
+
+  it("a project that cannot be read (not on your sales) is 'not found'", async () => {
+    projects.brief.mockResolvedValue(null);
+    await expect(mark()).rejects.toThrow(/^REDIRECT:\/projects\?error=Project%20not%20found/);
+    expect(projects.setMeterInstallation).not.toHaveBeenCalled();
+  });
+
+  it("the database's refusal comes back as the banner, with no event", async () => {
+    projects.setMeterInstallation.mockResolvedValue({
+      error: "Only a coordinator of this sale can update it.",
+      change: null,
+    });
+    await expect(mark()).rejects.toThrow(/error=Only%20a%20coordinator/);
+    expect(vi.mocked(notify).mock.calls.flat()).toEqual([]);
+  });
+
+  it("a cancelled project is locked", async () => {
+    projects.brief.mockResolvedValue(brief({ cancellation: "cancelled" }));
+    await expect(mark()).rejects.toThrow(/error=/);
+    expect(projects.setMeterInstallation).not.toHaveBeenCalled();
+  });
+
+  it("a role the page does not allow stops at the gate", async () => {
+    vi.mocked(requireWorkOrderRole).mockRejectedValue(new Error("REDIRECT:/"));
+    await expect(mark()).rejects.toThrow("REDIRECT:/");
+    expect(projects.setMeterInstallation).not.toHaveBeenCalled();
+  });
+});
+
 describe("commissioning needs the panel and inverter brands", () => {
   it("updateMilestone refuses the change that would commission a solar plant without them, before writing", async () => {
     projects.milestones.mockResolvedValue([...LAST_STEP_OPEN]);
@@ -463,7 +598,7 @@ describe("commissioning needs the panel and inverter brands", () => {
   it("an earlier step, a note on a commissioned plant or a custom plan needs none", async () => {
     // An earlier step: m3 is still open after m2.
     await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+      /^REDIRECT:\/projects\/p1\?wa=done\.material_dispatch$/,
     );
     expect(projects.updateMilestone).toHaveBeenCalledTimes(1);
 
@@ -660,11 +795,11 @@ describe("documents ready when a milestone commissions a fully-paid plant", () =
 describe("the WhatsApp update the redirect offers (?wa=)", () => {
   it("a step newly completed: that step's news", async () => {
     await expect(updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+      /^REDIRECT:\/projects\/p1\?wa=done\.material_dispatch$/,
     );
     vi.mocked(notify).mockClear();
     await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+      /^REDIRECT:\/projects\/p1\?wa=done\.material_dispatch$/,
     );
   });
 
@@ -1386,11 +1521,12 @@ describe("recordIncentivePayment", () => {
         message: `${formatCurrency(1500)} recorded for Ravi Kumar — ${formatCurrency(500)} still to pay.`,
       },
     });
-    expect(projects.recordIncentivePayment).toHaveBeenCalledWith("wo1", "c1", {
-      amount: 1500,
-      paid_on: "2026-10-09",
-      note: "Cheque 004211",
-    });
+    expect(projects.recordIncentivePayment).toHaveBeenCalledWith(
+      "wo1",
+      "c1",
+      { amount: 1500, paid_on: "2026-10-09", note: "Cheque 004211" },
+      null,
+    );
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith({
       type: "incentive.paid",
@@ -1411,11 +1547,12 @@ describe("recordIncentivePayment", () => {
       ok: true,
       data: { message: `${formatCurrency(2000)} recorded for Ravi Kumar — fully paid.` },
     });
-    expect(projects.recordIncentivePayment).toHaveBeenCalledWith("wo1", "c1", {
-      amount: 2000,
-      paid_on: "2026-10-09",
-      note: null,
-    });
+    expect(projects.recordIncentivePayment).toHaveBeenCalledWith(
+      "wo1",
+      "c1",
+      { amount: 2000, paid_on: "2026-10-09", note: null },
+      null,
+    );
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: "incentive.paid", pending: 0 }));
   });
 
@@ -1501,6 +1638,188 @@ describe("recordIncentivePayment", () => {
     expect(await recordIncentivePayment(null, form(body))).toEqual({
       ok: false,
       error: "Project not found — it may have been deleted.",
+    });
+  });
+
+  describe("once per submission (the form's request id)", () => {
+    const REQUEST_ID = "6F1C2D3E-4B5A-4C6D-8E7F-9A0B1C2D3E4F";
+    const sent = { ...body, request_id: REQUEST_ID };
+    /** What the first send of this form recorded. */
+    const recorded = {
+      id: "pay-3",
+      work_order_id: "wo1",
+      coordinator_id: "c1",
+      amount: 1500,
+      paid_on: "2026-10-09",
+      note: "Cheque 004211",
+    };
+    /** The project as read after the first send landed: ₹5,500 of ₹6,000 paid. */
+    function afterFirstSend(): ProjectBrief {
+      const base = briefWithInstalments();
+      return {
+        ...base,
+        coordinators: base.coordinators.map((c) =>
+          c.id === "c1" && c.incentive
+            ? {
+                ...c,
+                incentive: {
+                  ...c.incentive,
+                  payments: [...c.incentive.payments, instalment("pay-3", 1500, "2026-10-09")],
+                  paid: 5500,
+                },
+              }
+            : c,
+        ),
+      };
+    }
+
+    beforeEach(() => {
+      projects.incentivePaymentByRequestId.mockReset();
+      projects.incentivePaymentByRequestId.mockResolvedValue(null);
+    });
+
+    it("sends the id with the instalment (lower-cased)", async () => {
+      await recordIncentivePayment(null, form(sent));
+      expect(projects.incentivePaymentByRequestId).toHaveBeenCalledWith(REQUEST_ID.toLowerCase());
+      expect(projects.recordIncentivePayment).toHaveBeenCalledWith(
+        "wo1",
+        "c1",
+        { amount: 1500, paid_on: "2026-10-09", note: "Cheque 004211" },
+        REQUEST_ID.toLowerCase(),
+      );
+    });
+
+    it("a form sent again is answered with what its first send recorded: no second instalment, no second notice", async () => {
+      projects.brief.mockResolvedValue(afterFirstSend());
+      projects.incentivePaymentByRequestId.mockResolvedValue(recorded);
+      const res = await recordIncentivePayment(null, form(sent));
+      expect(res).toEqual({
+        ok: true,
+        data: {
+          message: `${formatCurrency(1500)} recorded for Ravi Kumar — ${formatCurrency(500)} still to pay.`,
+        },
+      });
+      expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+      // The first response may never have arrived: the page is refreshed again.
+      expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
+    });
+
+    it("answers a repeat even when the incentive is now paid in full (the cap would refuse it as new)", async () => {
+      const settled = { ...recorded, amount: 2000 };
+      const base = briefWithInstalments();
+      projects.brief.mockResolvedValue({
+        ...base,
+        coordinators: base.coordinators.map((c) =>
+          c.id === "c1" && c.incentive
+            ? {
+                ...c,
+                incentive: {
+                  ...c.incentive,
+                  payments: [...c.incentive.payments, instalment("pay-3", 2000, "2026-10-09")],
+                  paid: 6000,
+                },
+              }
+            : c,
+        ),
+      });
+      projects.incentivePaymentByRequestId.mockResolvedValue(settled);
+      const res = await recordIncentivePayment(null, form({ ...sent, amount: "2000" }));
+      expect(res).toEqual({
+        ok: true,
+        data: { message: `${formatCurrency(2000)} recorded for Ravi Kumar — fully paid.` },
+      });
+      expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+    });
+
+    it("two sends at once: the one the database refused is answered with the one it kept", async () => {
+      // Both read the project before either landed; the second insert is refused.
+      projects.incentivePaymentByRequestId
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(recorded);
+      projects.recordIncentivePayment.mockResolvedValue({
+        error: "This payment was already recorded — refresh the page to see it.",
+      });
+      const res = await recordIncentivePayment(null, form(sent));
+      expect(res).toEqual({
+        ok: true,
+        data: {
+          message: `${formatCurrency(1500)} recorded for Ravi Kumar — ${formatCurrency(500)} still to pay.`,
+        },
+      });
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a corrected amount", { amount: "1200" }],
+      ["a corrected date", { paid_on: "2026-10-08" }],
+      ["a corrected note", { note: "Cheque 004212" }],
+    ])(
+      "a form sent again with %s is refused, naming what was saved, and records nothing",
+      async (_label, change) => {
+        projects.brief.mockResolvedValue(afterFirstSend());
+        projects.incentivePaymentByRequestId.mockResolvedValue(recorded);
+        const res = await recordIncentivePayment(null, form({ ...sent, ...change }));
+        expect(res).toEqual({
+          ok: false,
+          error: `This form was already saved as an instalment of ${formatCurrency(1500)} to Ravi Kumar on ${formatDate("2026-10-09")}. Close it and edit that entry instead.`,
+        });
+        expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+        expect(notify).not.toHaveBeenCalled();
+        // The first send landed: the page behind the dialog shows it.
+        expect(revalidatePath).toHaveBeenCalledWith("/projects/p1");
+      },
+    );
+
+    it("two sends at once with different values: the refused one is not reported as saved", async () => {
+      projects.incentivePaymentByRequestId
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ ...recorded, amount: 1200 });
+      projects.recordIncentivePayment.mockResolvedValue({
+        error: "This payment was already recorded — refresh the page to see it.",
+      });
+      const res = await recordIncentivePayment(null, form(sent));
+      expect(res?.ok).toBe(false);
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it("an id already used for another person's instalment is refused, not replayed", async () => {
+      projects.incentivePaymentByRequestId.mockResolvedValue({ ...recorded, coordinator_id: "c2" });
+      expect(await recordIncentivePayment(null, form(sent))).toEqual({
+        ok: false,
+        error: REQUEST_ID_REUSED,
+      });
+      expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it("a malformed id is refused before anything is read", async () => {
+      expect(await recordIncentivePayment(null, form({ ...body, request_id: "1 or 1=1" }))).toEqual({
+        ok: false,
+        error: REQUEST_ID_INVALID,
+      });
+      expect(projects.brief).not.toHaveBeenCalled();
+      expect(projects.recordIncentivePayment).not.toHaveBeenCalled();
+    });
+
+    it("a refusal with no twin behind it is reported as it was", async () => {
+      projects.recordIncentivePayment.mockResolvedValue({ error: "That would take the payments above the agreed incentive." });
+      expect(await recordIncentivePayment(null, form(sent))).toEqual({
+        ok: false,
+        error: "That would take the payments above the agreed incentive.",
+      });
+      expect(projects.incentivePaymentByRequestId).toHaveBeenCalledTimes(2);
+    });
+
+    it("a form without an id (a page from the previous build) records as before, without a look-up", async () => {
+      await recordIncentivePayment(null, form(body));
+      expect(projects.incentivePaymentByRequestId).not.toHaveBeenCalled();
+      expect(projects.recordIncentivePayment).toHaveBeenCalledWith(
+        "wo1",
+        "c1",
+        expect.any(Object),
+        null,
+      );
     });
   });
 });

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { IntentLink } from "@/components/intent-link";
 import { CheckCircle2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import {
@@ -12,10 +12,13 @@ import { SaleIncentiveLine } from "./incentive-badge";
 import { StageDaysChip } from "./stage-days";
 import { amount } from "@/lib/domain/payment";
 import { completionLabel } from "@/lib/domain/plan";
-import { listRowFeasibility, listRowProgress } from "@/lib/domain/project-list";
+import {
+  listRowFeasibility,
+  listRowProgress,
+  type ProjectBoardRow,
+} from "@/lib/domain/project-list";
 import { teamNote } from "@/lib/domain/work-order-list";
 import { formatCurrency } from "@/lib/format";
-import type { ProjectListRow } from "@/lib/types";
 
 const CHIP = "text-[10px]";
 
@@ -34,7 +37,7 @@ export function ProjectBoardCard({
   showCoordinator,
   viewerId,
 }: {
-  project: ProjectListRow;
+  project: ProjectBoardRow;
   showCoordinator: boolean;
   /** The signed-in person, so a shared sale leaves themself out of "with …". */
   viewerId: string;
@@ -47,7 +50,7 @@ export function ProjectBoardCard({
   const done = completionLabel(p.plan_type);
 
   return (
-    <Link
+    <IntentLink
       href={`/projects/${p.id}`}
       className="block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
@@ -106,6 +109,6 @@ export function ProjectBoardCard({
           </p>
         </div>
       </Card>
-    </Link>
+    </IntentLink>
   );
 }

@@ -14,7 +14,6 @@ import {
 import { unstable_rethrow, usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
-import { useLoading } from "@/lib/loading/loading-context";
 import {
   getRecentNotifications,
   getUnreadCount,
@@ -110,7 +109,6 @@ export function NotificationsProvider({
   children: ReactNode;
 }) {
   const router = useRouter();
-  const { trackStart } = useLoading();
   const [unreadCount, setUnreadCount] = useState(initialUnread);
   const [recent, setRecent] = useState<AppNotification[] | null>(null);
   const [recentStatus, setRecentStatus] =
@@ -231,15 +229,14 @@ export function NotificationsProvider({
       const link = internalLink(notification.link);
       if (!link) return;
       // Already there (e.g. a new payment on the open project): re-fetch it
-      // instead of a same-URL push, which would leave the loader spinning.
+      // in place rather than navigate to the page already showing.
       if (link === window.location.pathname + window.location.search) {
         router.refresh();
         return;
       }
-      trackStart();
       router.push(link);
     },
-    [markRead, router, trackStart],
+    [markRead, router],
   );
 
   const markAllRead = useCallback(async () => {

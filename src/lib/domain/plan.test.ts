@@ -56,9 +56,22 @@ describe("isPlanType / isCustomPlan / hasKsebProcess", () => {
 });
 
 describe("stagesFor", () => {
-  it("is the nine KSEB stages for solar, in order", () => {
+  it("is the eight KSEB stages for solar, in order", () => {
     expect(stagesFor("solar")).toEqual(STAGE_ORDER);
-    expect(stagesFor("solar")).toHaveLength(9);
+    expect(stagesFor("solar")).toHaveLength(8);
+  });
+
+  it("starts at portal registration and has no survey or clearance step (they are on the work order)", () => {
+    expect(stagesFor("solar")).toEqual([
+      "kseb_portal_registration",
+      "material_dispatch",
+      "structure_fabrication",
+      "panel_installation",
+      "wcr_submitted",
+      "meter_installation",
+      "kseb_inspection_meter",
+      "plant_commissioning",
+    ]);
   });
 
   it("is the single Handover stage for a custom plan", () => {
@@ -69,7 +82,7 @@ describe("stagesFor", () => {
   it("returns a copy a caller may change", () => {
     stagesFor("solar").pop();
     stagesFor("custom").pop();
-    expect(stagesFor("solar")).toHaveLength(9);
+    expect(stagesFor("solar")).toHaveLength(8);
     expect(stagesFor("custom")).toHaveLength(1);
   });
 
@@ -83,7 +96,7 @@ describe("seed_project_milestones() parity", () => {
   // The function exists twice: the migration that made it plan-aware, and the
   // fresh-provisioning schema. Both must seed what stagesFor() says.
   const FILES = [
-    "supabase/migrations/20261022120100_custom_plans_and_cancellation.sql",
+    "supabase/migrations/20261220120100_milestone_dates_and_steps.sql",
     "supabase/schema.sql",
   ];
 

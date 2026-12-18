@@ -15,10 +15,11 @@ import type {
   PaymentPurpose,
   PlanType,
   ProjectCancellation,
+  ProjectStage,
   TicketStatus,
   WorkOrderStatus,
 } from "@/lib/types";
-import { ROWS_PER_PAGE, readAllPages, type PageReply } from "./read-all";
+import { ROWS_PER_PAGE, readAllPages, uniqueBy, type PageReply } from "./read-all";
 
 /**
  * Reads for the monthly management report (/reports). It only fetches and maps
@@ -33,16 +34,29 @@ import { ROWS_PER_PAGE, readAllPages, type PageReply } from "./read-all";
 
 export const REPORT_PAGE_SIZE = ROWS_PER_PAGE;
 
-/** Every row of a query, page by page. `page` builds the query for one range. */
+/**
+ * Every row of a query, page by page. `page` builds the query for one range.
+ * `pagesAtOnce` asks for that many pages together (the whole-table reads: a
+ * business of 1000–2000 sales takes one round trip instead of two).
+ */
 function readAll<T>(
   what: string,
   page: (from: number, to: number) => PromiseLike<PageReply>,
+  pagesAtOnce = 1,
 ): Promise<T[]> {
   return readAllPages<T>(
     page,
     (message) => new Error(`Could not read ${what} for the report: ${message}`),
+    Number.POSITIVE_INFINITY,
+    { pagesAtOnce },
   );
 }
+
+/**
+ * The whole-table reads (every sale, advance and project) ask for two pages at
+ * a time. No date filter: "still to collect" needs every project.
+ */
+export const WHOLE_TABLE_PAGES_AT_ONCE = 2;
 
 /** numeric/bigint columns may arrive as strings; null means 0. */
 function num(value: number | string | null | undefined): number {
@@ -73,6 +87,9 @@ interface SaleRow {
   cancellation: ProjectCancellation | null;
   financing_type: FinancingType | null;
   loan_bank_name: string | null;
+  client_phone: string | null;
+  current_stage: ProjectStage | null;
+  last_payment_on: string | null;
 }
 
 const SALE_COLUMNS = [
@@ -94,6 +111,10 @@ const SALE_COLUMNS = [
   "cancellation",
   "financing_type",
   "loan_bank_name",
+  // Still to collect: the first-stage hint, the last payment, tap to call.
+  "client_phone",
+  "current_stage",
+  "last_payment_on",
 ].join(", ");
 
 /** The advance's details live on the table only (the list view has no column for them). */
@@ -120,6 +141,7 @@ const PAYMENT_COLUMNS =
   "id, work_order_id, paid_on, amount, purpose, paid_by_office, method, reference";
 
 interface ProjectRow {
+  id: string;
   work_order_id: string;
   is_completed: boolean;
   completed_at: string | null;
@@ -169,6 +191,10 @@ function toSale(row: SaleRow, advance: AdvanceRow | undefined): ReportSale {
     coordinatorIds: row.coordinator_ids ?? [],
     coordinatorNames: row.coordinator_names ?? [],
     projectState: projectState(row),
+    projectId: row.project_id,
+    currentStage: row.current_stage,
+    clientPhone: row.client_phone,
+    lastPaymentOn: row.last_payment_on,
     financing: row.financing_type ?? "self",
     loanBank: row.loan_bank_name,
   };
@@ -190,19 +216,25 @@ export const reportsRepository = {
 
     const [saleRows, advanceRows, paymentRows, projectRows, ticketRows, incentiveRows] =
       await Promise.all([
-        readAll<SaleRow>("sales", (from, to) =>
-          db
-            .from("work_orders_list")
-            .select(SALE_COLUMNS)
-            .order("id", { ascending: true })
-            .range(from, to),
+        readAll<SaleRow>(
+          "sales",
+          (from, to) =>
+            db
+              .from("work_orders_list")
+              .select(SALE_COLUMNS)
+              .order("id", { ascending: true })
+              .range(from, to),
+          WHOLE_TABLE_PAGES_AT_ONCE,
         ),
-        readAll<AdvanceRow>("advances", (from, to) =>
-          db
-            .from("work_orders")
-            .select(ADVANCE_COLUMNS)
-            .order("id", { ascending: true })
-            .range(from, to),
+        readAll<AdvanceRow>(
+          "advances",
+          (from, to) =>
+            db
+              .from("work_orders")
+              .select(ADVANCE_COLUMNS)
+              .order("id", { ascending: true })
+              .range(from, to),
+          WHOLE_TABLE_PAGES_AT_ONCE,
         ),
         readAll<PaymentRow>("payments", (from, to) =>
           db
@@ -213,12 +245,15 @@ export const reportsRepository = {
             .order("id", { ascending: true })
             .range(from, to),
         ),
-        readAll<ProjectRow>("projects", (from, to) =>
-          db
-            .from("projects")
-            .select(PROJECT_COLUMNS)
-            .order("id", { ascending: true })
-            .range(from, to),
+        readAll<ProjectRow>(
+          "projects",
+          (from, to) =>
+            db
+              .from("projects")
+              .select(PROJECT_COLUMNS)
+              .order("id", { ascending: true })
+              .range(from, to),
+          WHOLE_TABLE_PAGES_AT_ONCE,
         ),
         readAll<TicketRow>("service visits", (from, to) =>
           db
@@ -263,7 +298,8 @@ export const reportsRepository = {
           reference: p.reference,
         }),
       ),
-      projects: projectRows.map(
+      // Pages read together can repeat a row that moved across their boundary.
+      projects: uniqueBy(projectRows, (p) => p.id).map(
         (p): ReportProject => ({
           workOrderId: p.work_order_id,
           isCompleted: p.is_completed,

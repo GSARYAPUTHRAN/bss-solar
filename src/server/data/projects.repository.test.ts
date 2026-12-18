@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  BOARD_COLUMNS,
   DOCUMENTS_FILTERS,
   FEASIBILITY_FILTERS,
+  PROJECT_PAYMENT_FILTERS,
   PROJECT_STATUS_FILTERS,
   matchesCoordinator,
   matchesDocumentsFilter,
   matchesFeasibilityFilter,
+  matchesProjectPayment,
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
   type IncentiveFilter,
@@ -33,7 +36,8 @@ type Response = {
 };
 
 let queries: Recorded[];
-let response: Response;
+/** What every query answers — or, as a function, what this query answers. */
+let response: Response | ((query: Recorded) => Response);
 
 /** A thenable builder: every method is recorded and chains; awaiting resolves. */
 function builder(recorded: Recorded) {
@@ -43,7 +47,9 @@ function builder(recorded: Recorded) {
       get(_target, prop) {
         if (prop === "then") {
           return (resolve: (r: Response) => unknown, reject: (e: unknown) => unknown) =>
-            Promise.resolve(response).then(resolve, reject);
+            Promise.resolve(
+              typeof response === "function" ? response(recorded) : response,
+            ).then(resolve, reject);
         }
         return (...args: unknown[]) => {
           recorded.calls.push([String(prop), ...args]);
@@ -79,6 +85,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import { formatCurrency } from "@/lib/format";
+import { PROJECT_SEARCH } from "@/lib/search";
 import { projectsRepository } from "./projects.repository";
 
 beforeEach(() => {
@@ -156,6 +163,9 @@ function listRow(id: string, over: Partial<ProjectListRow> = {}): ProjectListRow
     incentive_paid_coordinator_ids: [],
     ...over,
   } as ProjectListRow;
+  // The balance the view works out from the contract and the ledger: a row
+  // given only a balance is a contract of that much with nothing paid.
+  if (over.total_cost === undefined) base.total_cost = Math.max(base.balance_due ?? 0, 0);
   // The view's own rules: only a commissioned, live project can be payment-pending
   // — or have its documents pending (fully paid, not handed over on a day or
   // before the app tracked handovers).
@@ -207,6 +217,31 @@ const ROWS: ProjectListRow[] = [
     is_completed: true,
     cancellation: "refunded",
     balance_due: 5000,
+  }),
+  // Paid more than the contract: nothing to collect, and never "outstanding".
+  listRow("done-overpaid", {
+    is_completed: true,
+    total_cost: 100000,
+    advance_amount: 20000,
+    payments_total: 85000,
+    balance_due: -5000,
+    documents_handed_over_on: "2026-12-02",
+  }),
+  // In progress, part paid; a refund raised the balance again, a write-off lowered it.
+  listRow("active-owing", {
+    total_cost: 300000,
+    advance_amount: 25000,
+    payments_total: 50000,
+    refunded_total: 10000,
+    written_off_total: 5000,
+    balance_due: 230000,
+  }),
+  // Written off to nothing.
+  listRow("active-written-off", {
+    total_cost: 100000,
+    advance_amount: 20000,
+    written_off_total: 80000,
+    balance_due: 0,
   }),
   listRow("custom", { plan_type: "custom", is_completed: false }),
   listRow("custom-cancelled", { plan_type: "custom", cancellation: "cancelled" }),
@@ -270,6 +305,50 @@ describe("projectsRepository.page — filters agree with the row predicates", ()
       "refunded",
       "refunded-after-commissioning",
     ]);
+  });
+
+  it.each(PROJECT_PAYMENT_FILTERS)("payment=%s", async (payment) => {
+    expect(idsOf(await filtered({ payment }))).toEqual(
+      idsOf(ROWS.filter((r) => matchesProjectPayment(r, payment)) as unknown as Row[]),
+    );
+  });
+
+  it("payment: outstanding is a live balance at any stage; cancelled, refunded and overpaid are not", async () => {
+    expect(idsOf(await filtered({ payment: "pending" }))).toEqual(["active-owing", "done-unpaid"]);
+    expect(filtersOf()).toEqual([
+      ["gt", "balance_due", 0],
+      ["is", "cancellation", null],
+    ]);
+    const settled = idsOf(await filtered({ payment: "settled" }));
+    expect(settled).toContain("done-overpaid");
+    expect(settled).toContain("active-written-off");
+    expect(settled).not.toContain("done-unpaid");
+    expect(filtersOf()).toEqual([["lte", "balance_due", 0]]);
+  });
+
+  it("payment combines with the status and the coordinator (the report's drill-downs)", async () => {
+    expect(idsOf(await filtered({ payment: "pending", status: "active" }))).toEqual([
+      "active-owing",
+    ]);
+    expect(idsOf(await filtered({ payment: "pending", coordinator: ABHIJITH }))).toEqual([
+      "done-unpaid",
+    ]);
+    for (const status of PROJECT_STATUS_FILTERS) {
+      for (const payment of PROJECT_PAYMENT_FILTERS) {
+        expect(idsOf(await filtered({ payment, status }))).toEqual(
+          idsOf(
+            ROWS.filter(
+              (r) => matchesProjectStatus(r, status) && matchesProjectPayment(r, payment),
+            ) as unknown as Row[],
+          ),
+        );
+      }
+    }
+  });
+
+  it("ignores an unknown payment value instead of failing the page", async () => {
+    await projectsRepository.page(params({ payment: "overdue" }));
+    expect(filtersOf()).toEqual([]);
   });
 
   it.each(DOCUMENTS_FILTERS)("documents=%s", async (documents) => {
@@ -406,6 +485,33 @@ describe("projectsRepository.page — filters agree with the row predicates", ()
   });
 });
 
+describe("projectsRepository.recent", () => {
+  it("is the list's first page in its default order, read once and never counted", async () => {
+    response = { data: [{ id: "p-1" }], error: null };
+    expect(await projectsRepository.recent(8)).toEqual([{ id: "p-1" }]);
+    expect(queries).toHaveLength(1);
+    expect(lastQuery().table).toBe("projects_list");
+    expect(lastQuery().calls).toEqual([
+      ["select", "*"],
+      ["order", "created_at", { ascending: false, nullsFirst: false }],
+      ["order", "id", { ascending: true }],
+      ["range", 0, 7],
+    ]);
+    // The same order page() uses when nothing is picked.
+    await projectsRepository.page(params({}, { pageSize: 8 }));
+    expect(lastQuery().calls.slice(1)).toEqual([
+      ["order", "created_at", { ascending: false, nullsFirst: false }],
+      ["order", "id", { ascending: true }],
+      ["range", 0, 7],
+    ]);
+  });
+
+  it("throws on a failed read instead of an empty table", async () => {
+    response = { data: null, error: { message: "boom" } };
+    await expect(projectsRepository.recent(5)).rejects.toThrow("Could not load projects: boom");
+  });
+});
+
 describe("projectsRepository.page — search and order", () => {
   it("searches the combined coordinator names", async () => {
     await projectsRepository.page(params({}, { q: "Abhijith" }));
@@ -483,8 +589,11 @@ describe("projectsRepository.page — search and order", () => {
 });
 
 describe("projectsRepository.board", () => {
+  /** Every range asked for, in the order asked. */
+  const ranges = () => queries.flatMap((q) => q.calls.filter(([name]) => name === "range"));
+
   it("is newest first and ends on the unique id, so the same rows make the cut", async () => {
-    await projectsRepository.board(25);
+    await projectsRepository.board({ limit: 25 });
     expect(lastQuery().table).toBe("projects_list");
     expect(callsNamed("order")).toEqual([
       ["order", "created_at", { ascending: false }],
@@ -493,25 +602,91 @@ describe("projectsRepository.board", () => {
     expect(callsNamed("range")).toEqual([["range", 0, 24]]);
   });
 
+  it("reads only the board's columns: what the cards show, filter and search", async () => {
+    await projectsRepository.board();
+    expect(callsNamed("select")).toEqual([["select", BOARD_COLUMNS.join(", ")]]);
+    // Every column the search looks in arrives, or a client could not be found.
+    for (const column of [...PROJECT_SEARCH.text, PROJECT_SEARCH.consumer, PROJECT_SEARCH.phone]) {
+      expect(BOARD_COLUMNS).toContain(column);
+    }
+    // What no card shows stays on the server.
+    for (const column of [
+      "cancellation_remarks",
+      "incentive_unpaid_coordinator_ids",
+      "incentive_paid_coordinator_ids",
+      "documents_pending",
+      "kseb_section",
+      "work_order_id",
+    ]) {
+      expect(BOARD_COLUMNS).not.toContain(column);
+    }
+  });
+
   it("reads past PostgREST's 1000 rows a request, up to the board's limit", async () => {
     // Every page comes back full: the read goes on until the limit.
-    response = { data: Array.from({ length: 1000 }, (_, i) => ({ id: String(i) })), error: null };
-    const rows = await projectsRepository.board(2500);
-    expect(queries.flatMap((q) => q.calls.filter(([name]) => name === "range"))).toEqual([
+    pageOfIds();
+    const { rows, truncated } = await projectsRepository.board({ limit: 2500 });
+    expect(ranges()).toEqual([
       ["range", 0, 999],
       ["range", 1000, 1999],
       ["range", 2000, 2499],
     ]);
-    expect(rows.length).toBeGreaterThanOrEqual(2500);
+    expect(rows).toHaveLength(2500);
+    expect(truncated).toBe(true);
+  });
+
+  it("asks for pages two at a time when told to, and says when the read did not stop short", async () => {
+    pageOfIds(1500);
+    const { rows, truncated } = await projectsRepository.board({ pagesAtOnce: 2 });
+    expect(ranges()).toEqual([
+      ["range", 0, 999],
+      ["range", 1000, 1999],
+    ]);
+    expect(rows).toHaveLength(1500);
+    expect(truncated).toBe(false);
+  });
+
+  it("keeps a project once when it shows up on two pages", async () => {
+    // A project added between the two pages' statements pushes the first
+    // page's last row onto the second page too.
+    response = (query) => {
+      const [, from] = query.calls.find(([name]) => name === "range") as [string, number];
+      return {
+        data:
+          from === 0
+            ? Array.from({ length: 1000 }, (_, i) => ({ id: `p${i}` }))
+            : [{ id: "p999" }, { id: "p1000" }],
+        error: null,
+      };
+    };
+    const { rows } = await projectsRepository.board({ pagesAtOnce: 2 });
+    expect(rows).toHaveLength(1001);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(1001);
+    expect(rows.at(-1)).toEqual({ id: "p1000" });
   });
 
   it("shows an empty board when the read fails", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     response = { data: null, error: { message: "boom" } };
-    expect(await projectsRepository.board()).toEqual([]);
+    expect(await projectsRepository.board()).toEqual({ rows: [], truncated: false });
     expect(error).toHaveBeenCalled();
   });
 });
+
+/**
+ * Answer each range with ids of its own (`total` rows in all), as PostgREST
+ * pages a table — so a read that drops repeats keeps every one of them.
+ */
+function pageOfIds(total = Number.POSITIVE_INFINITY) {
+  response = (query) => {
+    const [, from, to] = query.calls.find(([name]) => name === "range") as [string, number, number];
+    const end = Math.min(to + 1, total);
+    return {
+      data: Array.from({ length: Math.max(end - from, 0) }, (_, i) => ({ id: `p${from + i}` })),
+      error: null,
+    };
+  };
+}
 
 describe("projectsRepository.byId", () => {
   const MEMBER_PARTNER = {
@@ -933,14 +1108,67 @@ describe("projectsRepository writes", () => {
 
     it("recordIncentivePayment inserts the five writable columns — who recorded it is the database's", async () => {
       response = { data: [{ id: "pay-1" }], error: null };
-      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT);
+      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, null);
       expect(res).toEqual({ error: null });
       expect(sent("insert").table).toBe("coordinator_incentive_payments");
+      // Without a request id the insert is exactly what the previous build sent.
       expect(sent("insert").calls[0]).toEqual([
         "insert",
         { work_order_id: "wo1", coordinator_id: ABHIJITH, ...PAYMENT },
       ]);
       expect(JSON.stringify(sent("insert").calls[0])).not.toContain("recorded_by");
+    });
+
+    it("recordIncentivePayment stores the submission's request id with the instalment", async () => {
+      response = { data: [{ id: "pay-1" }], error: null };
+      const requestId = "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f";
+      await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, requestId);
+      expect(sent("insert").calls[0]).toEqual([
+        "insert",
+        { work_order_id: "wo1", coordinator_id: ABHIJITH, ...PAYMENT, request_id: requestId },
+      ]);
+    });
+
+    it("recordIncentivePayment says a second insert of the same submission was already recorded", async () => {
+      response = {
+        data: null,
+        error: { message: "duplicate key value violates unique constraint", code: "23505" },
+      };
+      const res = await projectsRepository.recordIncentivePayment(
+        "wo1",
+        ABHIJITH,
+        PAYMENT,
+        "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f",
+      );
+      expect(res.error).toBe("This payment was already recorded — refresh the page to see it.");
+    });
+
+    it("incentivePaymentByRequestId finds the instalment a submission recorded, or nothing", async () => {
+      response = {
+        data: {
+          id: "pay-1",
+          work_order_id: "wo1",
+          coordinator_id: ABHIJITH,
+          amount: "2360.00",
+          paid_on: "2026-10-01",
+          note: null,
+        },
+        error: null,
+      };
+      expect(await projectsRepository.incentivePaymentByRequestId("req-1")).toEqual({
+        id: "pay-1",
+        work_order_id: "wo1",
+        coordinator_id: ABHIJITH,
+        amount: 2360,
+        paid_on: "2026-10-01",
+        note: null,
+      });
+      expect(sent("select").table).toBe("coordinator_incentive_payments");
+      expect(sent("select").calls).toContainEqual(["eq", "request_id", "req-1"]);
+
+      // A failed look-up is no instalment: the unique index still refuses a twin.
+      response = { data: null, error: { message: "connection reset" } };
+      expect(await projectsRepository.incentivePaymentByRequestId("req-1")).toBeNull();
     });
 
     it.each([
@@ -951,7 +1179,7 @@ describe("projectsRepository writes", () => {
       ],
     ])("recordIncentivePayment words the database's refusal %j", async (message, worded) => {
       response = { data: null, error: { message } };
-      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT);
+      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, null);
       expect(res).toEqual({ error: worded });
     });
 
@@ -960,13 +1188,13 @@ describe("projectsRepository writes", () => {
         data: null,
         error: { message: "violates foreign key constraint", code: "23503" },
       } as unknown as Response;
-      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT);
+      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, null);
       expect(res.error).toBe("That person no longer has an incentive on this sale.");
     });
 
     it("recordIncentivePayment does not claim a write nothing stored", async () => {
       response = { data: [], error: null };
-      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT);
+      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, null);
       expect(res.error).toMatch(/not saved/);
     });
 

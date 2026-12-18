@@ -12,15 +12,16 @@ vi.mock("next/headers", () => ({
 }));
 
 const signInWithPassword = vi.fn();
+const getUser = vi.fn();
+const signOut = vi.fn();
+/** The signed-in account's `profiles` read: (id) → its answer. */
+const profileRead = vi.fn();
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({
-    auth: {
-      signInWithPassword,
-      getUser: vi.fn(async () => ({ data: { user: { id: "user-1" } } })),
-    },
-    from: () => ({
+    auth: { signInWithPassword, getUser, signOut },
+    from: (table: string) => ({
       select: () => ({
-        eq: () => ({ single: async () => ({ data: { role: "admin" } }) }),
+        eq: (_column: string, id: string) => ({ maybeSingle: async () => profileRead(table, id) }),
       }),
     }),
   })),
@@ -42,11 +43,17 @@ function slowSignIn(result: { error: { message: string } | null }) {
   return () => new Promise((resolve) => setTimeout(() => resolve(result), 20));
 }
 
-const WRONG = { error: { message: "Invalid login credentials" } };
+const WRONG = { data: { user: null, session: null }, error: { message: "Invalid login credentials" } };
+/** GoTrue's answer to a good password: the user and their new session. */
+const SIGNED_IN = { data: { user: { id: "user-1" }, session: { access_token: "t" } }, error: null };
 
 beforeEach(() => {
   __resetRateLimiter();
   signInWithPassword.mockReset();
+  getUser.mockReset();
+  signOut.mockReset().mockResolvedValue({ error: null });
+  profileRead.mockReset();
+  profileRead.mockResolvedValue({ data: { role: "admin" }, error: null });
 });
 
 describe("login throttle", () => {
@@ -81,7 +88,7 @@ describe("login throttle", () => {
       await expect(login(credentials())).rejects.toThrow(/Invalid/);
     }
 
-    signInWithPassword.mockResolvedValueOnce({ error: null });
+    signInWithPassword.mockResolvedValueOnce(SIGNED_IN);
     await expect(login(credentials("right"))).rejects.toThrow(/^REDIRECT:\/$/);
 
     // The slate is clean: the full allowance of failures is available again.
@@ -89,5 +96,32 @@ describe("login throttle", () => {
       await expect(login(credentials())).rejects.toThrow(/Invalid/);
     }
     await expect(login(credentials())).rejects.toThrow(/Too%20many/);
+  });
+});
+
+describe("signing in", () => {
+  it("goes to the home of the role on the profile of the user GoTrue signed in, without asking GoTrue again", async () => {
+    signInWithPassword.mockResolvedValue(SIGNED_IN);
+    profileRead.mockResolvedValue({ data: { role: "service_engineer" }, error: null });
+    await expect(login(credentials("right"))).rejects.toThrow(/^REDIRECT:\/tickets$/);
+    expect(profileRead).toHaveBeenCalledWith("profiles", "user-1");
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it("signs an account without a staff profile straight back out and says why (no bounce back to sign-in)", async () => {
+    signInWithPassword.mockResolvedValue(SIGNED_IN);
+    profileRead.mockResolvedValue({ data: null, error: null });
+    await expect(login(credentials("right"))).rejects.toThrow(
+      `REDIRECT:/login?error=${encodeURIComponent("This account is not set up for the console. Contact the office.")}`,
+    );
+    // Only this device's session: never anyone else's.
+    expect(signOut).toHaveBeenCalledWith({ scope: "local" });
+  });
+
+  it("does not sign anyone out because the profile could not be read", async () => {
+    signInWithPassword.mockResolvedValue(SIGNED_IN);
+    profileRead.mockResolvedValue({ data: null, error: { message: "upstream timeout" } });
+    await expect(login(credentials("right"))).rejects.toThrow(/^REDIRECT:\/work-orders$/);
+    expect(signOut).not.toHaveBeenCalled();
   });
 });

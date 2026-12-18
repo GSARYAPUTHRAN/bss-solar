@@ -148,6 +148,33 @@ beforeEach(() => {
   vi.mocked(profilesRepository.coordinatorDirectory).mockResolvedValue([]);
 });
 
+describe("the work order's page — reads", () => {
+  it("asks for the office's coordinator directory beside the order, not after it", async () => {
+    vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
+    let release!: (wo: WorkOrderDetail) => void;
+    vi.mocked(workOrdersRepository.byId).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    const page = WorkOrderDetailPage({
+      params: Promise.resolve({ id: "wo-1" }),
+      searchParams: Promise.resolve({}),
+    });
+    await vi.waitFor(() => expect(workOrdersRepository.byId).toHaveBeenCalled());
+    // The order has not answered yet, and the directory is already on its way.
+    expect(profilesRepository.coordinatorDirectory).toHaveBeenCalledTimes(1);
+    release(WORK_ORDER);
+    render(await page);
+    expect(profilesRepository.coordinatorDirectory).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the directory for a coordinator who cannot change the team", async () => {
+    await renderPage(RAHUL);
+    expect(profilesRepository.coordinatorDirectory).not.toHaveBeenCalled();
+  });
+});
+
 describe("the work order's page — payments", () => {
   it("heads the ledger with how and when the advance was paid", async () => {
     await renderPage(ADMIN);
@@ -337,6 +364,69 @@ describe("the work order's page — the KSEB feasibility date", () => {
       feasibility_date: null,
     } as WorkOrderDetail);
     expect(screen.queryByText("KSEB feasibility date")).toBeNull();
+  });
+});
+
+describe("the work order's page — the site survey date and the approval gate", () => {
+  const today = todayISO();
+  const pending = (over: Record<string, unknown> = {}) =>
+    ({
+      ...WORK_ORDER,
+      status: "pending",
+      project: null,
+      site_survey_on: addDays(today, -9),
+      feasibility_date: addDays(today, -5),
+      ...over,
+    }) as unknown as WorkOrderDetail;
+  const approveButton = () => screen.getByRole("button", { name: /approve & create project/i });
+
+  it("shows the survey date beside the KSEB feasibility date", async () => {
+    await renderPage(ADMIN, pending());
+    expect(valueOf("Site survey date")).toHaveTextContent(formatDate(addDays(today, -9)));
+  });
+
+  it("says when it has not been recorded", async () => {
+    await renderPage(ADMIN, pending({ site_survey_on: null }));
+    expect(valueOf("Site survey date")).toHaveTextContent("Not recorded yet");
+  });
+
+  it("is not shown for a custom plan", async () => {
+    await renderPage(ADMIN, pending({ plan_type: "custom", plant_capacity: "Inverter + panel", site_survey_on: null, feasibility_date: null }));
+    expect(screen.queryByText("Site survey date")).toBeNull();
+  });
+
+  it("the office can approve a solar sale that has both dates", async () => {
+    await renderPage(ADMIN, pending());
+    expect(approveButton()).toBeEnabled();
+    expect(screen.queryByTestId("approve-blocked")).toBeNull();
+  });
+
+  it.each([
+    [{ site_survey_on: null }, "Record the site survey date before approving this work order."],
+    [{ feasibility_date: null }, "Record the KSEB feasibility date before approving this work order."],
+    [
+      { site_survey_on: null, feasibility_date: null },
+      "Record the site survey date and the KSEB feasibility date before approving this work order.",
+    ],
+  ])("Approve is disabled and explained when a date is missing (%j)", async (missing, message) => {
+    await renderPage(ADMIN, pending(missing));
+    expect(approveButton()).toBeDisabled();
+    expect(approveButton()).toHaveAttribute("aria-describedby", "approve-blocked");
+    expect(screen.getByTestId("approve-blocked")).toHaveTextContent(message);
+    expect(within(screen.getByTestId("approve-blocked")).getByRole("link", { name: "Edit" })).toHaveAttribute(
+      "href",
+      "/work-orders/wo-1/edit",
+    );
+  });
+
+  it("a custom plan is approvable without either", async () => {
+    await renderPage(ADMIN, pending({ plan_type: "custom", plant_capacity: "Inverter + panel", site_survey_on: null, feasibility_date: null }));
+    expect(approveButton()).toBeEnabled();
+  });
+
+  it("a coordinator gets no Approve at all", async () => {
+    await renderPage(RAHUL, pending({ site_survey_on: null }));
+    expect(screen.queryByRole("button", { name: /approve & create project/i })).toBeNull();
   });
 });
 

@@ -40,6 +40,7 @@ create type project_stage as enum (
   'structure_fabrication',
   'panel_installation',
   'wcr_submitted',
+  'meter_installation',
   'kseb_inspection_meter',
   'plant_commissioning'
 );
@@ -361,6 +362,8 @@ create table work_orders (
   feasibility_date date,
   -- An optional Google Maps link to the site (https only), for the engineer.
   location_url text,
+  -- The day the site survey was done (solar only, never in the future).
+  site_survey_on date,
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -368,6 +371,8 @@ create table work_orders (
   -- A custom plan has no KSEB process.
   constraint work_orders_feasibility_solar_only
     check (plan_type = 'solar' or feasibility_date is null),
+  constraint work_orders_site_survey_solar_only
+    check (plan_type = 'solar' or site_survey_on is null),
   constraint work_orders_location_url_https
     check (location_url is null
            or (location_url ~ '^https://[^[:space:]]+$' and char_length(location_url) <= 2000))
@@ -377,6 +382,9 @@ comment on column work_orders.feasibility_date is
 
 comment on column work_orders.location_url is
   'An optional Google Maps link to the site (https only), for the service engineer.';
+
+comment on column work_orders.site_survey_on is
+  'The day the site survey was done (solar only, never in the future). Recorded by a coordinator of the sale (the office too); a solar work order is approved only with this and the KSEB feasibility date.';
 
 create index idx_work_orders_coordinator on work_orders(coordinator_id);
 create index idx_work_orders_status on work_orders(status);
@@ -391,7 +399,7 @@ create table projects (
   -- DEPRECATED copy of the work order's first coordinator (forced equal by
   -- trigger; dropped in the contract release).
   coordinator_id uuid not null references profiles(id) on delete restrict,
-  current_stage project_stage not null default 'site_feasibility_survey',
+  current_stage project_stage not null default 'kseb_portal_registration',
   -- When it entered current_stage (restamped by trigger; "days in stage").
   stage_entered_at timestamptz not null default now(),
   is_completed boolean not null default false,
@@ -481,31 +489,43 @@ create table project_milestones (
   status milestone_status not null default 'pending',
   notes text,
   completed_at timestamptz,
-  unique (project_id, stage)
+  -- The day the step was really done (IST); never in the future.
+  completed_on date,
+  -- Who last changed the step and when (stamped from the session).
+  updated_at timestamptz,
+  updated_by uuid references profiles(id) on delete set null,
+  unique (project_id, stage),
+  constraint project_milestones_done_on_needs_completed
+    check (completed_on is null or status = 'completed')
 );
 create index idx_milestones_project on project_milestones(project_id);
+comment on column project_milestones.completed_on is
+  'The day the step was really done (IST), as the person recording it says; never in the future. NULL while the step is open, and for a completed step whose day was never recorded.';
+comment on column project_milestones.updated_at is
+  'When the step was last changed by a signed-in person (stamped by stamp_milestone_update); NULL until then.';
+comment on column project_milestones.updated_by is
+  'Who last changed the step (stamped from the session by stamp_milestone_update).';
 
--- Auto-seed the project's milestones when it is created: the nine KSEB stages of
+-- Auto-seed the project's milestones when it is created: the eight stages of
 -- a solar plant, or the single Handover step of a custom plan. Mirrored by
 -- stagesFor() in lib/domain/plan.ts.
-create or replace function seed_project_milestones()
+create or replace function public.seed_project_milestones()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if (select w.plan_type from work_orders w where w.id = new.work_order_id) = 'custom' then
     -- No KSEB process: one Handover step.
     insert into project_milestones (project_id, stage, sort_order)
-    values (new.id, 'plant_commissioning', 9);
+    values (new.id, 'plant_commissioning', 8);
   else
     insert into project_milestones (project_id, stage, sort_order) values
-      (new.id, 'site_feasibility_survey', 1),
-      (new.id, 'kseb_portal_registration', 2),
-      (new.id, 'kseb_feasibility_clearance', 3),
-      (new.id, 'material_dispatch', 4),
-      (new.id, 'structure_fabrication', 5),
-      (new.id, 'panel_installation', 6),
-      (new.id, 'wcr_submitted', 7),
-      (new.id, 'kseb_inspection_meter', 8),
-      (new.id, 'plant_commissioning', 9);
+      (new.id, 'kseb_portal_registration', 1),
+      (new.id, 'material_dispatch', 2),
+      (new.id, 'structure_fabrication', 3),
+      (new.id, 'panel_installation', 4),
+      (new.id, 'wcr_submitted', 5),
+      (new.id, 'meter_installation', 6),
+      (new.id, 'kseb_inspection_meter', 7),
+      (new.id, 'plant_commissioning', 8);
   end if;
   return new;
 end;
@@ -597,6 +617,10 @@ create table coordinator_incentive_payments (
   recorded_by uuid references profiles(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  -- The submission that recorded it (made by the browser when the form opens):
+  -- one instalment per submission, so a double tap or a retry after a lost
+  -- response records it once. NULL when recorded without one.
+  request_id uuid,
   constraint coordinator_incentive_payments_incentive_fkey
     foreign key (work_order_id, coordinator_id)
     references coordinator_incentives (work_order_id, coordinator_id)
@@ -604,15 +628,20 @@ create table coordinator_incentive_payments (
 );
 create index idx_incentive_payments_incentive
   on coordinator_incentive_payments (work_order_id, coordinator_id, paid_on);
+create unique index uniq_incentive_payments_request_id
+  on coordinator_incentive_payments (request_id)
+  where request_id is not null;
+comment on column coordinator_incentive_payments.request_id is
+  'The submission that recorded the instalment (made by the browser when the form opens): one row per submission. NULL for instalments recorded without one.';
 
 alter table coordinator_incentive_payments enable row level security;
 
 -- The office records, corrects and removes instalments; a coordinator reads
 -- their own. Column grants: who recorded it, when, and which incentive it
--- belongs to are never client-writable.
+-- belongs to are never client-writable; the request id is set on insert only.
 revoke all on coordinator_incentive_payments from anon, authenticated;
 grant select on coordinator_incentive_payments to authenticated;
-grant insert (work_order_id, coordinator_id, amount, paid_on, note)
+grant insert (work_order_id, coordinator_id, amount, paid_on, note, request_id)
   on coordinator_incentive_payments to authenticated;
 grant update (amount, paid_on, note) on coordinator_incentive_payments to authenticated;
 grant delete on coordinator_incentive_payments to authenticated;
@@ -871,6 +900,11 @@ create table payments (
     constraint payments_legacy_slot_valid check (legacy_slot in (1, 2)),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  -- The submission that recorded the entry (made by the browser when the form
+  -- opens): one row per submission, so a double tap or a retry after a lost
+  -- response records it once. NULL for imports, backfills and entries
+  -- recorded before 2026-12-19.
+  request_id uuid,
   constraint payments_paid_by_office_only_kseb
     check (paid_by_office = false or purpose = 'kseb_fees'),
   -- A write-off without its reason is not recordable.
@@ -881,6 +915,11 @@ create index idx_payments_work_order on payments (work_order_id, paid_on);
 create unique index uniq_payments_legacy_slot
   on payments (work_order_id, legacy_slot)
   where legacy_slot is not null;
+create unique index uniq_payments_request_id
+  on payments (request_id)
+  where request_id is not null;
+comment on column payments.request_id is
+  'The submission that recorded the entry (made by the browser when the form opens): one row per submission. NULL for entries recorded without one (imports, backfills, the build before 2026-12-19).';
 comment on column payments.paid_by_office is
   'kseb_fees only: false = the customer paid the fee through BSS, true = the BSS office paid KSEB for the customer.';
 
@@ -1434,12 +1473,34 @@ grant execute on function switch_role(user_role) to authenticated, service_role;
 -- missing one may still be added). A date they give — new or changed — is
 -- today or earlier (IST): it becomes the project's clock. In EVERY context the
 -- plan is fixed once the work order has a project.
-create or replace function guard_work_order_update()
+create or replace function public.guard_work_order_update()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if tg_op = 'UPDATE' and new.plan_type is distinct from old.plan_type
      and exists (select 1 from projects p where p.work_order_id = new.id) then
     raise exception 'The plan is fixed once the work order has a project'
+      using errcode = '23514';
+  end if;
+
+  -- In every context: the survey day is never in the future, and a solar work
+  -- order is approved only with its site survey date AND its KSEB feasibility
+  -- date. (An order INSERTed as approved — the import, the seed, a restore —
+  -- is not an approval.)
+  if new.site_survey_on > ist_today()
+     and (tg_op = 'INSERT' or new.site_survey_on is distinct from old.site_survey_on) then
+    raise exception 'The site survey date cannot be in the future'
+      using errcode = '23514';
+  end if;
+  if tg_op = 'UPDATE' and new.status = 'approved' and old.status is distinct from 'approved'
+     and new.plan_type = 'solar'
+     and (new.site_survey_on is null or new.feasibility_date is null) then
+    raise exception 'Record % before approving this work order',
+      case
+        when new.site_survey_on is null and new.feasibility_date is null
+          then 'the site survey date and the KSEB feasibility date'
+        when new.site_survey_on is null then 'the site survey date'
+        else 'the KSEB feasibility date'
+      end
       using errcode = '23514';
   end if;
 
@@ -1479,6 +1540,11 @@ begin
        and old.feasibility_date is not null
        and new.feasibility_date is distinct from old.feasibility_date then
       raise exception 'Only the office can change the KSEB feasibility date of an approved or rejected work order'
+        using errcode = '42501';
+    end if;
+    if old.status <> 'pending'
+       and new.site_survey_on is distinct from old.site_survey_on then
+      raise exception 'Only the office can change the site survey date of an approved or rejected work order'
         using errcode = '42501';
     end if;
   end if;
@@ -1523,31 +1589,15 @@ create trigger t_wo_guard_owner
   for each row execute function guard_work_order_owner();
 
 -- Atomically create the project when a work order is approved (un-bypassable).
--- A solar sale approved with its KSEB feasibility already has the steps before
--- it done: they are completed (dated the feasibility day, 00:00 IST) and the
--- plant starts at material dispatch. The project took the date from its work
--- order (t_proj_feasibility_inherit).
-create or replace function create_project_on_approval()
+-- Approval completes no step: the project starts at Portal Registration, and
+-- took its feasibility date from its work order (t_proj_feasibility_inherit).
+create or replace function public.create_project_on_approval()
 returns trigger language plpgsql security definer set search_path = public as $$
-declare
-  v_project uuid;
 begin
   if new.status = 'approved' and old.status is distinct from 'approved' then
     insert into public.projects (work_order_id, coordinator_id)
     values (new.id, new.coordinator_id)
-    on conflict (work_order_id) do nothing
-    returning id into v_project;
-
-    if v_project is not null and new.plan_type = 'solar' and new.feasibility_date is not null then
-      update public.project_milestones
-         set status = 'completed',
-             completed_at = new.feasibility_date::timestamp at time zone 'Asia/Kolkata'
-       where project_id = v_project
-         and stage in ('site_feasibility_survey', 'kseb_portal_registration', 'kseb_feasibility_clearance');
-      update public.projects
-         set current_stage = 'material_dispatch'
-       where id = v_project;
-    end if;
+    on conflict (work_order_id) do nothing;
   end if;
   return new;
 end;
@@ -2064,6 +2114,180 @@ create trigger t_ms_guard_commissioning
   before update on project_milestones
   for each row when (new.status = 'completed' and old.status is distinct from 'completed')
   execute function guard_milestone_commissioning();
+
+-- Who changed a milestone and the day it was done (see the migration
+-- 20261220120100): the session's, never the request's; the day is never in the
+-- future; a step completed without a day is dated from when it was recorded.
+create or replace function public.stamp_milestone_update()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  -- The day done: only a completed step has one; a step completed without a
+  -- day (the previous build) is dated from when it was recorded; a day given
+  -- or changed is never in the future (IST).
+  if new.status is distinct from 'completed' then
+    new.completed_on := null;
+  elsif new.completed_on is null then
+    if (tg_op = 'INSERT' or old.status is distinct from 'completed')
+       and new.completed_at is not null then
+      new.completed_on := (new.completed_at at time zone 'Asia/Kolkata')::date;
+    end if;
+  elsif (tg_op = 'INSERT' or new.completed_on is distinct from old.completed_on)
+        and new.completed_on > ist_today() then
+    raise exception 'The day a step was done cannot be in the future'
+      using errcode = '23514';
+  end if;
+
+  -- Who changed it and when: the session's, never the request's. A server
+  -- context (a restore from the deletion log, a migration) keeps what it brings
+  -- while that member exists.
+  if auth.uid() is null then
+    if new.updated_by is not null
+       and not exists (select 1 from profiles where id = new.updated_by) then
+      new.updated_by := null;
+    end if;
+  elsif tg_op = 'INSERT' then
+    new.updated_at := null;
+    new.updated_by := null;
+  elsif (new.status, new.notes, new.completed_on, new.completed_at)
+        is distinct from (old.status, old.notes, old.completed_on, old.completed_at) then
+    new.updated_at := now();
+    new.updated_by := auth.uid();
+  else
+    -- Nothing changed: a forged value is put back, while the FK's ON DELETE
+    -- SET NULL (new value NULL, a profile deleted) passes untouched.
+    new.updated_at := old.updated_at;
+    if new.updated_by is not null and new.updated_by is distinct from old.updated_by then
+      new.updated_by := old.updated_by;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+create trigger t_ms_stamp
+  before insert or update on project_milestones
+  for each row execute function stamp_milestone_update();
+
+-- The office, or a coordinator of the project's sale (working as one), sets the
+-- meter step of a live solar project: pending, in progress or completed (on a
+-- day, default today IST). Refused for anyone else — an engineer, a
+-- supervisor, another coordinator, anon — and for a cancelled, refunded or
+-- commissioned project, a custom plan, a day in the future or before WCR was
+-- submitted, completing the meter before WCR is, and reopening it after the
+-- KSEB inspection is done. The caller who is not allowed learns nothing about
+-- whether the project exists. Derives the project's stage (restamping its
+-- clock when it moves). Returns what the step was and is, so the app can
+-- announce a real transition.
+create or replace function public.set_meter_installation(
+  p_project uuid,
+  p_status milestone_status,
+  p_completed_on date default null
+)
+returns table (
+  milestone_id uuid,
+  previous_status milestone_status,
+  new_status milestone_status,
+  done_on date
+)
+language plpgsql security definer set search_path = public as $$
+#variable_conflict use_column
+declare
+  v_uid uuid := auth.uid();
+  v_plan plan_type;
+  v_completed boolean;
+  v_cancellation project_cancellation;
+  v_ms project_milestones%rowtype;
+  v_wcr_status milestone_status;
+  v_wcr_on date;
+  v_insp_status milestone_status;
+  v_on date;
+  v_stage project_stage;
+begin
+  if v_uid is not null
+     and not (public.is_admin()
+              or (public.current_user_role() = 'coordinator'
+                  and p_project in (select my_project_ids()))) then
+    raise exception 'Only the office or a coordinator of this sale can update the meter installation'
+      using errcode = '42501';
+  end if;
+
+  select w.plan_type, p.is_completed, p.cancellation
+    into v_plan, v_completed, v_cancellation
+  from projects p
+  join work_orders w on w.id = p.work_order_id
+  where p.id = p_project
+  for update of p;
+  if not found then
+    raise exception 'Project not found' using errcode = '22023';
+  end if;
+  if v_plan <> 'solar' then
+    raise exception 'A custom plan has no meter installation step' using errcode = '23514';
+  end if;
+  if v_cancellation is not null then
+    raise exception 'This project is % — its steps are locked', v_cancellation
+      using errcode = '23514';
+  end if;
+  if v_completed then
+    raise exception 'The plant is already commissioned' using errcode = '23514';
+  end if;
+
+  select * into v_ms
+  from project_milestones m
+  where m.project_id = p_project and m.stage = 'meter_installation'
+  for update;
+  if not found then
+    raise exception 'This project has no meter installation step' using errcode = '23514';
+  end if;
+  select m.status, m.completed_on into v_wcr_status, v_wcr_on
+  from project_milestones m where m.project_id = p_project and m.stage = 'wcr_submitted';
+  select m.status into v_insp_status
+  from project_milestones m where m.project_id = p_project and m.stage = 'kseb_inspection_meter';
+
+  if p_status = 'completed' then
+    if v_wcr_status is distinct from 'completed' then
+      raise exception 'WCR has to be submitted before the meter is installed'
+        using errcode = '23514';
+    end if;
+    v_on := coalesce(p_completed_on, ist_today());
+    if v_on > ist_today() then
+      raise exception 'The meter installation day cannot be in the future'
+        using errcode = '23514';
+    end if;
+    if v_wcr_on is not null and v_on < v_wcr_on then
+      raise exception 'The meter cannot be installed before WCR was submitted (%)',
+        to_char(v_wcr_on, 'DD Mon YYYY')
+        using errcode = '23514';
+    end if;
+  else
+    v_on := null;
+    if v_insp_status = 'completed' then
+      raise exception 'KSEB inspection is already done — the meter step cannot be reopened'
+        using errcode = '23514';
+    end if;
+  end if;
+
+  update project_milestones m
+     set status = p_status,
+         completed_at = case when p_status = 'completed' then coalesce(m.completed_at, now()) end,
+         completed_on = v_on
+   where m.id = v_ms.id;
+
+  select m.stage into v_stage
+  from project_milestones m
+  where m.project_id = p_project and m.status <> 'completed'
+  order by m.sort_order
+  limit 1;
+  if v_stage is not null then
+    update projects p set current_stage = v_stage
+     where p.id = p_project and p.current_stage is distinct from v_stage;
+  end if;
+
+  return query select v_ms.id, v_ms.status, p_status, v_on;
+end;
+$$;
+revoke execute on function public.set_meter_installation(uuid, milestone_status, date)
+  from public, anon;
+grant execute on function public.set_meter_installation(uuid, milestone_status, date)
+  to authenticated, service_role;
 
 -- Who marked the documents handed over comes from the session, never from the
 -- request: stamped when the date changes (cleared with it); otherwise a forged
@@ -2728,6 +2952,9 @@ grant select on ticket_site_options to authenticated;
 -- Single aggregate queries instead of loading every row to count in the app.
 -- SECURITY INVOKER: they respect the caller's RLS (a coordinator's call only
 -- ever sums their own rows).
+-- One pass over projects_list (2026-12-19): the KPIs read the view once, not
+-- five times. Same figures as before (tests/integration/
+-- dashboard-metrics-single-pass.test.ts compares it with the old body).
 create or replace function dashboard_metrics()
 returns table (
   total_work_orders bigint,
@@ -2751,26 +2978,52 @@ stable
 security invoker
 set search_path = public
 as $$
-  select
-    (select count(*) from work_orders)::bigint,
-    (select count(*) from work_orders where status = 'pending')::bigint,
-    (select count(*) from projects where not is_completed and cancellation is null)::bigint,
-    (select count(*) from projects where is_completed and cancellation is null)::bigint,
-    (select count(*) from service_tickets
-       where status in ('open', 'scheduled', 'in_progress'))::bigint,
-    coalesce(
-      (select sum(w.total_cost) from work_orders w
+  -- One pass over each source: projects_list (its ledger, team and incentive
+  -- LATERALs) is read once, not five times. The figures are the 2026-12-17
+  -- definition's (tests/integration/dashboard-metrics-single-pass.test.ts
+  -- keeps that body and compares the two as every kind of user).
+  with wo as (
+    select
+      count(*) as total,
+      count(*) filter (where w.status = 'pending') as pending,
+      sum(w.total_cost) filter (
         where w.status = 'approved'
           and not exists (
             select 1 from projects p
-            where p.work_order_id = w.id and p.cancellation is not null)), 0
-    )::numeric,
-    (select count(*) from projects_list where payment_pending)::bigint,
-    coalesce(
-      (select sum(balance_due) from projects_list where payment_pending), 0
-    )::numeric,
-    (select count(*) from projects_list
-       where feasibility_days_left between 0 and feasibility_warning_days())::bigint,
+            where p.work_order_id = w.id and p.cancellation is not null)
+      ) as pipeline
+    from work_orders w
+  ),
+  pr as (
+    select
+      count(*) filter (where not p.is_completed and p.cancellation is null) as active,
+      count(*) filter (where p.is_completed and p.cancellation is null) as commissioned,
+      count(*) filter (where p.cancellation = 'cancelled') as cancelled,
+      count(*) filter (where p.cancellation = 'refunded') as refunded
+    from projects p
+  ),
+  pl as (
+    select
+      count(*) filter (where l.payment_pending) as unpaid,
+      sum(l.balance_due) filter (where l.payment_pending) as outstanding,
+      count(*) filter (
+        where l.feasibility_days_left between 0 and feasibility_warning_days()
+      ) as expiring,
+      count(*) filter (where l.feasibility_expired) as expired,
+      count(*) filter (where l.documents_pending) as documents
+    from projects_list l
+  )
+  select
+    wo.total::bigint,
+    wo.pending::bigint,
+    pr.active::bigint,
+    pr.commissioned::bigint,
+    (select count(*) from service_tickets
+       where status in ('open', 'scheduled', 'in_progress'))::bigint,
+    coalesce(wo.pipeline, 0)::numeric,
+    pl.unpaid::bigint,
+    coalesce(pl.outstanding, 0)::numeric,
+    pl.expiring::bigint,
     -- DEPRECATED: KSEB no longer renews a feasibility, so nothing is borne.
     0.00::numeric,
     -- Every coordinator's agreed incentive not yet paid out in instalments (a
@@ -2784,10 +3037,11 @@ as $$
          join projects p on p.work_order_id = i.work_order_id
         where i.amount is not null), 0
     )::numeric,
-    (select count(*) from projects where cancellation = 'cancelled')::bigint,
-    (select count(*) from projects where cancellation = 'refunded')::bigint,
-    (select count(*) from projects_list where feasibility_expired)::bigint,
-    (select count(*) from projects_list where documents_pending)::bigint;
+    pr.cancelled::bigint,
+    pr.refunded::bigint,
+    pl.expired::bigint,
+    pl.documents::bigint
+  from wo, pr, pl;
 $$;
 
 -- Incentive totals per person (same signature). SECURITY INVOKER: a
@@ -3549,7 +3803,7 @@ grant execute on function unregister_push_subscription(text) to authenticated, s
 -- (1..max_sale_coordinators(), first = first coordinator), current_stage,
 -- is_completed, commissioned_on, consumer_number, kseb_section, financing_type,
 -- loan_bank_name, notes, feasibility_date, cancellation, cancelled_on,
--- cancellation_remarks, incentives [{coordinator_id, amount (the agreed total),
+-- cancellation_remarks, site_survey_on (solar only), incentives [{coordinator_id, amount (the agreed total),
 -- payments [{amount, paid_on, note}]}] (or the v3 element {coordinator_id,
 -- amount, paid_on}: one instalment for the whole amount), payments [{amount,
 -- paid_on, method, purpose (contract | kseb_fees | refund | write_off), reference,
@@ -3589,6 +3843,7 @@ declare
   v_completed_at timestamptz;
   v_order_date date;
   v_feasibility date;
+  v_survey date;
   v_cancellation project_cancellation;
   v_cancelled_on date;
   v_remarks text;
@@ -3686,12 +3941,16 @@ begin
       v_plan := coalesce(nullif(r->>'plan_type', '')::plan_type, 'solar');
       v_order_date := coalesce(nullif(r->>'order_date', '')::date, ist_today());
       v_feasibility := nullif(r->>'feasibility_date', '')::date;
+      v_survey := nullif(r->>'site_survey_on', '')::date;
       v_completed := coalesce((r->>'is_completed')::boolean, false);
       v_cancellation := nullif(r->>'cancellation', '')::project_cancellation;
       v_cancelled_on := nullif(r->>'cancelled_on', '')::date;
       v_remarks := nullif(btrim(r->>'cancellation_remarks'), '');
       if v_plan = 'custom' and v_feasibility is not null then
         raise exception 'A custom plan has no KSEB feasibility date';
+      end if;
+      if v_plan = 'custom' and v_survey is not null then
+        raise exception 'A custom plan has no site survey date';
       end if;
       if v_completed and v_feasibility is not null
          and nullif(r->>'commissioned_on', '') is null then
@@ -3708,7 +3967,7 @@ begin
         coordinator_id, client_name, client_phone, address, plant_capacity, plan_type,
         advance_amount, advance_method, advance_paid_on, advance_reference,
         total_cost, order_date, status, consumer_number,
-        kseb_section, financing_type, loan_bank_name, notes
+        kseb_section, financing_type, loan_bank_name, notes, site_survey_on
       ) values (
         v_ids[1],
         btrim(r->>'client_name'),
@@ -3727,7 +3986,8 @@ begin
         nullif(btrim(r->>'kseb_section'), ''),
         coalesce(nullif(r->>'financing_type', '')::financing_type, 'self'),
         nullif(btrim(r->>'loan_bank_name'), ''),
-        nullif(btrim(r->>'notes'), '')
+        nullif(btrim(r->>'notes'), ''),
+        v_survey
       )
       returning id into v_wo;
 
@@ -3755,6 +4015,12 @@ begin
           (select m.stage from project_milestones m
             where m.project_id = v_project order by m.sort_order limit 1))
       end;
+      -- The survey and the feasibility clearance are no longer steps (the
+      -- previous build still names them): the project starts at its portal
+      -- registration.
+      if v_stage in ('site_feasibility_survey', 'kseb_feasibility_clearance') then
+        v_stage := 'kseb_portal_registration';
+      end if;
       select m.sort_order into v_target
       from project_milestones m
       where m.project_id = v_project and m.stage = v_stage;

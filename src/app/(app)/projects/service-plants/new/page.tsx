@@ -21,7 +21,7 @@ export default async function NewServicePlantPage({
   await requireTicketManager();
   const { q } = await searchParams;
   const [{ sites }, suggestions] = await Promise.all([
-    ticketsRepository.siteOptions(),
+    ticketsRepository.siteOptions({ pagesAtOnce: 2 }),
     knownBrands(),
   ]);
 

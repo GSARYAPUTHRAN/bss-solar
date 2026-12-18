@@ -18,6 +18,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
+import { REQUEST_ID_FIELD } from "@/lib/domain/request-id";
+import { useRequestId, type SendTracker } from "@/components/payments/use-request-id";
 import { deleteRolesLabel } from "@/lib/domain/role";
 import { formatCurrency } from "@/lib/format";
 import type { Payment } from "@/lib/types";
@@ -59,9 +61,17 @@ export function WriteOffDialog({
 }) {
   const [open, setOpen] = useState(false);
   const editing = Boolean(writeOff);
+  // Held here, not in the form: it outlives a close while a send is unanswered.
+  const request = useRequestId();
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) request.closed();
+      }}
+    >
       <DialogTrigger asChild>
         {editing ? (
           <Button
@@ -92,7 +102,12 @@ export function WriteOffDialog({
           today={today}
           balance={balance}
           writeOff={writeOff}
-          onSaved={() => setOpen(false)}
+          requestId={request.requestId}
+          track={request.track}
+          onSaved={() => {
+            request.saved();
+            setOpen(false);
+          }}
         />
       </DialogContent>
     </Dialog>
@@ -104,19 +119,25 @@ function WriteOffForm({
   today,
   balance,
   writeOff,
+  requestId,
+  track,
   onSaved,
 }: {
   workOrderId: string;
   today: string;
   balance: number;
   writeOff?: EditableWriteOff;
+  requestId: string;
+  track: SendTracker;
   onSaved: () => void;
 }) {
   const { error, pending, onSubmit } = usePaymentAction(
     writeOff ? updatePayment : writeOffBalance,
     onSaved,
+    writeOff ? undefined : track,
   );
   const [amount, setAmount] = useState(String(writeOff?.amount ?? balance));
+  // The dialog's request id: a double tap or a retry writes off once.
   const amountRef = useRef<HTMLInputElement>(null);
   const overBalance = amount !== "" && Number(amount) > balance;
   const typed = typedAmount(amount);
@@ -136,7 +157,10 @@ function WriteOffForm({
       {writeOff ? (
         <input type="hidden" name="id" value={writeOff.id} />
       ) : (
-        <input type="hidden" name="work_order_id" value={workOrderId} />
+        <>
+          <input type="hidden" name="work_order_id" value={workOrderId} />
+          <input type="hidden" name={REQUEST_ID_FIELD} value={requestId} />
+        </>
       )}
 
       <p className="flex items-baseline justify-between gap-3 rounded-md bg-muted px-3 py-2 text-sm">

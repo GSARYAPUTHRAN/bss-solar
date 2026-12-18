@@ -37,6 +37,8 @@ import {
   type PaymentKind,
 } from "@/lib/domain/payment-kinds";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
+import { REQUEST_ID_FIELD } from "@/lib/domain/request-id";
+import { useRequestId, type SendTracker } from "@/components/payments/use-request-id";
 import { formatCurrency } from "@/lib/format";
 import type { Payment } from "@/lib/types";
 import { usePaymentAction } from "./use-payment-action";
@@ -101,9 +103,17 @@ export function PaymentFormDialog({
 }) {
   const [open, setOpen] = useState(false);
   const editing = Boolean(payment);
+  // Held here, not in the form: it outlives a close while a send is unanswered.
+  const request = useRequestId();
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) request.closed();
+      }}
+    >
       <DialogTrigger asChild>
         {editing ? (
           <Button
@@ -135,7 +145,12 @@ export function PaymentFormDialog({
           today={today}
           payment={payment}
           limits={limits}
-          onSaved={() => setOpen(false)}
+          requestId={request.requestId}
+          track={request.track}
+          onSaved={() => {
+            request.saved();
+            setOpen(false);
+          }}
         />
       </DialogContent>
     </Dialog>
@@ -147,21 +162,28 @@ function PaymentForm({
   today,
   payment,
   limits,
+  requestId,
+  track,
   onSaved,
 }: {
   workOrderId: string;
   today: string;
   payment?: EditablePayment;
   limits?: PaymentLimits;
+  requestId: string;
+  track: SendTracker;
   onSaved: () => void;
 }) {
   const { error, pending, onSubmit } = usePaymentAction(
     payment ? updatePayment : recordPayment,
     onSaved,
+    payment ? undefined : track,
   );
   const [kind, setKind] = useState<PaymentKind>(
     (payment && kindOfEntry(payment)) || "contract",
   );
+  // Every send of this form carries the dialog's request id, so a double tap or
+  // a retry records the entry once (see recordPayment and useRequestId).
   const info = paymentKind(kind);
 
   return (
@@ -170,7 +192,10 @@ function PaymentForm({
       {payment ? (
         <input type="hidden" name="id" value={payment.id} />
       ) : (
-        <input type="hidden" name="work_order_id" value={workOrderId} />
+        <>
+          <input type="hidden" name="work_order_id" value={workOrderId} />
+          <input type="hidden" name={REQUEST_ID_FIELD} value={requestId} />
+        </>
       )}
 
       <FormField label="What is this for?" htmlFor="payment_kind" required hint={info.hint}>

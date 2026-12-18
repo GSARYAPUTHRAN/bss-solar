@@ -46,6 +46,10 @@ function sale(i: number, overrides: Partial<ReportSale> = {}): ReportSale {
     coordinatorIds: ["c-1"],
     coordinatorNames: ["Rahul Menon"],
     projectState: "active",
+    projectId: null,
+    currentStage: null,
+    clientPhone: null,
+    lastPaymentOn: null,
     financing: "self",
     loanBank: null,
     ...overrides,
@@ -151,6 +155,46 @@ describe("buildReportDoc", () => {
     expect(text).toContain("Nov 2026 \\(so far\\)");
     expect(text).toContain("Page 1 of");
     expect(text).not.toMatch(/₹|▲|▼|–/);
+  });
+
+  it("prints still to collect after the headline figures, with no phone numbers", () => {
+    const owing: ReportData = {
+      ...DATA,
+      sales: [
+        ...DATA.sales,
+        sale(7, {
+          projectState: "commissioned",
+          projectId: "p-7",
+          clientName: "Anil Kumar",
+          balanceDue: 320000.5,
+          clientPhone: "9846012345",
+          lastPaymentOn: "2026-04-10",
+        }),
+        sale(8, { projectState: "none", status: "pending", balanceDue: 90000 }),
+      ],
+    };
+    const text = pdfSource(buildReportDoc(report(owing)));
+    expect(text).toContain("Still to collect - as of 24 Nov 2026");
+    expect(text.indexOf("Headline figures")).toBeLessThan(text.indexOf("Still to collect - as of"));
+    expect(text.indexOf("Still to collect - as of")).toBeLessThan(text.indexOf("Collections - 1-24"));
+    expect(text).toContain("Commissioned / handed over - due now");
+    expect(text).toContain("Rs. 3,20,000.50");
+    // Three in progress at Rs. 1,15,000 each, plus the commissioned one.
+    expect(text).toContain("Rs. 6,65,000.50");
+    expect(text).toContain("Sales awaiting approval");
+    expect(text).toContain("Still to collect per coordinator");
+    expect(text).toContain("Largest balances on commissioned plants");
+    expect(text).toContain("Anil Kumar");
+    expect(text).toContain("10 Apr 2026");
+    expect(text).not.toContain("9846012345");
+    expect(text).not.toMatch(/₹|·/);
+  });
+
+  it("says a past month's still to collect is live, not as at its end", () => {
+    const text = pdfSource(buildReportDoc(report(DATA, "2026-10")));
+    expect(text).toContain(
+      "Still to collect - as of 24 Nov 2026 \\(live, not as at the end of October 2026\\)",
+    );
   });
 
   it("builds an empty month without failing", () => {

@@ -88,6 +88,9 @@ function saleRow(i: number, overrides: Record<string, unknown> = {}) {
     cancellation: null,
     financing_type: "loan",
     loan_bank_name: "SBI",
+    client_phone: "9876543210",
+    current_stage: "kseb_portal_registration",
+    last_payment_on: "2026-11-10",
     ...overrides,
   };
 }
@@ -154,6 +157,10 @@ describe("reportsRepository.load — mapping", () => {
         coordinatorIds: ["c-1", "c-2"],
         coordinatorNames: ["Rahul Menon", "Priya Suresh"],
         projectState: "active",
+        projectId: "p-1",
+        currentStage: "kseb_portal_registration",
+        clientPhone: "9876543210",
+        lastPaymentOn: "2026-11-10",
         financing: "loan",
         loanBank: "SBI",
       },
@@ -181,6 +188,10 @@ describe("reportsRepository.load — mapping", () => {
         coordinator_ids: null,
         coordinator_names: null,
         loan_bank_name: null,
+        project_id: null,
+        client_phone: null,
+        current_stage: null,
+        last_payment_on: null,
       }),
     ];
     tables.work_orders = [];
@@ -196,6 +207,10 @@ describe("reportsRepository.load — mapping", () => {
       coordinatorIds: [],
       coordinatorNames: [],
       loanBank: null,
+      projectId: null,
+      currentStage: null,
+      clientPhone: null,
+      lastPaymentOn: null,
     });
   });
 
@@ -234,7 +249,12 @@ describe("reportsRepository.load — queries", () => {
     const columns = (table: string) => String(queriesOf(table)[0].calls[0][1]);
     expect(columns("work_orders_list")).not.toContain("*");
     expect(columns("work_orders_list")).toContain("coordinator_names");
-    expect(columns("work_orders_list")).not.toMatch(/\baddress\b|client_phone|notes/);
+    // Still to collect: the stage, the last payment, and the phone (only the
+    // largest balances' phones leave the server, for tap to call on screen).
+    expect(columns("work_orders_list")).toContain("current_stage");
+    expect(columns("work_orders_list")).toContain("last_payment_on");
+    expect(columns("work_orders_list")).toContain("client_phone");
+    expect(columns("work_orders_list")).not.toMatch(/\baddress\b|notes|consumer_number/);
     expect(columns("work_orders")).toBe("id, advance_paid_on, advance_method, advance_reference");
     expect(columns("projects")).toBe(
       "id, work_order_id, is_completed, completed_at, cancellation, cancelled_on",
@@ -247,7 +267,11 @@ describe("reportsRepository.load — queries", () => {
     await reportsRepository.load(RANGE);
     for (const q of queries) {
       expect(callsNamed(q, "order"), q.table).toEqual([["order", "id", { ascending: true }]]);
-      expect(callsNamed(q, "range"), q.table).toEqual([["range", 0, REPORT_PAGE_SIZE - 1]]);
+    }
+    for (const table of ["payments", "service_tickets", "coordinator_incentive_payments"]) {
+      const [q, ...more] = queriesOf(table);
+      expect(more, table).toEqual([]);
+      expect(callsNamed(q, "range"), table).toEqual([["range", 0, REPORT_PAGE_SIZE - 1]]);
     }
   });
 
@@ -297,12 +321,46 @@ describe("reportsRepository.load — paging", () => {
     expect(data.sales).toHaveLength(2345);
     expect(data.payments).toHaveLength(1001);
     expect(new Set(data.sales.map((s) => s.id)).size).toBe(2345);
+    // Every sale is read two pages at a time; the page past the short one
+    // ends the read.
     expect(queriesOf("work_orders_list").map((q) => callsNamed(q, "range")[0])).toEqual([
       ["range", 0, 999],
       ["range", 1000, 1999],
       ["range", 2000, 2999],
+      ["range", 3000, 3999],
     ]);
+    // The dated ledger, one page after another.
     expect(queriesOf("payments")).toHaveLength(2);
+  });
+
+  it("asks for the whole-table reads' first two pages together", async () => {
+    tables.work_orders_list = Array.from({ length: 1500 }, (_, i) => saleRow(i));
+    await reportsRepository.load(RANGE);
+    for (const table of ["work_orders_list", "work_orders", "projects"]) {
+      expect(
+        queriesOf(table).map((q) => callsNamed(q, "range")[0]),
+        table,
+      ).toEqual([
+        ["range", 0, 999],
+        ["range", 1000, 1999],
+      ]);
+    }
+    for (const table of ["payments", "service_tickets", "coordinator_incentive_payments"]) {
+      expect(queriesOf(table), table).toHaveLength(1);
+    }
+  });
+
+  it("keeps a project once when it shows up on two pages", async () => {
+    const project = {
+      id: "p-1",
+      work_order_id: "wo-00001",
+      is_completed: false,
+      completed_at: null,
+      cancellation: null,
+      cancelled_on: null,
+    };
+    tables.projects = [project, project];
+    expect((await reportsRepository.load(RANGE)).projects).toHaveLength(1);
   });
 
   it("stops cleanly when the last page was exactly full", async () => {

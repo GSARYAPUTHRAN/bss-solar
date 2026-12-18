@@ -27,8 +27,20 @@ vi.mock("@/server/data", () => ({
   projectsRepository: { board, page, incentiveSummary },
 }));
 vi.mock("@/components/projects-tabs", () => ({
-  ProjectsTabs: ({ view, board, list }: { view: string; board: unknown; list: unknown }) => (
-    <>{(view === "list" ? list : board) as React.ReactNode}</>
+  ProjectsTabs: ({
+    view,
+    viewerId,
+    board,
+    list,
+  }: {
+    view: string;
+    viewerId: string;
+    board: unknown;
+    list: unknown;
+  }) => (
+    <div data-testid="tabs" data-viewer={viewerId}>
+      {(view === "list" ? list : board) as React.ReactNode}
+    </div>
   ),
 }));
 vi.mock("@/components/projects-board", () => ({
@@ -44,6 +56,7 @@ vi.mock("@/components/projects-table", () => ({
   },
 }));
 
+import { resolveServerTree } from "@/lib/testing/server-tree";
 import ProjectsPage from "./page";
 
 const SUMMARY = { projects: 3, pendingProjects: 2, total: 20000, paid: 5000, pending: 15000 };
@@ -53,12 +66,12 @@ function signInAs(role: UserRole, id = RAHUL) {
 }
 
 async function renderPage(search: Record<string, string> = {}) {
-  render(await ProjectsPage({ searchParams: Promise.resolve(search) }));
+  render(await resolveServerTree(await ProjectsPage({ searchParams: Promise.resolve(search) })));
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  board.mockResolvedValue([projectListRow()]);
+  board.mockResolvedValue({ rows: [projectListRow()], truncated: false });
   page.mockResolvedValue({ rows: [projectListRow()], total: 1, page: 1, pageSize: 10 });
   coordinators.mockResolvedValue([
     { id: RAHUL, full_name: "Rahul Menon" },
@@ -108,13 +121,43 @@ describe("ProjectsPage — board", () => {
     expect(screen.queryByText(/sales you logged or share/i)).toBeNull();
   });
 
-  it("opens the board with the search in the address, and reads no list for it", async () => {
+  it("reads no list for a search on the board: the board searches what it has", async () => {
     signInAs("coordinator", RAHUL);
     await renderPage({ q: " 11456 7890-1234 " });
-    expect(boardProps).toHaveBeenCalledWith(
-      expect.objectContaining({ initialQuery: "11456 7890-1234" }),
-    );
+    expect(board).toHaveBeenCalled();
     expect(page).not.toHaveBeenCalled();
+  });
+
+  it("asks for the office's two pages of projects together, and a coordinator's one page alone", async () => {
+    signInAs("admin");
+    await renderPage();
+    expect(board).toHaveBeenLastCalledWith({ pagesAtOnce: 2 });
+
+    signInAs("coordinator", RAHUL);
+    await renderPage();
+    expect(board).toHaveBeenLastCalledWith({ pagesAtOnce: 1 });
+  });
+
+  it("hands the board its rows and says when the read stopped at its limit", async () => {
+    signInAs("admin");
+    const rows = [projectListRow()];
+    board.mockResolvedValue({ rows, truncated: true });
+    await renderPage();
+    expect(boardProps).toHaveBeenCalledWith(expect.objectContaining({ projects: rows, truncated: true }));
+  });
+
+  it("keeps the office's incentive totals everyone's, whatever the board is filtered to", async () => {
+    // The board filters in the browser: a coordinator in its address cannot
+    // rescope totals the server drew once.
+    signInAs("admin");
+    await renderPage({ coordinator: PRIYA });
+    expect(incentiveSummary).toHaveBeenCalledWith(null);
+  });
+
+  it("tells the tabs whose view it is, for the project page's Back link", async () => {
+    signInAs("coordinator", RAHUL);
+    await renderPage();
+    expect(screen.getByTestId("tabs")).toHaveAttribute("data-viewer", RAHUL);
   });
 });
 
@@ -184,5 +227,15 @@ describe("ProjectsPage — the office's service-only plants", () => {
     await renderPage();
     expect(screen.queryByRole("link", { name: "Service-only plants" })).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Projects section" })).not.toBeInTheDocument();
+  });
+});
+
+describe("ProjectsPage — the incentive totals stream in on their own", () => {
+  it("does not hold the board for them", async () => {
+    signInAs("admin");
+    incentiveSummary.mockReturnValue(new Promise(() => {}));
+    // The page itself is ready without the totals; they have their own Suspense.
+    await expect(ProjectsPage({ searchParams: Promise.resolve({}) })).resolves.toBeTruthy();
+    expect(board).toHaveBeenCalled();
   });
 });

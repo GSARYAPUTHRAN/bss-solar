@@ -177,8 +177,14 @@ export const WORK_ORDER_SEARCH = defineSearch<WorkOrderListRow>({
   placeholder: "Search client, phone, consumer no.…",
 });
 
+/** What a project is searched by: the list's columns, and the board's (BOARD_COLUMNS). */
+export type ProjectSearchFields = Pick<
+  ProjectListRow,
+  "client_name" | "client_phone" | "address" | "coordinator_name" | "consumer_number"
+>;
+
 /** Projects, the list and the board (`projects_list`); every coordinator's name. */
-export const PROJECT_SEARCH = defineSearch<ProjectListRow>({
+export const PROJECT_SEARCH = defineSearch<ProjectSearchFields>({
   text: ["client_name", "client_phone", "address", "coordinator_name", "consumer_number"],
   consumer: "consumer_number",
   phone: "client_phone",

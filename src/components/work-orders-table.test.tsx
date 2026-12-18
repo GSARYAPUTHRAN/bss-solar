@@ -18,7 +18,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/work-orders",
   useSearchParams: () => new URLSearchParams(nav.search),
 }));
-vi.mock("@/lib/loading/loading-context", () => ({ useLoading: () => ({ trackStart: vi.fn() }) }));
 
 // jsdom lacks what Radix Select needs to open its list.
 beforeAll(() => {
@@ -366,8 +365,28 @@ describe("WorkOrdersTable — search by consumer number and phone", () => {
   it("on a server list, says nothing matched rather than that there are no work orders", () => {
     nav.search = "q=99999";
     renderTable([], { isAdmin: true, server: { total: 0, page: 1, pageSize: 10 } });
-    expect(screen.getByText("No matches for your search or filters.")).toBeInTheDocument();
+    expect(screen.getByText("No matches")).toBeInTheDocument();
+    expect(screen.getByText("Nothing matches your search.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeInTheDocument();
     expect(screen.queryByText("No work orders yet")).toBeNull();
+  });
+
+  it("on a server list, filters that match nothing say so — not that there are no work orders", () => {
+    nav.search = "status=rejected&financing=loan";
+    renderTable([], { isAdmin: true, server: { total: 0, page: 1, pageSize: 10 } });
+    expect(screen.getByText("No matches")).toBeInTheDocument();
+    expect(screen.getByText("Nothing matches these filters.")).toBeInTheDocument();
+    expect(screen.queryByText("No work orders yet")).toBeNull();
+    expect(screen.queryByRole("link", { name: /new work order/i })).toBeNull();
+  });
+
+  it("clears the filters and the search together, keeping the sort", async () => {
+    nav.search = "status=rejected&q=anand&sort=total_cost&dir=desc&page=2";
+    renderTable([], { isAdmin: true, server: { total: 0, page: 1, pageSize: 10 } });
+    await userEvent.setup().click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(nav.replace).toHaveBeenCalledWith("/work-orders?sort=total_cost&dir=desc", {
+      scroll: false,
+    });
   });
 
   it("invites the first work order when nothing was searched for", () => {
@@ -398,7 +417,7 @@ describe("WorkOrdersTable — the dashboard's latest few", () => {
     await userEvent
       .setup()
       .type(screen.getByPlaceholderText(/consumer no\./i), "1156 30-4/012.5{Enter}");
-    expect(nav.push).toHaveBeenCalledWith("/work-orders?q=1156+30-4%2F012.5", undefined);
+    expect(nav.push).toHaveBeenCalledWith("/work-orders?q=1156+30-4%2F012.5");
   });
 
   it("does nothing on Enter in a list that is not a slice", async () => {

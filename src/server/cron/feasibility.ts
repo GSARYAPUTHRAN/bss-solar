@@ -45,7 +45,7 @@ export interface FeasibilityAlertReport {
 const DEFAULT_CONCURRENCY = 4;
 
 /** Run `task` over `items` with at most `limit` in flight. `task` must not throw. */
-async function forEachLimited<T>(
+export async function forEachLimited<T>(
   items: readonly T[],
   limit: number,
   task: (item: T) => Promise<void>,
@@ -142,16 +142,16 @@ export function cronDeliverer(): (event: NotificationEvent) => Promise<DeliveryR
 const PAGE_SIZE = 1000;
 
 /** One `work_order_coordinators` row as the embed returns it. */
-interface MemberRow {
+export interface MemberRow {
   coordinator_id: string;
   sort_order: number;
 }
 
-const COORDINATORS =
+export const COORDINATORS =
   "coordinators:work_order_coordinators!work_order_coordinators_work_order_id_fkey(coordinator_id, sort_order)";
 
 /** Everyone on the sale, in the sale's order (the embed's order is not it). */
-function teamOf(members: MemberRow[] | null | undefined): string[] {
+export function teamOf(members: MemberRow[] | null | undefined): string[] {
   return [...(members ?? [])]
     .sort(
       (a, b) =>
@@ -161,14 +161,14 @@ function teamOf(members: MemberRow[] | null | undefined): string[] {
 }
 
 /** Every row of a query, a page at a time; a failed page fails the run. */
-async function readAll<T>(
+export async function readAll<T>(
   what: string,
   page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
 ): Promise<T[]> {
   const rows: T[] = [];
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await page(from, from + PAGE_SIZE - 1);
-    if (error) throw new Error(`feasibility ${what} lookup failed: ${error.message}`);
+    if (error) throw new Error(`${what} lookup failed: ${error.message}`);
     const batch = (data ?? []) as T[];
     rows.push(...batch);
     if (batch.length < PAGE_SIZE) return rows;
@@ -194,7 +194,7 @@ export async function loadFeasibilityClocks(): Promise<FeasibilityClock[]> {
     is_completed: boolean;
     cancellation: ProjectCancellation | null;
     work_order: { client_name: string; coordinators: MemberRow[] | null } | null;
-  }>("project", (from, to) =>
+  }>("feasibility project", (from, to) =>
     db
       .from("projects")
       .select(
@@ -213,7 +213,7 @@ export async function loadFeasibilityClocks(): Promise<FeasibilityClock[]> {
     client_name: string;
     feasibility_date: string | null;
     coordinators: MemberRow[] | null;
-  }>("work order", (from, to) =>
+  }>("feasibility work order", (from, to) =>
     db
       .from("work_orders")
       .select(`id, client_name, feasibility_date, ${COORDINATORS}`)

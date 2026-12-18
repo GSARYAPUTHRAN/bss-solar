@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const actions = vi.hoisted(() => ({
@@ -86,6 +86,8 @@ describe("InstalmentDialog — record", () => {
     expect(formData.get("amount")).toBe("1500");
     expect(formData.get("paid_on")).toBe(TODAY);
     expect(formData.get("note")).toBe("UPI 8821");
+    // One id per opening, so a double tap or a retry pays once.
+    expect(formData.get("request_id")).toMatch(/^[0-9a-f-]{36}$/);
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(toast.success).toHaveBeenCalledWith(
@@ -133,6 +135,40 @@ describe("InstalmentDialog — record", () => {
     await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(actions.recordIncentivePayment).toHaveBeenCalledTimes(2);
+    // The second tap carries the first one's id: had the first landed, the
+    // server would answer with it instead of paying twice.
+    const [first, second] = actions.recordIncentivePayment.mock.calls.map(([, fd]) =>
+      (fd as FormData).get("request_id"),
+    );
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).toBe(first);
+  });
+
+  it("cannot be closed or sent twice while it saves", async () => {
+    const user = userEvent.setup();
+    let answer!: (result: unknown) => void;
+    actions.recordIncentivePayment.mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    renderRecord();
+
+    await user.click(screen.getByRole("button", { name: "Record payment for Ravi Kumar" }));
+    const dialog = await screen.findByRole("dialog", { name: /record payment/i });
+    await user.type(within(dialog).getByLabelText(/amount/i), "1500");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await waitFor(() => expect(actions.recordIncentivePayment).toHaveBeenCalledTimes(1));
+
+    fireEvent.submit(within(dialog).getByLabelText(/amount/i).closest("form")!);
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(within(dialog).getByRole("button", { name: "Close" })).toBeDisabled();
+    expect(screen.getByRole("dialog", { name: /record payment/i })).toBeInTheDocument();
+
+    await act(async () =>
+      answer({ ok: true, data: { message: "₹1,500.00 recorded for Ravi Kumar." } }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(actions.recordIncentivePayment).toHaveBeenCalledTimes(1);
   });
 
   it("cannot be opened on an incentive with nothing left to pay", () => {
@@ -203,6 +239,7 @@ describe("InstalmentDialog — edit", () => {
     expect(formData.get("payment_id")).toBe("pay-2");
     // The instalment cannot move to another incentive: no coordinator is posted.
     expect(formData.get("coordinator_id")).toBeNull();
+    expect(formData.get("request_id")).toBeNull();
     expect(formData.get("paid_on")).toBe("2026-09-16");
     expect(formData.get("amount")).toBe("2000");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

@@ -6,7 +6,7 @@ import { serviceClient, USERS } from "./helpers";
  * creates the project itself. This pins the assumptions it relies on:
  *  - inserting an approved WO does NOT auto-create a project (the trigger fires
  *    only on the pending->approved UPDATE), so there is no duplicate;
- *  - creating the project seeds the 9 milestones, which can be completed up to
+ *  - creating the project seeds the 8 milestones, which can be completed up to
  *    a target stage.
  */
 describe("project import mechanics", () => {
@@ -42,7 +42,7 @@ describe("project import mechanics", () => {
     expect(projects.data ?? []).toHaveLength(0);
   });
 
-  it("manual project creation seeds 9 milestones and can be advanced to a stage", async () => {
+  it("manual project creation seeds 8 milestones and can be advanced to a stage", async () => {
     const wo = await svc
       .from("work_orders")
       .insert({
@@ -68,7 +68,7 @@ describe("project import mechanics", () => {
       .from("project_milestones")
       .select("id", { count: "exact", head: true })
       .eq("project_id", projectId);
-    expect(seeded.count).toBe(9);
+    expect(seeded.count).toBe(8);
 
     // Complete milestones up to sort_order 4 (material_dispatch).
     const { data: milestones } = await svc

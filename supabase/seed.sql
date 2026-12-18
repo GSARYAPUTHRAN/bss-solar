@@ -413,7 +413,7 @@ insert into public.payments (
   ('10000000-0000-0000-0000-000000000014', 5720, current_date - 105,
    'upi', 'kseb_fees', 'UPI 6610023311', '00000000-0000-0000-0000-000000000001');
 
--- ---------- Projects (trigger seeds 9 milestones each) ----------
+-- ---------- Projects (trigger seeds 8 milestones each) ----------
 insert into public.projects (
   id, work_order_id, coordinator_id, current_stage, is_completed, started_at, completed_at
 ) values
@@ -422,7 +422,7 @@ insert into public.projects (
   ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000004',
    '00000000-0000-0000-0000-000000000002', 'structure_fabrication', false, now() - interval '15 days', null),
   ('20000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000006',
-   '00000000-0000-0000-0000-000000000003', 'site_feasibility_survey', false, now() - interval '12 days', null),
+   '00000000-0000-0000-0000-000000000003', 'kseb_portal_registration', false, now() - interval '12 days', null),
   ('20000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000007',
    '00000000-0000-0000-0000-000000000003', 'kseb_portal_registration', false, now() - interval '20 days', null),
   ('20000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000009',
@@ -430,7 +430,7 @@ insert into public.projects (
   ('20000000-0000-0000-0000-000000000006', '10000000-0000-0000-0000-000000000010',
    '00000000-0000-0000-0000-000000000004', 'wcr_submitted', false, now() - interval '50 days', null),
   ('20000000-0000-0000-0000-000000000007', '10000000-0000-0000-0000-000000000012',
-   '00000000-0000-0000-0000-000000000005', 'kseb_inspection_meter', false, now() - interval '42 days', null),
+   '00000000-0000-0000-0000-000000000005', 'meter_installation', false, now() - interval '42 days', null),
   ('20000000-0000-0000-0000-000000000008', '10000000-0000-0000-0000-000000000005',
    '00000000-0000-0000-0000-000000000002', 'plant_commissioning', true, now() - interval '85 days', now() - interval '5 days'),
   ('20000000-0000-0000-0000-000000000009', '10000000-0000-0000-0000-000000000014',
@@ -464,6 +464,12 @@ update public.work_orders set feasibility_date = current_date - 6
   where id = '10000000-0000-0000-0000-000000000002';
 update public.work_orders set feasibility_date = current_date - 22
   where id = '10000000-0000-0000-0000-000000000013';
+-- The site survey is recorded on the work order too (solar only). Meera has
+-- both dates, so she can be approved; Asha has her feasibility but no survey
+-- yet, and the other pending solar sales have neither — approval is refused
+-- until both are recorded.
+update public.work_orders set site_survey_on = current_date - 9
+  where id = '10000000-0000-0000-0000-000000000002';
 
 -- ---------- Coordinator incentives ----------
 -- One row per coordinator of a sale (opened when they join it); the office sets
@@ -496,45 +502,43 @@ update public.coordinator_incentives set amount = 4000
 -- ---------- Milestone progress per project ----------
 -- Helper: complete sort_orders 1..(n-1), set sort_order n in_progress
 
--- P1: material_dispatch (sort 4)
+-- P1: material_dispatch (sort 2)
 update public.project_milestones set status = 'completed', completed_at = now() - interval '22 days'
-  where project_id = '20000000-0000-0000-0000-000000000001' and sort_order < 4;
+  where project_id = '20000000-0000-0000-0000-000000000001' and sort_order < 2;
 update public.project_milestones set status = 'in_progress'
-  where project_id = '20000000-0000-0000-0000-000000000001' and sort_order = 4;
+  where project_id = '20000000-0000-0000-0000-000000000001' and sort_order = 2;
 
--- P2: structure_fabrication (sort 5)
+-- P2: structure_fabrication (sort 3)
 update public.project_milestones set status = 'completed', completed_at = now() - interval '12 days'
-  where project_id = '20000000-0000-0000-0000-000000000002' and sort_order < 5;
+  where project_id = '20000000-0000-0000-0000-000000000002' and sort_order < 3;
 update public.project_milestones set status = 'in_progress'
-  where project_id = '20000000-0000-0000-0000-000000000002' and sort_order = 5;
+  where project_id = '20000000-0000-0000-0000-000000000002' and sort_order = 3;
 
--- P3: site_feasibility_survey (sort 1)
+-- P3: kseb_portal_registration (sort 1)
 update public.project_milestones set status = 'in_progress'
   where project_id = '20000000-0000-0000-0000-000000000003' and sort_order = 1;
 
--- P4: kseb_portal_registration (sort 2)
-update public.project_milestones set status = 'completed', completed_at = now() - interval '18 days'
-  where project_id = '20000000-0000-0000-0000-000000000004' and sort_order < 2;
+-- P4: kseb_portal_registration (sort 1)
 update public.project_milestones set status = 'in_progress'
-  where project_id = '20000000-0000-0000-0000-000000000004' and sort_order = 2;
+  where project_id = '20000000-0000-0000-0000-000000000004' and sort_order = 1;
 
--- P5: panel_installation (sort 6)
+-- P5: panel_installation (sort 4)
 update public.project_milestones set status = 'completed', completed_at = now() - interval '28 days'
-  where project_id = '20000000-0000-0000-0000-000000000005' and sort_order < 6;
+  where project_id = '20000000-0000-0000-0000-000000000005' and sort_order < 4;
 update public.project_milestones set status = 'in_progress'
-  where project_id = '20000000-0000-0000-0000-000000000005' and sort_order = 6;
+  where project_id = '20000000-0000-0000-0000-000000000005' and sort_order = 4;
 
--- P6: wcr_submitted (sort 7)
+-- P6: wcr_submitted (sort 5)
 update public.project_milestones set status = 'completed', completed_at = now() - interval '40 days'
-  where project_id = '20000000-0000-0000-0000-000000000006' and sort_order < 7;
+  where project_id = '20000000-0000-0000-0000-000000000006' and sort_order < 5;
 update public.project_milestones set status = 'in_progress'
-  where project_id = '20000000-0000-0000-0000-000000000006' and sort_order = 7;
+  where project_id = '20000000-0000-0000-0000-000000000006' and sort_order = 5;
 
--- P7: kseb_inspection_meter (sort 8)
+-- P7: meter_installation (sort 6)
 update public.project_milestones set status = 'completed', completed_at = now() - interval '35 days'
-  where project_id = '20000000-0000-0000-0000-000000000007' and sort_order < 8;
+  where project_id = '20000000-0000-0000-0000-000000000007' and sort_order < 6;
 update public.project_milestones set status = 'in_progress'
-  where project_id = '20000000-0000-0000-0000-000000000007' and sort_order = 8;
+  where project_id = '20000000-0000-0000-0000-000000000007' and sort_order = 6;
 
 -- P8: plant_commissioning — fully commissioned (payment still outstanding)
 update public.project_milestones set status = 'completed', completed_at = now() - interval '5 days'
@@ -579,13 +583,13 @@ select public.set_work_order_coordinators(
   array['00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000003']::uuid[]
 );
 
--- Projects (the plan decides the milestones: 9 for solar, a single Handover
+-- Projects (the plan decides the milestones: 8 for solar, a single Handover
 -- step for the custom plan, whose stage is forced to plant_commissioning).
 insert into public.projects (
   id, work_order_id, coordinator_id, current_stage, is_completed, started_at, completed_at
 ) values
   ('20000000-0000-0000-0000-000000000010', '10000000-0000-0000-0000-000000000015',
-   '00000000-0000-0000-0000-000000000002', 'kseb_feasibility_clearance', false, now() - interval '18 days', null),
+   '00000000-0000-0000-0000-000000000002', 'kseb_inspection_meter', false, now() - interval '18 days', null),
   ('20000000-0000-0000-0000-000000000011', '10000000-0000-0000-0000-000000000016',
    '00000000-0000-0000-0000-000000000004', 'plant_commissioning', false, now() - interval '8 days', null),
   ('20000000-0000-0000-0000-000000000012', '10000000-0000-0000-0000-000000000017',
@@ -603,24 +607,22 @@ update public.projects set feasibility_date = current_date - 95
   where id = '20000000-0000-0000-0000-000000000013';
 
 -- Milestone progress.
--- P10: kseb_feasibility_clearance (sort 3)
+-- P10: kseb_inspection_meter (sort 7)
 update public.project_milestones set status = 'completed', completed_at = now() - interval '12 days'
-  where project_id = '20000000-0000-0000-0000-000000000010' and sort_order < 3;
+  where project_id = '20000000-0000-0000-0000-000000000010' and sort_order < 7;
 update public.project_milestones set status = 'in_progress'
-  where project_id = '20000000-0000-0000-0000-000000000010' and sort_order = 3;
+  where project_id = '20000000-0000-0000-0000-000000000010' and sort_order = 7;
 -- P11 (custom): the one Handover step is under way
 update public.project_milestones set status = 'in_progress'
   where project_id = '20000000-0000-0000-0000-000000000011';
--- P12: kseb_portal_registration (sort 2) when it was cancelled
-update public.project_milestones set status = 'completed', completed_at = now() - interval '60 days'
-  where project_id = '20000000-0000-0000-0000-000000000012' and sort_order < 2;
+-- P12: kseb_portal_registration (sort 1) when it was cancelled
 update public.project_milestones set status = 'in_progress'
-  where project_id = '20000000-0000-0000-0000-000000000012' and sort_order = 2;
--- P13: material_dispatch (sort 4) when it was refunded
+  where project_id = '20000000-0000-0000-0000-000000000012' and sort_order = 1;
+-- P13: material_dispatch (sort 2) when it was refunded
 update public.project_milestones set status = 'completed', completed_at = now() - interval '70 days'
-  where project_id = '20000000-0000-0000-0000-000000000013' and sort_order < 4;
+  where project_id = '20000000-0000-0000-0000-000000000013' and sort_order < 2;
 update public.project_milestones set status = 'in_progress'
-  where project_id = '20000000-0000-0000-0000-000000000013' and sort_order = 4;
+  where project_id = '20000000-0000-0000-0000-000000000013' and sort_order = 2;
 
 -- Money collected stays in the ledger for good: Ibrahim's refund is recorded in
 -- the project's remarks, not as a negative payment.
@@ -776,7 +778,7 @@ insert into public.projects (
   id, work_order_id, coordinator_id, current_stage, is_completed, started_at, completed_at
 ) values
   ('20000000-0000-0000-0000-000000000016', '10000000-0000-0000-0000-000000000021',
-   '00000000-0000-0000-0000-000000000010', 'site_feasibility_survey', false,
+   '00000000-0000-0000-0000-000000000010', 'kseb_portal_registration', false,
    now() - interval '8 days', null);
 update public.project_milestones set status = 'in_progress'
   where project_id = '20000000-0000-0000-0000-000000000016' and sort_order = 1;

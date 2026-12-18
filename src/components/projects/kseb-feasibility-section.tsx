@@ -1,14 +1,12 @@
 import { Landmark } from "lucide-react";
 import { Section } from "@/components/layout";
 import { FeasibilityBadge } from "@/components/status-badges";
-import { STAGE_LABELS } from "@/lib/constants";
 import { formatKw } from "@/lib/domain/capacity";
 import {
   KSEB_FEES,
   customerKsebFees,
   type FeasibilityStatus,
 } from "@/lib/domain/kseb";
-import { FEASIBILITY_CAPTURE_STAGE } from "@/lib/domain/project-progress";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { PlanType, ProjectCancellation } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -122,8 +120,8 @@ export function KsebFeasibilitySection({
         <p className="mt-2 text-xs text-muted-foreground">
           KSEB feasibility is valid for {KSEB_FEES.feasibilityValidityDays} days
           and is not renewed — commission the plant before the deadline. The
-          date comes with the work order; without one, it is captured when
-          “{STAGE_LABELS[FEASIBILITY_CAPTURE_STAGE]}” is completed.
+          date comes with the work order — a solar sale is approved only
+          once it is recorded. The office can correct it under Project settings.
         </p>
       </div>
 

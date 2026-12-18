@@ -51,6 +51,7 @@ import {
   toSiteOption,
   withSite,
 } from "./tickets.repository";
+import { SITE_SEARCH } from "@/lib/search";
 import type { ServiceTicket } from "@/lib/types";
 import type { PageParams } from "@/lib/pagination";
 
@@ -138,7 +139,6 @@ const SITE_ROW = {
   kseb_section: "Pattom",
   plant_capacity: "5kW",
   cancellation: null,
-  is_completed: true,
   open_tickets: 1,
   open_ticket_no: "BSS-2606-1007",
 };
@@ -155,9 +155,7 @@ describe("toSiteOption", () => {
     expect(
       toSiteOption({ ...SITE_ROW, kind: "project", client_name: null })?.client_name,
     ).toBe("Project");
-    expect(
-      toSiteOption({ ...SITE_ROW, open_tickets: null, is_completed: null }),
-    ).toMatchObject({ open_tickets: 0, is_completed: false });
+    expect(toSiteOption({ ...SITE_ROW, open_tickets: null })).toMatchObject({ open_tickets: 0 });
   });
 });
 
@@ -205,14 +203,95 @@ describe("ticketsRepository.siteOptions", () => {
   });
 
   it("says when the list stopped at the most a phone is given", async () => {
+    // Every page full, each of sites of its own.
+    let page = 0;
     result = {
-      data: Array.from({ length: 1000 }, (_, i) => ({ ...SITE_ROW, id: `sp${i}` })),
+      get data() {
+        const from = 1000 * page++;
+        return Array.from({ length: 1000 }, (_, i) => ({ ...SITE_ROW, id: `sp${from + i}` }));
+      },
       error: null,
-    };
+    } as unknown as typeof result;
     const { sites, truncated } = await ticketsRepository.siteOptions();
     expect(sites).toHaveLength(SITE_OPTIONS_LIMIT);
     expect(truncated).toBe(true);
     expect(recorded.filter(([name]) => name === "range")).toHaveLength(SITE_OPTIONS_LIMIT / 1000);
+  });
+
+  it("reads only what the picker shows, searches and posts", async () => {
+    result = { data: [], error: null };
+    await ticketsRepository.siteOptions();
+    const columns = String(recorded[0][2]).split(", ");
+    expect(columns).toEqual([
+      "kind",
+      "id",
+      "client_name",
+      "client_phone",
+      "address",
+      "consumer_number",
+      "kseb_section",
+      "plant_capacity",
+      "cancellation",
+      "open_tickets",
+      "open_ticket_no",
+    ]);
+    for (const column of [...SITE_SEARCH.text, SITE_SEARCH.consumer, SITE_SEARCH.phone]) {
+      expect(columns).toContain(column);
+    }
+  });
+
+  it("asks for the desk's two pages together when told to", async () => {
+    const pages = [
+      Array.from({ length: 1000 }, (_, i) => ({ ...SITE_ROW, id: `sp${i}` })),
+      Array.from({ length: 150 }, (_, i) => ({ ...SITE_ROW, id: `sp${1000 + i}` })),
+    ];
+    let call = 0;
+    result = {
+      get data() {
+        return pages[call++] ?? [];
+      },
+      error: null,
+    } as unknown as typeof result;
+    const { sites } = await ticketsRepository.siteOptions({ pagesAtOnce: 2 });
+    expect(sites).toHaveLength(1150);
+    // Both ranges, asked for together.
+    expect(recorded.filter(([name]) => name === "range")).toEqual([
+      ["range", 0, 999],
+      ["range", 1000, 1999],
+    ]);
+  });
+
+  it("lists a site once when it shows up on two pages", async () => {
+    const pages = [
+      Array.from({ length: 1000 }, (_, i) => ({ ...SITE_ROW, id: `sp${i}` })),
+      // A site added between the pages' statements pushed sp999 onto page two.
+      [
+        { ...SITE_ROW, id: "sp999" },
+        { ...SITE_ROW, id: "sp1000" },
+      ],
+    ];
+    let call = 0;
+    result = {
+      get data() {
+        return pages[call++] ?? [];
+      },
+      error: null,
+    } as unknown as typeof result;
+    const { sites } = await ticketsRepository.siteOptions({ pagesAtOnce: 2 });
+    expect(sites.map((site) => site.id)).toEqual(
+      Array.from({ length: 1001 }, (_, i) => `sp${i}`),
+    );
+  });
+
+  it("keeps a project and a plant that share an id string", async () => {
+    result = {
+      data: [
+        { ...SITE_ROW, kind: "project", id: "same" },
+        { ...SITE_ROW, kind: "service_plant", id: "same" },
+      ],
+      error: null,
+    };
+    expect((await ticketsRepository.siteOptions()).sites).toHaveLength(2);
   });
 
   it("throws on a failed read rather than offer an empty list", async () => {

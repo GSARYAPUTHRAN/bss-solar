@@ -4,7 +4,6 @@ import { useState, useTransition } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { Loader2, Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { useLoading } from "@/lib/loading/loading-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -96,7 +95,6 @@ export function RolesEditor({
   const [chosen, setChosen] = useState<UserRole[]>(() => canonicalRoles(roles));
   const [error, setError] = useState<string | undefined>();
   const [pending, startTransition] = useTransition();
-  const { trackPromise } = useLoading();
 
   // Render the immutable seat as a locked badge rather than a control that
   // would only be rejected on submit.
@@ -125,7 +123,7 @@ export function RolesEditor({
     startTransition(async () => {
       let result: Awaited<ReturnType<typeof updateUserRoles>>;
       try {
-        result = await trackPromise(updateUserRoles(userId, parsed.data));
+        result = await updateUserRoles(userId, parsed.data);
       } catch (caught) {
         // A redirect (session expired) still goes to the router.
         unstable_rethrow(caught);

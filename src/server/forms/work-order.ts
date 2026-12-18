@@ -19,6 +19,8 @@ import { MAP_LINK_PROBLEM, isMapLink } from "@/lib/domain/service-plant";
 import {
   FEASIBILITY_LOCKED_ERROR,
   FEASIBILITY_REQUIRED_ERROR,
+  SITE_SURVEY_FUTURE_ERROR,
+  SITE_SURVEY_LOCKED_ERROR,
 } from "@/lib/domain/work-order-feasibility";
 import { fail, ok, type ActionResult } from "@/lib/result";
 import type { PlanType } from "@/lib/types";
@@ -77,6 +79,10 @@ export interface WorkOrderFormOptions {
    * posted date that differs from it refuses the whole edit.
    */
   feasibilityDateLocked?: boolean;
+  /** The site survey date already stored (an edit): kept when the form does not post one. */
+  previousSiteSurveyOn?: string | null;
+  /** The submitter may not change the stored survey date (`siteSurveyLocked`). */
+  siteSurveyLocked?: boolean;
 }
 
 /** Money is rejected rather than silently coerced to 0. */
@@ -220,6 +226,32 @@ function parseFeasibilityDate(
 }
 
 /**
+ * The site survey date (solar only; a custom plan has none). A posted date is a
+ * real day that has happened (today at the latest, IST); a blank one clears it;
+ * none posted keeps the stored one. Optional here — approval needs it, and the
+ * date can be saved before the KSEB feasibility date. Frozen when
+ * `siteSurveyLocked`.
+ */
+function parseSiteSurveyDate(
+  formData: FormData,
+  today: string,
+  plan: PlanType,
+  options: WorkOrderFormOptions,
+): ActionResult<string | null> {
+  if (plan === "custom") return ok(null);
+  const previous = options.previousSiteSurveyOn ?? null;
+  const posted = formData.get("site_survey_on");
+  const date = posted === null ? previous : text(posted) || null;
+  if (options.siteSurveyLocked) {
+    return date === previous ? ok(previous) : fail(SITE_SURVEY_LOCKED_ERROR);
+  }
+  if (date === null) return ok(null);
+  if (!isIsoDate(date)) return fail("Enter a valid site survey date.");
+  if (date > today) return fail(SITE_SURVEY_FUTURE_ERROR);
+  return ok(date);
+}
+
+/**
  * Read the shared work-order body (create + edit) from a submitted form.
  *
  * The plan label (`plant_capacity`) depends on the plan: a solar plant's
@@ -270,6 +302,8 @@ export function parseWorkOrderForm(
 
   const feasibility = parseFeasibilityDate(formData, today, plan.data, options);
   if (!feasibility.ok) return feasibility;
+  const survey = parseSiteSurveyDate(formData, today, plan.data, options);
+  if (!survey.ok) return survey;
 
   // The engineer's map pin: a link Google Maps shared, as the database takes it.
   // A form without the field (loaded before it existed) keeps the stored one.
@@ -292,6 +326,7 @@ export function parseWorkOrderForm(
     financing_type: financing,
     loan_bank_name: financing === "loan" ? str(formData.get("loan_bank_name")) : null,
     feasibility_date: feasibility.data,
+    site_survey_on: survey.data,
     ...(locationUrl === undefined ? {} : { location_url: locationUrl }),
   });
 }

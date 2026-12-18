@@ -4,21 +4,29 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin, requireDeleter } from "@/lib/auth";
 import { paymentsRepository } from "@/server/data/payments.repository";
-import type { PaymentInput } from "@/server/data/payments.repository";
+import type { PaymentInput, RecordedEntry } from "@/server/data/payments.repository";
 import { loadContract, type LoadedContract } from "@/server/data/contract";
 import { text } from "@/server/form";
 import {
   checkLedgerChange,
+  describeEntry,
   parsePaymentForm,
   parseWriteOffForm,
   recordedMessage,
+  sameEntry,
 } from "@/server/forms/payment";
 import { announceSettledContract } from "@/server/documents-ready";
 import { notify } from "@/server/notifications";
 import { fail, ok, type ActionResult } from "@/lib/result";
-import { todayISO } from "@/lib/format";
+import { formatDate, todayISO } from "@/lib/format";
 import { withFlash } from "@/lib/flash";
 import { collectibleBalance, paymentSummary, withLedger } from "@/lib/domain/payment";
+import {
+  alreadySavedAs,
+  parseRequestId,
+  REQUEST_ID_FIELD,
+  REQUEST_ID_REUSED,
+} from "@/lib/domain/request-id";
 import type { Profile } from "@/lib/types";
 
 /**
@@ -34,6 +42,11 @@ import type { Profile } from "@/lib/types";
  *
  * Record, write off and edit return a result (they run from a dialog that keeps
  * the user's input on error); delete runs from a confirmation and redirects.
+ *
+ * Recording and writing off are idempotent per submission: the dialog sends a
+ * request id (`@/lib/domain/request-id`), and a form sent again — a double tap,
+ * a retry after a response lost on a weak signal — is answered with the entry
+ * its first send recorded, never a second one.
  */
 
 /** `null` before the first submit. */
@@ -77,16 +90,59 @@ function announce(
 }
 
 /**
+ * The answer to a form sent again: the entry its first send recorded, as that
+ * send would have reported it (no second notice — the first one went out). The
+ * pages are revalidated again, since the first response may never have arrived.
+ * An id already used on another sale is refused: that is not a repeat. Nor is
+ * a form sent again with different values (the person corrected the amount,
+ * kind or date after a lost answer): it is refused, naming what was saved, so
+ * the correction is never reported as saved while the ledger keeps the first.
+ */
+function alreadyRecorded(
+  recorded: RecordedEntry,
+  workOrderId: string,
+  contract: LoadedContract,
+  sent: PaymentInput,
+): PaymentFormState {
+  if (recorded.work_order_id.toLowerCase() !== workOrderId.toLowerCase()) {
+    return fail(REQUEST_ID_REUSED);
+  }
+  if (!contract.ok) return contract;
+  if (!sameEntry(recorded, sent)) {
+    // The first send did land: show it on the pages behind the dialog.
+    revalidateLedger(contract.workOrder.id, contract.workOrder.project?.id ?? null);
+    return fail(alreadySavedAs(describeEntry(recorded), formatDate(recorded.paid_on)));
+  }
+  const { workOrder, ledger } = contract;
+  // The ledger was read before the twin landed when the two sends raced.
+  const entries = ledger.some((entry) => entry.id === recorded.id)
+    ? ledger
+    : [...ledger, recorded];
+  revalidateLedger(workOrder.id, workOrder.project?.id ?? null);
+  return ok({
+    message: recordedMessage(recorded, paymentSummary(withLedger(workOrder, entries)).balanceDue),
+  });
+}
+
+/**
  * Check a new entry against the ledger and store it. Shared by recording a
  * payment, KSEB fee or refund and by writing a balance off: the caps are the
- * same, so the two cannot drift apart.
+ * same, so the two cannot drift apart. `requestId` is the submission's (null
+ * from a page without one, which records as before).
  */
 async function addEntry(
   actor: Profile,
   workOrderId: string,
   entry: PaymentInput,
+  requestId: string | null,
 ): Promise<PaymentFormState> {
-  const contract = await loadContract(workOrderId, WORK_ORDER_GONE);
+  const [contract, earlier] = await Promise.all([
+    loadContract(workOrderId, WORK_ORDER_GONE),
+    requestId ? paymentsRepository.byRequestId(requestId) : null,
+  ]);
+  // Sent before: answer with what the first send recorded, before any cap is
+  // checked (the ledger now holds it, so the caps would refuse it as new).
+  if (earlier) return alreadyRecorded(earlier, workOrderId, contract, entry);
   if (!contract.ok) return contract;
   const { workOrder, ledger } = contract;
 
@@ -97,8 +153,12 @@ async function addEntry(
   });
   if (!allowed.ok) return allowed;
 
-  const { error } = await paymentsRepository.create(workOrder.id, entry, actor.id);
-  if (error) return fail(error);
+  const { error } = await paymentsRepository.create(workOrder.id, entry, actor.id, requestId);
+  if (error) {
+    // Two sends at once: the database kept the one that landed first.
+    const twin = requestId ? await paymentsRepository.byRequestId(requestId) : null;
+    return twin ? alreadyRecorded(twin, workOrderId, contract, entry) : fail(error);
+  }
 
   announce(actor, contract, entry);
   // A payment or write-off that settles a commissioned plant makes its documents due.
@@ -116,8 +176,10 @@ export async function recordPayment(
 
   const parsed = parsePaymentForm(formData, todayISO());
   if (!parsed.ok) return parsed;
+  const requestId = parseRequestId(formData.get(REQUEST_ID_FIELD));
+  if (!requestId.ok) return requestId;
 
-  return addEntry(profile, text(formData.get("work_order_id")), parsed.data);
+  return addEntry(profile, text(formData.get("work_order_id")), parsed.data, requestId.data);
 }
 
 /**
@@ -133,8 +195,10 @@ export async function writeOffBalance(
 
   const parsed = parseWriteOffForm(formData, todayISO());
   if (!parsed.ok) return parsed;
+  const requestId = parseRequestId(formData.get(REQUEST_ID_FIELD));
+  if (!requestId.ok) return requestId;
 
-  return addEntry(profile, text(formData.get("work_order_id")), parsed.data);
+  return addEntry(profile, text(formData.get("work_order_id")), parsed.data, requestId.data);
 }
 
 export async function updatePayment(

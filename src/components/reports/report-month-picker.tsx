@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition } from "react";
+import { useOptimistic } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import {
@@ -10,10 +10,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useInPlaceTransition } from "@/components/layout/in-place";
+import { navigateInPlace } from "@/lib/loading/navigation-events";
 
 /**
  * Picks the report's month. Choosing one navigates (`?month=YYYY-MM`), so the
- * month is in the URL and a report can be bookmarked or shared.
+ * month is in the URL and a report can be bookmarked or shared. The box shows
+ * the new month at once; the report itself stays, dimmed (InPlaceBody), with a
+ * spinner here, until the new month's figures are in.
  */
 export function ReportMonthPicker({
   month,
@@ -24,12 +28,16 @@ export function ReportMonthPicker({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useInPlaceTransition();
+  const [shown, setShown] = useOptimistic(month);
 
   function choose(next: string) {
-    if (next === month) return;
+    if (next === shown) return;
     startTransition(() => {
-      router.push(`${pathname}?month=${encodeURIComponent(next)}`, { scroll: false });
+      setShown(next);
+      navigateInPlace(() =>
+        router.push(`${pathname}?month=${encodeURIComponent(next)}`, { scroll: false }),
+      );
     });
   }
 
@@ -38,13 +46,13 @@ export function ReportMonthPicker({
       <span id="report-month-label" className="shrink-0 text-sm font-medium">
         Month
       </span>
-      <Select value={month} onValueChange={choose}>
+      <Select value={shown} onValueChange={choose}>
         <SelectTrigger
           aria-labelledby="report-month-label"
           className="w-full data-[size=default]:h-10 sm:w-60 sm:data-[size=default]:h-9"
         >
           {/* The label is given directly, so the box is filled before hydration. */}
-          <SelectValue>{options.find((o) => o.value === month)?.label}</SelectValue>
+          <SelectValue>{options.find((o) => o.value === shown)?.label}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           {options.map((o) => (

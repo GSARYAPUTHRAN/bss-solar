@@ -8,9 +8,6 @@ import { redirect } from "next/navigation";
 const actions = vi.hoisted(() => ({ setTicketStatus: vi.fn() }));
 vi.mock("@/app/(app)/tickets/actions", () => actions);
 
-vi.mock("@/lib/loading/loading-context", () => ({
-  useLoading: () => ({ trackPromise: <T,>(promise: Promise<T>) => promise }),
-}));
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));

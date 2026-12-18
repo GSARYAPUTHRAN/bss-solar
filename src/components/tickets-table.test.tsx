@@ -15,7 +15,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/tickets",
   useSearchParams: () => new URLSearchParams(search.current),
 }));
-vi.mock("@/lib/loading/loading-context", () => ({ useLoading: () => ({ trackStart: vi.fn() }) }));
 
 // jsdom lacks what Radix Select needs to open its list.
 beforeAll(() => {

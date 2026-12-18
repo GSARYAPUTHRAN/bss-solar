@@ -119,7 +119,6 @@ describe("createServicePlant", () => {
         kseb_section: null,
         plant_capacity: "3kW",
         cancellation: null,
-        is_completed: true,
         open_tickets: 0,
         open_ticket_no: null,
       },

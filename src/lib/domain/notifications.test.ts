@@ -15,6 +15,7 @@ import {
   feasibilityAlertStep,
   feasibilityEvents,
   isNotificationType,
+  meterReminderEvents,
   resolveRecipients,
   withoutRepeats,
   type EmittedNotificationType,
@@ -99,6 +100,30 @@ const EVENTS: { [K in EmittedNotificationType]: EventOf<K> } = {
     projectId: "pr-1",
     clientName: "Anil Kumar",
     stage: "panel_installation",
+  },
+  "project.meter_due": {
+    type: "project.meter_due",
+    actorId: "admin-1",
+    coordinatorIds: ["coord-1"],
+    projectId: "pr-1",
+    clientName: "Anil Kumar",
+  },
+  "project.meter_installed": {
+    type: "project.meter_installed",
+    actorId: "coord-1",
+    coordinatorIds: ["coord-1"],
+    projectId: "pr-1",
+    clientName: "Anil Kumar",
+    doneOn: "2026-12-12",
+  },
+  "project.meter_reminder": {
+    type: "project.meter_reminder",
+    actorId: null,
+    coordinatorIds: ["coord-1"],
+    projectId: "pr-1",
+    clientName: "Anil Kumar",
+    days: 14,
+    enteredOn: "2026-12-04",
   },
   "project.commissioned": {
     type: "project.commissioned",
@@ -263,6 +288,7 @@ const VARIANTS: NotificationEvent[] = [
   { ...EVENTS["work_order.submitted"], partnerNames: ["Priya", "Arun"] },
   { ...EVENTS["work_order.coordinator_added"], projectId: "pr-1" },
   { ...EVENTS["project.commissioned"], planType: "custom" },
+  { ...EVENTS["project.meter_installed"], doneOn: null },
   { ...EVENTS["project.cancelled"], cancellation: "refunded", remarks: null },
   { ...EVENTS["project.cancelled"], remarks: "x".repeat(500) },
   { ...EVENTS["project.reinstated"], previous: "cancelled" },
@@ -438,6 +464,9 @@ describe("audienceFor", () => {
     ["work_order.coordinator_added", office(["coord-2"])],
     ["work_order.coordinator_removed", only(["coord-2"])],
     ["project.milestone_completed", only(["coord-1"])],
+    ["project.meter_due", office(["coord-1"])],
+    ["project.meter_installed", office(["coord-1"])],
+    ["project.meter_reminder", office(["coord-1"])],
     ["project.commissioned", office(["coord-1"])],
     ["project.cancelled", office(["coord-1"])],
     ["project.reinstated", office(["coord-1"])],
@@ -487,6 +516,9 @@ describe("audienceFor", () => {
         ...EVENTS["project.milestone_completed"],
         coordinatorIds: TEAM,
       },
+      "project.meter_due": { ...EVENTS["project.meter_due"], coordinatorIds: TEAM },
+      "project.meter_installed": { ...EVENTS["project.meter_installed"], coordinatorIds: TEAM },
+      "project.meter_reminder": { ...EVENTS["project.meter_reminder"], coordinatorIds: TEAM },
       "project.commissioned": { ...EVENTS["project.commissioned"], coordinatorIds: TEAM },
       "project.cancelled": { ...EVENTS["project.cancelled"], coordinatorIds: TEAM },
       "project.reinstated": { ...EVENTS["project.reinstated"], coordinatorIds: TEAM },
@@ -507,6 +539,9 @@ describe("audienceFor", () => {
       "work_order.approved": false,
       "work_order.rejected": false,
       "project.milestone_completed": false,
+      "project.meter_due": true,
+      "project.meter_installed": true,
+      "project.meter_reminder": true,
       "project.commissioned": true,
       "project.cancelled": true,
       "project.reinstated": true,
@@ -720,10 +755,13 @@ describe("describe — invariants for every event", () => {
     for (const event of VARIANTS) expect(describeEvent(event)).toEqual(describeEvent(event));
   });
 
-  it("dedupes only the scheduled feasibility alerts and the once-per-project documents reminder", () => {
+  it("dedupes only the scheduled alerts, the once-per-project documents reminder and the meter notices", () => {
     for (const event of VARIANTS) {
       const once =
-        event.type.startsWith("feasibility.") || event.type === "project.documents_ready";
+        event.type.startsWith("feasibility.") ||
+        event.type === "project.documents_ready" ||
+        event.type === "project.meter_due" ||
+        event.type === "project.meter_reminder";
       if (once) expect(describeEvent(event).dedupeKey).toEqual(expect.any(String));
       else expect(describeEvent(event).dedupeKey).toBeNull();
     }
@@ -1253,7 +1291,7 @@ describe("describe — content per type", () => {
     expect(describeEvent({ ...expiring, workOrderId: "wo-2" }).pushTag).toBe("feasibility:wo-2");
     // Nothing else sets one: the dedupe key (or nothing) tags it.
     for (const event of VARIANTS) {
-      if (event.type.startsWith("feasibility.")) continue;
+      if (event.type.startsWith("feasibility.") || event.type === "project.meter_reminder") continue;
       expect(describeEvent(event)).not.toHaveProperty("pushTag");
     }
   });
@@ -1312,6 +1350,93 @@ describe("describe — content per type", () => {
     expect(describeEvent({ ...expired, validUntil: "2026-03-02" }).dedupeKey).not.toBe(
       describeEvent(expired).dedupeKey,
     );
+  });
+});
+
+describe("the meter notices", () => {
+  it("meter due asks the coordinators to arrange the meter, once per project", () => {
+    expect(describeEvent(EVENTS["project.meter_due"])).toEqual({
+      title: "Arrange the bi-directional meter",
+      body: "Anil Kumar — WCR is submitted. Arrange the bi-directional meter with KSEB.",
+      link: "/projects/pr-1",
+      dedupeKey: "project.meter_due:pr-1",
+    });
+  });
+
+  it("meter installed says KSEB inspection is next, and the day", () => {
+    const message = describeEvent(EVENTS["project.meter_installed"]);
+    expect(message.title).toBe("Meter installed — KSEB inspection next");
+    expect(message.body).toContain(formatDate("2026-12-12"));
+    expect(describeEvent({ ...EVENTS["project.meter_installed"], doneOn: null }).body).not.toMatch(
+      / on /,
+    );
+  });
+
+  it("a meter installed by a coordinator reaches the office and the other coordinator, not the actor", () => {
+    const event = { ...EVENTS["project.meter_installed"], coordinatorIds: ["coord-1", "coord-2"] };
+    const heard = resolveRecipients(audienceFor(event), {
+      officeIds: ["admin-1"],
+      supervisorIds: ["sup-1"],
+      actorId: "coord-1",
+    }).sort();
+    expect(heard).toEqual(["admin-1", "coord-2"]);
+  });
+
+  it("the reminder replaces last week's on the device and dedupes per visit and week", () => {
+    const message = describeEvent(EVENTS["project.meter_reminder"]);
+    expect(message.title).toBe("Meter installation pending for 14 days");
+    expect(message.dedupeKey).toBe("project.meter_reminder:pr-1:2026-12-04:d14");
+    expect(message.pushTag).toBe("meter:pr-1");
+  });
+});
+
+describe("meterReminderEvents", () => {
+  const wait = {
+    projectId: "pr-1",
+    coordinatorIds: ["coord-1", "coord-2"],
+    clientName: "Anil Kumar",
+    // 10 Dec 08:00 IST
+    stageEnteredAt: "2026-12-10T02:30:00Z",
+  };
+  const on = (today: string, over: Partial<typeof wait> = {}) =>
+    meterReminderEvents({ ...wait, ...over }, today);
+
+  it("is silent before the first week, then fires at 7, 14, 21 days", () => {
+    expect(on("2026-12-10")).toEqual([]);
+    expect(on("2026-12-16")).toEqual([]);
+    expect(on("2026-12-17")).toHaveLength(1);
+    expect(on("2026-12-18")).toEqual([]);
+    expect(on("2026-12-24")).toHaveLength(1);
+    expect(on("2026-12-31")).toHaveLength(1);
+  });
+
+  it("goes to every coordinator of the sale, with the days and the day it entered", () => {
+    expect(on("2026-12-24")).toEqual([
+      {
+        type: "project.meter_reminder",
+        actorId: null,
+        coordinatorIds: ["coord-1", "coord-2"],
+        projectId: "pr-1",
+        clientName: "Anil Kumar",
+        days: 14,
+        enteredOn: "2026-12-10",
+      },
+    ]);
+  });
+
+  it("counts IST days: late evening UTC is already tomorrow in India", () => {
+    // 10 Dec 20:00 UTC = 11 Dec 01:30 IST
+    expect(on("2026-12-18", { stageEnteredAt: "2026-12-10T20:00:00Z" })).toHaveLength(1);
+  });
+
+  it("ignores an unreadable instant", () => {
+    expect(on("2026-12-24", { stageEnteredAt: "garbage" })).toEqual([]);
+  });
+
+  it("a re-run the same day produces the same dedupe key", () => {
+    const [a] = on("2026-12-24");
+    const [b] = on("2026-12-24");
+    expect(describeEvent(a).dedupeKey).toBe(describeEvent(b).dedupeKey);
   });
 });
 

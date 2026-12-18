@@ -11,11 +11,13 @@ import {
   trendCsvRows,
   type MonthlyReport,
 } from "@/lib/domain/reports";
+import { toCollectCsvRows, toCollectFileName } from "@/lib/domain/to-collect";
 import { downloadCsv } from "./download-file";
 
 /**
  * The report's downloads, all built in the browser from the figures already on
- * the page: the executive PDF and three CSVs (sales, collections, the trend).
+ * the page: the executive PDF and four CSVs (sales, collections, the trend, and
+ * still to collect — dated by the day, as it is live).
  */
 export function ReportDownloads({ report }: { report: MonthlyReport }) {
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -36,7 +38,11 @@ export function ReportDownloads({ report }: { report: MonthlyReport }) {
     }
   }
 
-  function csv(file: "sales" | "collections" | "trend") {
+  function csv(file: "sales" | "collections" | "trend" | "to-collect") {
+    if (file === "to-collect") {
+      downloadCsv(toCollectFileName(report.toCollect.asOf), toCollectCsvRows(report.toCollect));
+      return;
+    }
     const rows =
       file === "sales"
         ? salesCsvRows(report.sales)
@@ -65,9 +71,18 @@ export function ReportDownloads({ report }: { report: MonthlyReport }) {
         <FileSpreadsheet className="mr-1.5 h-4 w-4" />
         Collections (CSV)
       </Button>
+      {/* The longer labels take a row each on a phone (360 px fits one). */}
       <Button variant="outline" className={`${button} col-span-2`} onClick={() => csv("trend")}>
         <FileSpreadsheet className="mr-1.5 h-4 w-4" />
         12-month trend (CSV)
+      </Button>
+      <Button
+        variant="outline"
+        className={`${button} col-span-2`}
+        onClick={() => csv("to-collect")}
+      >
+        <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+        Still to collect (CSV)
       </Button>
     </div>
   );

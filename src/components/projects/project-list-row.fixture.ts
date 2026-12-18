@@ -1,3 +1,4 @@
+import { BOARD_COLUMNS, type ProjectBoardRow } from "@/lib/domain/project-list";
 import type { ProjectListRow } from "@/lib/types";
 
 /** The seeded coordinators' ids (supabase/seed.sql). */
@@ -86,6 +87,14 @@ export function sharedSale(overrides: Partial<ProjectListRow> = {}): ProjectList
     coordinator_name: "Rahul Menon, Priya Suresh",
     ...overrides,
   });
+}
+
+/**
+ * A row as the board has it: only BOARD_COLUMNS, as projectsRepository.board()
+ * selects them — so a card or filter reading any other column sees nothing.
+ */
+export function toBoardRow(row: ProjectListRow): ProjectBoardRow {
+  return Object.fromEntries(BOARD_COLUMNS.map((column) => [column, row[column]])) as ProjectBoardRow;
 }
 
 /** One incentive, set and not yet paid (the viewer's own, or the sale's only one). */

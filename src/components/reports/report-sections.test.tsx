@@ -167,8 +167,10 @@ describe("SnapshotSection", () => {
       "/projects?view=list&status=payment_pending",
     );
     expect(link(/commissioned · balance due/i)).toHaveTextContent(
-      `${formatCurrency(45000)} still to collect`,
+      `${formatCurrency(45000)} due on commissioned plants`,
     );
+    // "Still to collect" is the bigger figure above: one phrase, one number.
+    expect(link(/commissioned · balance due/i)).not.toHaveTextContent(/still to collect/i);
     expect(link(/incentives pending/i)).toHaveTextContent(formatCurrency(7000));
     expect(link(/open service tickets/i)).toHaveAttribute("href", "/tickets");
   });

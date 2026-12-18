@@ -19,7 +19,7 @@ import {
   StageDaysCell,
   StageDaysSuffix,
 } from "@/components/projects/stage-days";
-import { PROJECT_STAGES } from "@/lib/constants";
+import { PROJECT_STAGES, currentStageOf } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import { FINANCING, statusOptions } from "@/lib/domain/status";
 import { amount } from "@/lib/domain/payment";
@@ -32,18 +32,22 @@ import {
   FEASIBILITY_FILTER_LABELS,
   INCENTIVE_FILTERS,
   INCENTIVE_FILTER_LABELS,
+  PROJECT_PAYMENT_FILTERS,
+  PROJECT_PAYMENT_FILTER_LABELS,
   PROJECT_STATUS_FILTERS,
   PROJECT_STATUS_FILTER_LABELS,
   isDocumentsFilter,
   isFeasibilityFilter,
   isIncentiveFilter,
   isPlanFilter,
+  isProjectPaymentFilter,
   isProjectStatusFilter,
   listRowFeasibility,
   listRowProgress,
   matchesCoordinator,
   matchesDocumentsFilter,
   matchesFeasibilityFilter,
+  matchesProjectPayment,
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
 } from "@/lib/domain/project-list";
@@ -299,7 +303,7 @@ export function ProjectsTable({
         { value: "all", label: "All stages" },
         ...PROJECT_STAGES.map((s) => ({ value: s.value, label: s.label })),
       ],
-      predicate: (p, v) => p.current_stage === v,
+      predicate: (p, v) => currentStageOf(p.current_stage) === v,
     },
     {
       id: "plan",
@@ -331,6 +335,21 @@ export function ProjectsTable({
         ...DOCUMENTS_FILTERS.map((f) => ({ value: f, label: DOCUMENTS_FILTER_LABELS[f] })),
       ],
       predicate: (p, v) => !isDocumentsFilter(v) || matchesDocumentsFilter(p, v),
+    },
+    {
+      // The contract balance at any stage (the report's "Still to collect"
+      // tiles link here); "Commissioned · payment pending" is the status one.
+      id: "payment",
+      placeholder: "Payment",
+      widthClass: "sm:w-48",
+      options: [
+        { value: "all", label: "Any payment state" },
+        ...PROJECT_PAYMENT_FILTERS.map((f) => ({
+          value: f,
+          label: PROJECT_PAYMENT_FILTER_LABELS[f],
+        })),
+      ],
+      predicate: (p, v) => !isProjectPaymentFilter(v) || matchesProjectPayment(p, v),
     },
     {
       id: "financing",

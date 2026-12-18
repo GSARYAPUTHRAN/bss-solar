@@ -270,6 +270,50 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     by 30 and 31:** 30 and 31 redefine `guard_service_ticket()` and `service_tickets_list`
     after 29, so 29 run on its own would put back its older ticket guard. 30 and 31 are
     each idempotent on their own.
+32. `20261219120000_ledger_request_ids.sql` — **one ledger row per submitted money form.**
+    Adds a nullable `request_id` to `payments` and `coordinator_incentive_payments`, unique
+    when set (partial unique indexes); the office may set it when it records an instalment
+    (column grant), never change it. The new build sends one per opening of the payment,
+    write-off and instalment dialogs, and answers a form sent again (a double tap, a retry
+    after a lost response) with the row its first send recorded. Every existing row keeps
+    NULL; the previous build, imports and backfills send none and record as before.
+33. `20261219120100_dashboard_metrics_single_pass.sql` — `dashboard_metrics()` reads
+    `projects_list` once instead of five times. Same signature, columns, grants and
+    figures (an integration test compares it with the old body as every kind of user).
+34. `20261220120000_meter_installation_stage.sql` — adds the `meter_installation` value to
+    `project_stage` (its own file: a new enum value cannot be used in the transaction that
+    adds it). No value is renamed or dropped: `site_feasibility_survey`,
+    `kseb_feasibility_clearance` and `kseb_inspection_meter` stay, the last one now being
+    the **KSEB Inspection** step.
+35. `20261220120100_milestone_dates_and_steps.sql` — **milestone dates, the meter step and
+    the survey on the work order.**
+    - Nullable `project_milestones.completed_on` (the day a step was really done),
+      `updated_at` and `updated_by`, stamped by a trigger from the signed-in user (a forged
+      value is put back; a day in the future is refused); nullable `work_orders.site_survey_on`
+      (solar only, never in the future).
+    - **Data**: the survey day moves to the work order; the survey and clearance rows are
+      deleted (triggers off, so nothing floods `deleted_records`); each project that stood
+      at one of them moves to the next open step, keeping `stage_entered_at`; the combined
+      inspection+meter step is split in two; `sort_order` is renumbered 1–8 (a custom plan's
+      single step 8); `completed_on` is backfilled from the IST date of `completed_at`.
+      Idempotent: a second run changes nothing.
+    - `set_meter_installation(project, status, completed_on)` — the one write a coordinator
+      has on milestones: only a coordinator of that sale (or the office), only a live solar
+      project, a day not in the future and not before WCR.
+    - `guard_work_order_update()`: a solar work order is approved only with **both** its
+      site survey date and its KSEB feasibility date; a coordinator sets either while the
+      order is pending, only the office after. `create_project_on_approval()` no longer
+      completes steps; `seed_project_milestones()` seeds eight steps; `import_projects()`
+      reads `site_survey_on` and maps the removed stages to portal registration.
+
+    **Safe to apply on live data:** both are one transaction each, wait at most 10 seconds
+    for their locks, and add only nullable columns and one enum value. Run 34 before 35.
+    **Pending solar work orders without both dates can no longer be approved** (by the
+    previous build either: the database refuses, with a message): record the dates first.
+
+    **Safe to apply on live data:** each of steps 32–33 is one transaction, idempotent, and
+    waits at most 10 seconds for its table locks (32 adds a column and builds two small
+    indexes; 33 is CREATE OR REPLACE with the same return type).
 
 Steps 17–20 are **expand-only**: the currently-deployed build keeps working against them
 (see *Behaviour changes* below). A later release removes what they deprecate — the
@@ -280,7 +324,8 @@ that gap short too.
 Steps 25–27 are expand-only too; the one thing the previous build can no longer do is
 commission a solar plant without its brands (see *Behaviour changes* below). A later
 release drops the deprecated `feasibility_periods()` and `feasibility_renewal_fee()`.
-Step 28 is expand-only as well, and so are steps 29–31 (see *Behaviour changes* below).
+Step 28 is expand-only as well, and so are steps 29–31 (see *Behaviour changes* below)
+and 32–33 and 34–35 (see *Behaviour changes* below).
 
 Or, if the project is linked to the CLI, run `npx supabase db push` (the CLI applies
 each file in its own transaction, so the enum rule takes care of itself).
@@ -289,6 +334,14 @@ each file in its own transaction, so the enum rule takes care of itself).
 
 The schema is applied *before* the new code deploys, so for a while the currently-deployed
 build runs against it:
+
+- Migrations 34–35 (the eight steps and the meter): in the gap the previous build keeps
+  running. A project that has reached **Meter Installation** appears in **no lane of its
+  board** (the old board does not know that stage; the list and the project page still show
+  it); a step's progress reads "x of 8"; its milestone saves are dated and stamped by the
+  database; the old import still works (it maps the removed stages to portal registration).
+  **Approving a solar work order that lacks the survey date or the KSEB feasibility date is
+  refused** by the database with its message, from either build. Nothing crashes.
 
 - Migration 7 makes **DELETE SuperAdmin-only** on `work_orders`, `projects` and
   `profiles`. In the gap an admin using the currently-deployed build can still press
@@ -380,6 +433,17 @@ build runs against it:
   - **after a rollback** a person with several roles sees the old build as the role they
     last switched to (the role worked in is all it reads). Plants and their tickets stay
     in the database, but the old build cannot record or edit a plant.
+- Migrations 32–33 are expand-only. Until the new build is live, the old one sends no
+  request id, so its payment, write-off and instalment dialogs record exactly as before —
+  including a second row on a double tap or a retry after a lost answer, as they always
+  could (the new build's dialogs cannot). Its dashboard reads the new `dashboard_metrics()`
+  and shows the same figures. Nothing to tell the office; after a rollback the ledger keeps
+  every request id (unused by the old build).
+
+  Code-only changes in the same release, live once the build is: the work-orders list's
+  *Balance outstanding* filter leaves out rejected sales; the projects list gains a
+  *Payment* filter (coordinators see it on their own projects); the monthly report gains
+  *Still to collect* (office only, like the rest of Reports).
 - **Rolling back** the build after it has gone live keeps every sale, payment and
   incentive row, but it is not entirely hands-off: the old build sees the first coordinator
   as the owner, a shared sale stays visible to its partners, and cancelled projects show no
@@ -402,6 +466,29 @@ build runs against it:
   project page: remove its payments, then save the agreed amount empty).
 
 Keep the gap short by merging `master → production` once CI is green.
+
+#### Sign-in checks from the speed release
+
+No setting changes, but know what the build does with every request:
+
+- **The proxy still asks Supabase Auth on every request** (`getUser()` in
+  `src/lib/supabase/middleware.ts`): pages, navigations, prefetches and server actions. A
+  signed-out (on any device), revoked or deleted session is refused on the next request,
+  exactly as before. Its matcher now also covers app paths that merely *end* in an image
+  extension (`/projects/x.png`); only top-level files and `public/brand` + `public/icons`
+  images skip it.
+- **Behind the proxy, pages and actions no longer ask Auth a second time.** They verify the
+  session's token locally (`getClaims()`) and still read the role from `profiles` on every
+  request, never from the token. That local check needs the project's **asymmetric JWT
+  signing key** (ES256; Supabase → Project Settings → JWT Keys). With the legacy shared
+  secret, or if the keys cannot be fetched, it falls back to asking Auth — as safe as
+  before, only not faster.
+- Adding, editing and deleting team members (the service-role actions) still ask Auth
+  themselves.
+- An account with no staff profile now stays on the sign-in page with *"This account is not
+  set up for the console. Contact the office."* instead of bouncing.
+- **After deploying:** Supabase → Logs → Auth should show roughly half the `/auth/v1/user`
+  calls per page view (one per request, from the proxy).
 
 #### Before merging the shared-coordinators release
 

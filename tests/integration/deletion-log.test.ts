@@ -84,7 +84,7 @@ async function logged(recordIds: readonly string[]): Promise<LogRow[]> {
 
 const tablesOf = (rows: LogRow[]) => rows.map((r) => r.table_name).sort();
 
-/** The ids of a project's milestones (the 9 KSEB stages it was seeded with). */
+/** The ids of a project's milestones (the 8 KSEB stages it was seeded with). */
 async function milestoneIds(projectId: string): Promise<string[]> {
   return must(
     await svc.from("project_milestones").select("id").eq("project_id", projectId),
@@ -170,7 +170,7 @@ describe("a signed-in delete", () => {
         "work_orders",
       ].sort(),
     );
-    expect(milestones).toHaveLength(9);
+    expect(milestones).toHaveLength(8);
     // One event: the same transaction, the same actor.
     expect(new Set(rows.map((r) => r.tx)).size).toBe(1);
     for (const row of rows) {
@@ -191,11 +191,14 @@ describe("a signed-in delete", () => {
       coordinator_id: RAHUL,
       amount: 6000,
     });
-    // Both members, Priya included although she had no incentive amount.
+    // Both members, Priya included although she had no incentive amount. In
+    // their order on the sale: the cascade deletes them in whatever order the
+    // planner reads the table (a heap scan once the table has statistics).
     expect(
       rows
         .filter((r) => r.table_name === "work_order_coordinators")
-        .map((r) => [r.record_id, r.snapshot.sort_order]),
+        .map((r) => [r.record_id, r.snapshot.sort_order])
+        .sort((a, b) => Number(a[1]) - Number(b[1])),
     ).toEqual([
       [rahulIncentive, 1],
       [priyaIncentive, 2],
@@ -229,7 +232,7 @@ describe("a signed-in delete", () => {
           completed_at: "2025-03-04T05:30:00+00:00",
         })
         .eq("project_id", sale.projectId)
-        .eq("stage", "site_feasibility_survey")
+        .eq("stage", "kseb_portal_registration")
         .select("id"),
       "survey done",
     )[0].id;
@@ -257,14 +260,16 @@ describe("a signed-in delete", () => {
     expect(tickets).toEqual([{ project_id: null }, { project_id: null }]);
     expect(rows.find((r) => r.record_id === survey)?.snapshot).toMatchObject({
       project_id: sale.projectId,
-      stage: "site_feasibility_survey",
+      stage: "kseb_portal_registration",
       status: "completed",
       notes: "Roof measured",
     });
+    // In their order on the sale, whatever order the cascade deleted them in.
     expect(
       rows
         .filter((r) => r.table_name === "work_order_coordinators")
-        .map((r) => [r.snapshot.coordinator_id, r.snapshot.sort_order]),
+        .map((r) => [r.snapshot.coordinator_id, r.snapshot.sort_order])
+        .sort((a, b) => Number(a[1]) - Number(b[1])),
     ).toEqual([
       [RAHUL, 1],
       [PRIYA, 2],
@@ -728,7 +733,7 @@ describe("the restore recipe in DEPLOY.md", () => {
           completed_at: "2025-03-04T05:30:00+00:00",
         })
         .eq("project_id", sale.projectId)
-        .eq("stage", "site_feasibility_survey")
+        .eq("stage", "kseb_portal_registration")
         .select("id"),
       "survey done",
     );
