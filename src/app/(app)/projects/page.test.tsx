@@ -56,6 +56,7 @@ vi.mock("@/components/projects-table", () => ({
   },
 }));
 
+import { resolveServerTree } from "@/lib/testing/server-tree";
 import ProjectsPage from "./page";
 
 const SUMMARY = { projects: 3, pendingProjects: 2, total: 20000, paid: 5000, pending: 15000 };
@@ -65,7 +66,7 @@ function signInAs(role: UserRole, id = RAHUL) {
 }
 
 async function renderPage(search: Record<string, string> = {}) {
-  render(await ProjectsPage({ searchParams: Promise.resolve(search) }));
+  render(await resolveServerTree(await ProjectsPage({ searchParams: Promise.resolve(search) })));
 }
 
 beforeEach(() => {
@@ -226,5 +227,15 @@ describe("ProjectsPage — the office's service-only plants", () => {
     await renderPage();
     expect(screen.queryByRole("link", { name: "Service-only plants" })).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Projects section" })).not.toBeInTheDocument();
+  });
+});
+
+describe("ProjectsPage — the incentive totals stream in on their own", () => {
+  it("does not hold the board for them", async () => {
+    signInAs("admin");
+    incentiveSummary.mockReturnValue(new Promise(() => {}));
+    // The page itself is ready without the totals; they have their own Suspense.
+    await expect(ProjectsPage({ searchParams: Promise.resolve({}) })).resolves.toBeTruthy();
+    expect(board).toHaveBeenCalled();
   });
 });

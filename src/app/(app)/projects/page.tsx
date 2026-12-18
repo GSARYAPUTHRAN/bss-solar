@@ -1,7 +1,10 @@
+import { Suspense } from "react";
 import { requireWorkOrderRole } from "@/lib/auth";
 import { profilesRepository, projectsRepository } from "@/server/data";
 import { parsePageParams } from "@/lib/pagination";
 import { Page, PageHeader } from "@/components/layout";
+import { SectionError } from "@/components/layout/section-error";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectsBoard } from "@/components/projects-board";
 import { ProjectsTable } from "@/components/projects-table";
 import { ProjectsTabs } from "@/components/projects-tabs";
@@ -12,6 +15,7 @@ import {
 } from "@/components/projects/incentive-summary";
 import { PROJECT_LIST_FILTER_KEYS } from "@/lib/domain/project-list";
 import { isOfficeRole } from "@/lib/domain/role";
+import type { Profile } from "@/lib/types";
 
 export const metadata = { title: "Project Tracker" };
 
@@ -40,17 +44,21 @@ export default async function ProjectsPage({
       : null
     : profile.id;
 
+  // The totals stream in on their own: the board or list does not wait for
+  // them (nor they for it).
+  const incentives = projectsRepository.incentiveSummary(incentiveScope);
+
   // Only the active tab's data is fetched: switching tabs is a navigation
   // (`?view=`), which renders the page again for the other one. The office's
   // board is every sale (two pages of rows, asked for together); a
   // coordinator's, their own sales, fits one.
-  const [board, listPage, coordinators, incentives] = await Promise.all([
+  const coordinatorsRead = isOffice ? profilesRepository.coordinators() : Promise.resolve([]);
+  const [board, listPage, coordinators] = await Promise.all([
     view === "board"
       ? projectsRepository.board({ pagesAtOnce: isOffice ? 2 : 1 })
       : Promise.resolve(null),
     view === "list" ? projectsRepository.page(params) : Promise.resolve(null),
-    isOffice ? profilesRepository.coordinators() : Promise.resolve([]),
-    projectsRepository.incentiveSummary(incentiveScope),
+    coordinatorsRead,
   ]);
 
   return (
@@ -63,16 +71,16 @@ export default async function ProjectsPage({
       {/* The office also services plants BSS did not install. */}
       {isOffice && <ProjectsSectionNav current="projects" />}
 
-      {incentives &&
-        (isOffice ? (
-          <OfficeIncentiveSummary
-            summary={incentives}
+      <SectionError what="The incentive totals">
+        <Suspense fallback={<IncentiveSummarySkeleton />}>
+          <IncentiveTotals
+            reading={incentives}
+            isOffice={isOffice}
             coordinatorId={incentiveScope}
             coordinatorName={coordinators.find((c) => c.id === incentiveScope)?.full_name}
           />
-        ) : (
-          <CoordinatorIncentiveSummary summary={incentives} />
-        ))}
+        </Suspense>
+      </SectionError>
 
       <ProjectsTabs
         view={view}
@@ -105,5 +113,42 @@ export default async function ProjectsPage({
         }
       />
     </Page>
+  );
+}
+
+async function IncentiveTotals({
+  reading,
+  isOffice,
+  coordinatorId,
+  coordinatorName,
+}: {
+  reading: ReturnType<typeof projectsRepository.incentiveSummary>;
+  isOffice: boolean;
+  coordinatorId: Profile["id"] | null;
+  coordinatorName?: string;
+}) {
+  const incentives = await reading;
+  // Null when the totals could not be read: they are left out, as before.
+  if (!incentives) return null;
+  return isOffice ? (
+    <OfficeIncentiveSummary
+      summary={incentives}
+      coordinatorId={coordinatorId}
+      coordinatorName={coordinatorName}
+    />
+  ) : (
+    <CoordinatorIncentiveSummary summary={incentives} />
+  );
+}
+
+/** The three totals in outline while they are added up. */
+function IncentiveSummarySkeleton() {
+  return (
+    <div role="status" aria-busy="true" className="grid grid-cols-3 gap-2 sm:gap-3">
+      <span className="sr-only">Loading the incentive totals…</span>
+      {[0, 1, 2].map((i) => (
+        <Skeleton key={i} aria-hidden className="h-[74px] rounded-lg" />
+      ))}
+    </div>
   );
 }
