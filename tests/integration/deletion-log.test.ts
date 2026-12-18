@@ -191,11 +191,14 @@ describe("a signed-in delete", () => {
       coordinator_id: RAHUL,
       amount: 6000,
     });
-    // Both members, Priya included although she had no incentive amount.
+    // Both members, Priya included although she had no incentive amount. In
+    // their order on the sale: the cascade deletes them in whatever order the
+    // planner reads the table (a heap scan once the table has statistics).
     expect(
       rows
         .filter((r) => r.table_name === "work_order_coordinators")
-        .map((r) => [r.record_id, r.snapshot.sort_order]),
+        .map((r) => [r.record_id, r.snapshot.sort_order])
+        .sort((a, b) => Number(a[1]) - Number(b[1])),
     ).toEqual([
       [rahulIncentive, 1],
       [priyaIncentive, 2],
@@ -261,10 +264,12 @@ describe("a signed-in delete", () => {
       status: "completed",
       notes: "Roof measured",
     });
+    // In their order on the sale, whatever order the cascade deleted them in.
     expect(
       rows
         .filter((r) => r.table_name === "work_order_coordinators")
-        .map((r) => [r.snapshot.coordinator_id, r.snapshot.sort_order]),
+        .map((r) => [r.snapshot.coordinator_id, r.snapshot.sort_order])
+        .sort((a, b) => Number(a[1]) - Number(b[1])),
     ).toEqual([
       [RAHUL, 1],
       [PRIYA, 2],
