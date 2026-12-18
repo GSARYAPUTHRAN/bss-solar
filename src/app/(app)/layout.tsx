@@ -14,9 +14,14 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const profile = await requireProfile();
+  // Neither read needs the other: the count is scoped to the caller by RLS,
+  // and it never rejects (a failure reads as 0), so a guard redirect leaves
+  // nothing dangling.
+  const [profile, unreadCount] = await Promise.all([
+    requireProfile(),
+    notificationsRepository.unreadCount(),
+  ]);
   const items = navForRole(profile.role);
-  const unreadCount = await notificationsRepository.unreadCount();
   // Only advertise push when the server can actually send it (both VAPID keys).
   const pushPublicKey = pushConfig()?.publicKey ?? null;
 
