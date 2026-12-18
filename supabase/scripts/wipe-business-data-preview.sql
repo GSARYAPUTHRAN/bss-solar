@@ -12,7 +12,7 @@ with params as (
     -- ▶ KEEP IN STEP with the two lists at the top of wipe-business-data.sql.
     array[
       'notification_dedupe', 'notifications', 'coordinator_incentive_payments',
-      'coordinator_incentives', 'work_order_coordinators', 'payments',
+      'coordinator_incentives', 'work_order_coordinators', 'payments', 'collection_followups',
       'service_tickets', 'service_plants', 'project_milestones', 'projects',
       'work_orders', 'deleted_records'
     ]::text[] as business_tables,

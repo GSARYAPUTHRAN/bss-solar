@@ -1,6 +1,7 @@
 -- ============================================================================
 -- BSS Solar — WIPE: delete ALL business data and KEEP every account.
--- Work orders, projects and milestones, payments, service tickets, the
+-- Work orders, projects and milestones, payments, collection follow-ups,
+-- service tickets, the
 -- service-only plants, who shares each sale, the coordinators' incentives (and
 -- their instalments), every notification and the deletion log
 -- (deleted_records: it holds snapshots of business rows) go; the accounts
@@ -26,7 +27,7 @@ declare
   -- The deletion log goes last, after every delete that could add to it.
   business_tables constant text[] := array[
     'notification_dedupe', 'notifications', 'coordinator_incentive_payments',
-    'coordinator_incentives', 'work_order_coordinators', 'payments',
+    'coordinator_incentives', 'work_order_coordinators', 'payments', 'collection_followups',
     'service_tickets', 'service_plants', 'project_milestones', 'projects',
     'work_orders', 'deleted_records'
   ];
