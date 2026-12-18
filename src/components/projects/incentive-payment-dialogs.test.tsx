@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const actions = vi.hoisted(() => ({
@@ -142,6 +142,33 @@ describe("InstalmentDialog — record", () => {
     );
     expect(first).toMatch(/^[0-9a-f-]{36}$/);
     expect(second).toBe(first);
+  });
+
+  it("cannot be closed or sent twice while it saves", async () => {
+    const user = userEvent.setup();
+    let answer!: (result: unknown) => void;
+    actions.recordIncentivePayment.mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    renderRecord();
+
+    await user.click(screen.getByRole("button", { name: "Record payment for Ravi Kumar" }));
+    const dialog = await screen.findByRole("dialog", { name: /record payment/i });
+    await user.type(within(dialog).getByLabelText(/amount/i), "1500");
+    await user.click(within(dialog).getByRole("button", { name: /^record payment$/i }));
+    await waitFor(() => expect(actions.recordIncentivePayment).toHaveBeenCalledTimes(1));
+
+    fireEvent.submit(within(dialog).getByLabelText(/amount/i).closest("form")!);
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(within(dialog).getByRole("button", { name: "Close" })).toBeDisabled();
+    expect(screen.getByRole("dialog", { name: /record payment/i })).toBeInTheDocument();
+
+    await act(async () =>
+      answer({ ok: true, data: { message: "₹1,500.00 recorded for Ravi Kumar." } }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(actions.recordIncentivePayment).toHaveBeenCalledTimes(1);
   });
 
   it("cannot be opened on an incentive with nothing left to pay", () => {

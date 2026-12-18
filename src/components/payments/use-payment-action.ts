@@ -1,9 +1,10 @@
 "use client";
 
-import { startTransition, useActionState, type FormEvent } from "react";
+import { startTransition, useActionState, useRef, type FormEvent } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { toast } from "sonner";
 import type { PaymentFormState } from "@/app/(app)/payments/actions";
+import { useHoldDialog } from "@/components/ui/dialog";
 import { SERVER_UNREACHABLE_MESSAGE } from "@/lib/constants";
 import { fail } from "@/lib/result";
 
@@ -21,6 +22,9 @@ export function usePaymentAction(
   run: (prev: PaymentFormState, formData: FormData) => Promise<PaymentFormState>,
   onSaved: () => void,
 ) {
+  // One send at a time: a second Enter or tap before the first is answered
+  // is dropped here, not queued behind it.
+  const sending = useRef(false);
   const [state, dispatch, pending] = useActionState(
     async (prev: PaymentFormState, formData: FormData): Promise<PaymentFormState> => {
       let result: PaymentFormState;
@@ -32,6 +36,8 @@ export function usePaymentAction(
         // the dialog stays open with what was typed.
         unstable_rethrow(error);
         return fail(SERVER_UNREACHABLE_MESSAGE);
+      } finally {
+        sending.current = false;
       }
       if (result?.ok) {
         toast.success(result.data.message);
@@ -42,8 +48,13 @@ export function usePaymentAction(
     null,
   );
 
+  // While it saves, the dialog around the form stays open.
+  useHoldDialog(pending);
+
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sending.current) return;
+    sending.current = true;
     const formData = new FormData(event.currentTarget);
     startTransition(() => dispatch(formData));
   }
