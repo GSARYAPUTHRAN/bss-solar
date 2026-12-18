@@ -6,10 +6,12 @@ import {
   loadFeasibilityClocks,
   runFeasibilityAlerts,
 } from "@/server/cron/feasibility";
+import { loadMeterWaiting, runMeterReminders } from "@/server/cron/meter";
 
 /**
  * Daily scheduled job (vercel.json: 02:30 UTC = 08:00 IST). Today it sends the
- * KSEB feasibility alerts; add further daily jobs here. Public in the proxy
+ * KSEB feasibility alerts and the Meter Installation reminders; add further
+ * daily jobs here. Public in the proxy
  * (no session cookie on a cron call) — the bearer secret is the only gate.
  */
 export const dynamic = "force-dynamic";
@@ -23,13 +25,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: gate.error }, { status: gate.status, headers: NO_STORE });
   }
 
+  const today = todayISO();
+  let deliver: ReturnType<typeof cronDeliverer>;
   try {
-    const feasibility = await runFeasibilityAlerts({
-      today: todayISO(),
-      loadSales: loadFeasibilityClocks,
-      deliver: cronDeliverer(),
-    });
-    return NextResponse.json({ ok: true, feasibility }, { headers: NO_STORE });
+    deliver = cronDeliverer();
   } catch (error) {
     console.error("[cron/daily] failed:", error);
     return NextResponse.json(
@@ -37,4 +36,29 @@ export async function GET(request: NextRequest) {
       { status: 500, headers: NO_STORE },
     );
   }
+  // A failure of one job must not cost the other its run; either failing is a 500.
+  const attempt = async <T,>(name: string, job: () => Promise<T>) => {
+    try {
+      return { ok: true as const, report: await job() };
+    } catch (error) {
+      console.error(`[cron/daily] ${name} failed:`, error);
+      return { ok: false as const, error: `The ${name} failed. See the server logs.` };
+    }
+  };
+  const feasibility = await attempt("feasibility alerts", () =>
+    runFeasibilityAlerts({ today, loadSales: loadFeasibilityClocks, deliver }),
+  );
+  const meter = await attempt("meter reminders", () =>
+    runMeterReminders({ today, loadWaiting: loadMeterWaiting, deliver }),
+  );
+  if (!feasibility.ok || !meter.ok) {
+    return NextResponse.json(
+      { ok: false, error: "The daily job failed. See the server logs." },
+      { status: 500, headers: NO_STORE },
+    );
+  }
+  return NextResponse.json(
+    { ok: true, feasibility: feasibility.report, meter: meter.report },
+    { headers: NO_STORE },
+  );
 }
