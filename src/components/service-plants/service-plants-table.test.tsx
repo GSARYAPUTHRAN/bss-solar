@@ -15,7 +15,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/projects/service-plants",
   useSearchParams: () => new URLSearchParams(search.current),
 }));
-vi.mock("@/lib/loading/loading-context", () => ({ useLoading: () => ({ trackStart: vi.fn() }) }));
 
 beforeAll(() => {
   Element.prototype.hasPointerCapture = () => false;
@@ -82,7 +81,7 @@ describe("ServicePlantsTable", () => {
     const user = userEvent.setup();
     render(<ServicePlantsTable plants={[plant()]} server={SERVER} />);
     await user.click(screen.getByText("Babu Raj"));
-    expect(push).toHaveBeenCalledWith("/projects/service-plants/sp1", undefined);
+    expect(push).toHaveBeenCalledWith("/projects/service-plants/sp1");
   });
 
   it("filters to plants with an open ticket, or with none yet", async () => {

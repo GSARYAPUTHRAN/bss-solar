@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { useLoadingRouter } from "@/lib/loading/use-loading-router";
+import { useRouter } from "next/navigation";
 import { ArrowRight, ArrowUpDown, Search } from "lucide-react";
 import {
   Table,
@@ -70,7 +70,7 @@ export function DataTable<T>({
   onRowClick,
   toolbarEnd,
 }: DataTableProps<T>) {
-  const router = useLoadingRouter();
+  const router = useRouter();
   const visibleColumns = columns.filter((c) => !c.hidden);
   const visibleFilters = (filters ?? []).filter((f) => !f.hidden);
 

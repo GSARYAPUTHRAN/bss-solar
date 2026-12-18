@@ -3,8 +3,7 @@
 import { Suspense, type ReactNode } from "react";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
-import { LoadingProvider } from "@/lib/loading/loading-context";
-import { GlobalLoader } from "@/components/global-loader";
+import { NavigationProgress } from "@/components/navigation-progress";
 import { FlashToast } from "@/components/flash-toast";
 import { ThemeProvider } from "@/components/theme-provider";
 
@@ -16,14 +15,13 @@ export function Providers({ children }: { children: ReactNode }) {
       enableSystem
       disableTransitionOnChange
     >
+      {children}
+      <NavigationProgress />
+      {/* These read the address (useSearchParams): they wait for it on their own, not the page. */}
       <Suspense fallback={null}>
-        <LoadingProvider>
-          {children}
-          <GlobalLoader />
-          <FlashToast />
-          <Analytics />
-          <SpeedInsights />
-        </LoadingProvider>
+        <FlashToast />
+        <Analytics />
+        <SpeedInsights />
       </Suspense>
     </ThemeProvider>
   );

@@ -21,7 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DataPagination } from "@/components/data-pagination";
-import { useLoadingRouter } from "@/lib/loading/use-loading-router";
+import { navigateInPlace } from "@/lib/loading/navigation-events";
 import { cn } from "@/lib/utils";
 import type { ColumnDef, FilterDef, SearchDef } from "./types";
 
@@ -59,7 +59,6 @@ export function ServerDataTable<T>({
   defaultSort,
 }: ServerDataTableProps<T>) {
   const router = useRouter();
-  const navRouter = useLoadingRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
   const [isPending, startTransition] = useTransition();
@@ -80,8 +79,11 @@ export function ServerDataTable<T>({
       }
       if (resetPage && !("page" in changes)) params.delete("page");
       const qs = params.toString();
+      // In place: the rows stay, dimmed, under this table's own spinner.
       startTransition(() =>
-        router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false }),
+        navigateInPlace(() =>
+          router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false }),
+        ),
       );
     },
     [sp, pathname, router],
@@ -222,7 +224,7 @@ export function ServerDataTable<T>({
                     clickable
                       ? () => {
                           const href = getRowHref?.(row);
-                          if (href) navRouter.push(href);
+                          if (href) router.push(href);
                         }
                       : undefined
                   }

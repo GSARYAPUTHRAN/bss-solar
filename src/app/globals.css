@@ -11,6 +11,16 @@
   }
 }
 
+/* The navigation bar fades in only after a short delay (a quick page never flashes it). */
+@keyframes bss-progress-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {

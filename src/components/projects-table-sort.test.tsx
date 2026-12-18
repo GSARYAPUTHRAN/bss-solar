@@ -12,7 +12,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/projects",
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/lib/loading/loading-context", () => ({ useLoading: () => ({ trackStart: vi.fn() }) }));
 
 const PROJECT = projectListRow();
 

@@ -26,8 +26,6 @@ vi.mock("next/navigation", async (importOriginal) => ({
 const offline = () => new TypeError("Failed to fetch");
 const UNREACHABLE = "Couldn't reach the server — check your connection and try again.";
 
-const trackStart = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/loading/loading-context", () => ({ useLoading: () => ({ trackStart }) }));
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
@@ -179,7 +177,6 @@ describe("NotificationBell", () => {
 
     expect(actions.markNotificationsRead).toHaveBeenCalledWith(["p1"]);
     expect(router.push).toHaveBeenCalledWith("/projects/p1");
-    expect(trackStart).toHaveBeenCalled();
     expect(
       await screen.findByRole("button", { name: "Notifications, 2 unread" }),
     ).toBeInTheDocument();

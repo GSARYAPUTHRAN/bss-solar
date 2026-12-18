@@ -19,7 +19,6 @@ import {
   engineerActions,
   type EngineerAction,
 } from "@/lib/domain/ticket-workflow";
-import { useLoading } from "@/lib/loading/loading-context";
 import { cn } from "@/lib/utils";
 import type { TicketStatus } from "@/lib/types";
 import { SERVER_UNREACHABLE_MESSAGE } from "@/lib/constants";
@@ -55,7 +54,6 @@ export function TicketStatusActions({
   const [pendingTo, setPendingTo] = useState<EngineerAction["to"] | null>(null);
   const [confirming, setConfirming] = useState<EngineerAction | null>(null);
   const [, startTransition] = useTransition();
-  const { trackPromise } = useLoading();
 
   const actions = engineerActions(status);
   if (actions.length === 0) return null;
@@ -68,7 +66,7 @@ export function TicketStatusActions({
     setPendingTo(action.to);
     startTransition(async () => {
       try {
-        const result = await trackPromise(setTicketStatus(ticketId, action.to));
+        const result = await setTicketStatus(ticketId, action.to);
         if (result.ok) toast.success(SUCCESS[action.to](label));
         else toast.error(result.error);
       } catch (error) {
