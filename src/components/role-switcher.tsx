@@ -32,7 +32,10 @@ const SHORT_LABELS: Record<UserRole, string> = {
  *
  * Picking a role posts the switch (`switchRole`) through a form that stays
  * mounted outside the menu, so closing the menu cannot cancel it; the server
- * then sends them to the new role's home with "Now working as …".
+ * then sends them to the new role's home with "Now working as …". Picking the
+ * role shown posts too: after a switch on another device this header can be
+ * stale (the layout does not re-render on a navigation), and the server
+ * switches back to it — or, when it is the role worked in, just re-renders.
  */
 export function RoleSwitcher({ role, roles }: { role: UserRole; roles: readonly UserRole[] }) {
   const form = useRef<HTMLFormElement>(null);
@@ -43,7 +46,7 @@ export function RoleSwitcher({ role, roles }: { role: UserRole; roles: readonly 
   const label = ROLE_LABELS[role];
 
   function choose(next: string) {
-    if (next === role || !form.current || !chosen.current) return;
+    if (!form.current || !chosen.current) return;
     chosen.current.value = next;
     form.current.requestSubmit();
   }

@@ -5,16 +5,39 @@ import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-const { requireTicketRole, engineerTicket, byId, siteHistory, knownBrands } = vi.hoisted(() => ({
+const {
+  requireTicketRole,
+  engineerTicket,
+  byId,
+  siteHistory,
+  switchRoleFor,
+  knownBrands,
+  redirect,
+  notFound,
+} = vi.hoisted(() => ({
   requireTicketRole: vi.fn(),
   engineerTicket: vi.fn(),
   byId: vi.fn(),
   siteHistory: vi.fn(),
+  switchRoleFor: vi.fn(),
   knownBrands: vi.fn(),
+  redirect: vi.fn((to: string) => {
+    throw new Error(`REDIRECT:${to}`);
+  }),
+  notFound: vi.fn(() => {
+    throw new Error("NOT_FOUND");
+  }),
 }));
 
 vi.mock("@/lib/auth", () => ({ requireTicketRole }));
-vi.mock("@/server/data", () => ({ ticketsRepository: { engineerTicket, byId, siteHistory } }));
+vi.mock("@/server/data", () => ({
+  ticketsRepository: { engineerTicket, byId, siteHistory, switchRoleFor },
+}));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  redirect,
+  notFound,
+}));
 vi.mock("@/server/service-plants", () => ({ knownBrands }));
 vi.mock("../actions", () => ({ deleteTicket: vi.fn(), recordSiteBrands: vi.fn() }));
 // Client pieces with tests of their own.
@@ -73,6 +96,8 @@ function job(status: TicketStatus): EngineerTicketRow {
     consumer_key: null,
     client_phone_digits: "9847011111",
     installer: "BSS",
+    site_completed: true,
+    consumer_digits: null,
   };
 }
 
@@ -344,5 +369,72 @@ describe("the service desk's ticket page", () => {
     );
     expect(fieldValue("Panel brand")).toHaveTextContent("Not recorded");
     expect(screen.queryByRole("button", { name: /not recorded/i })).toBeNull();
+  });
+});
+
+describe("a ticket link for another role the person holds", () => {
+  // Faisal holds coordinator and service engineer. Notifications reach him by
+  // every role he holds, so a ticket link may be for the role he is not in.
+  const FAISAL = {
+    id: "faisal-1",
+    full_name: "Faisal Hameed",
+    role: "coordinator",
+    roles: ["coordinator", "service_engineer"],
+  } as Profile;
+  const SWITCH_TO = (role: string) => `REDIRECT:/switch?to=${role}&next=%2Ftickets%2Ft1`;
+
+  async function open(profile: Profile) {
+    requireTicketRole.mockResolvedValue(profile);
+    return render(
+      await resolveServer(
+        await TicketDetailPage({
+          params: Promise.resolve({ id: "t1" }),
+          searchParams: Promise.resolve({}),
+        }),
+      ),
+    );
+  }
+
+  it("offers the engineer's role for his job opened while working as a coordinator", async () => {
+    byId.mockResolvedValue(null);
+    switchRoleFor.mockResolvedValue("service_engineer");
+    await expect(open(FAISAL)).rejects.toThrow(SWITCH_TO("service_engineer"));
+    expect(switchRoleFor).toHaveBeenCalledWith("t1");
+    expect(notFound).not.toHaveBeenCalled();
+  });
+
+  it("offers the coordinator's role for a client's ticket opened while out on a job", async () => {
+    engineerTicket.mockResolvedValue(null);
+    byId.mockResolvedValue(ticket("open"));
+    switchRoleFor.mockResolvedValue("coordinator");
+    await expect(open({ ...FAISAL, role: "service_engineer" } as Profile)).rejects.toThrow(
+      SWITCH_TO("coordinator"),
+    );
+  });
+
+  it("is not found when no other role he holds would show it", async () => {
+    byId.mockResolvedValue(null);
+    switchRoleFor.mockResolvedValue(null);
+    await expect(open(FAISAL)).rejects.toThrow("NOT_FOUND");
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("never offers the role worked in or one not held, whatever comes back", async () => {
+    byId.mockResolvedValue(null);
+    for (const role of ["coordinator", "supervisor"]) {
+      switchRoleFor.mockResolvedValue(role);
+      await expect(open(FAISAL)).rejects.toThrow("NOT_FOUND");
+    }
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing for someone who holds one role: their tickets are simply not found", async () => {
+    byId.mockResolvedValue(null);
+    await expect(
+      open({ ...FAISAL, roles: ["coordinator"] } as Profile),
+    ).rejects.toThrow("NOT_FOUND");
+    engineerTicket.mockResolvedValue(null);
+    await expect(open(ENGINEER)).rejects.toThrow("NOT_FOUND");
+    expect(switchRoleFor).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ArrowRightLeft, ClipboardList, ExternalLink, Pencil } from "lucide-react";
 import { requireTicketRole } from "@/lib/auth";
 import { ticketsRepository } from "@/server/data";
@@ -26,15 +26,17 @@ import { TicketAge } from "@/components/tickets/ticket-age";
 import { TicketStatusActions } from "@/components/tickets/ticket-status-actions";
 import {
   canManageTickets,
+  holdsRole,
   isOfficeRole,
   isServiceEngineerRole,
 } from "@/lib/domain/role";
+import { switchHref } from "@/lib/domain/role-switch";
 import { KNOWN_BRANDS } from "@/lib/domain/equipment";
 import { servicePlantPath } from "@/lib/domain/service-plant";
 import { isActiveTicket } from "@/lib/domain/ticket-workflow";
 import { formatDate, formatDateTime, nowEpochMs, todayISO } from "@/lib/format";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
-import type { ServiceTicket, SiteVisit, TicketSite } from "@/lib/types";
+import type { Profile, ServiceTicket, SiteVisit, TicketSite } from "@/lib/types";
 
 export default async function TicketDetailPage({
   params,
@@ -48,13 +50,31 @@ export default async function TicketDetailPage({
   const { error } = await searchParams;
 
   if (isServiceEngineerRole(profile.role)) {
-    return <EngineerTicketDetail id={id} error={error} />;
+    return <EngineerTicketDetail id={id} error={error} profile={profile} />;
   }
   if (canManageTickets(profile.role)) {
     const office = isOfficeRole(profile.role);
     return <ManagerTicketDetail id={id} error={error} canDelete={office} office={office} />;
   }
-  return <CoordinatorTicketDetail id={id} error={error} />;
+  return <CoordinatorTicketDetail id={id} error={error} profile={profile} />;
+}
+
+/**
+ * A ticket the role worked in cannot see. Every role of the person may see
+ * the page (TICKET_ROLES), so requireRole never offers a switch here — but a
+ * ticket link, from a notification sent to every role a person holds, may be
+ * for another of their roles: their engineer's job opened while working as a
+ * coordinator, a client's ticket opened out on a job. Then they are offered
+ * that switch (/switch, which comes back here); anything else is not found.
+ */
+async function ticketNotFound(profile: Pick<Profile, "role" | "roles">, id: string): Promise<never> {
+  if ((profile.roles?.length ?? 0) > 1) {
+    const role = await ticketsRepository.switchRoleFor(id);
+    if (role && role !== profile.role && holdsRole(profile.roles, role)) {
+      redirect(switchHref(role, `/tickets/${id}`));
+    }
+  }
+  notFound();
 }
 
 /** The ticket's live age, for the page header (every role). */
@@ -102,6 +122,7 @@ function siteFacts(site: TicketSite | null | undefined): SiteDetails {
     site_kind: site?.site_kind ?? null,
     installer: site?.installer ?? null,
     commissioned_on: site?.commissioned_on ?? null,
+    site_completed: site?.site_completed ?? null,
     plan_type: site?.plan_type ?? null,
   };
 }
@@ -114,14 +135,23 @@ function siteFacts(site: TicketSite | null | undefined): SiteDetails {
  * the ticket (the sheet and charges are read-only); a brand the site has no
  * record of they can add from the plant's labels.
  */
-async function EngineerTicketDetail({ id, error }: { id: string; error?: string }) {
+async function EngineerTicketDetail({
+  id,
+  error,
+  profile,
+}: {
+  id: string;
+  error?: string;
+  profile: Pick<Profile, "role" | "roles">;
+}) {
   const [job, ticket, visits] = await Promise.all([
     ticketsRepository.engineerTicket(id),
     ticketsRepository.byId(id),
     siteHistory(id),
   ]);
-  // Not assigned to them (or gone): indistinguishable from not found, by design.
-  if (!job || !ticket) notFound();
+  // Not assigned to them (or gone): indistinguishable from not found, by
+  // design — unless another role they hold would show it.
+  if (!job || !ticket) return ticketNotFound(profile, id);
 
   const today = todayISO();
 
@@ -192,7 +222,7 @@ async function EngineerTicketDetail({ id, error }: { id: string; error?: string 
       </div>
 
       {/* Other engineers' tickets cannot be opened: the visits are text. */}
-      <PreviousVisits visits={visits} linkable={false} />
+      <PreviousVisits visits={visits} linkable={false} hasSite={job.site_kind !== null} />
 
       <div className="space-y-2">
         <h2 className="text-lg font-semibold">Service sheet</h2>
@@ -304,7 +334,7 @@ async function ManagerTicketDetail({
 
         <ServiceSheetView ticket={ticket} />
 
-        <PreviousVisits visits={visits} linkable />
+        <PreviousVisits visits={visits} linkable hasSite={Boolean(client?.site_kind)} />
 
         {canDelete && (
           <div className="flex justify-end">
@@ -332,10 +362,19 @@ async function ManagerTicketDetail({
  * earlier visits. No charges, no PDF, nothing to change — the service desk
  * runs the ticket.
  */
-async function CoordinatorTicketDetail({ id, error }: { id: string; error?: string }) {
+async function CoordinatorTicketDetail({
+  id,
+  error,
+  profile,
+}: {
+  id: string;
+  error?: string;
+  profile: Pick<Profile, "role" | "roles">;
+}) {
   const [ticket, visits] = await Promise.all([ticketsRepository.byId(id), siteHistory(id)]);
-  // Not one of their clients' (or gone): indistinguishable from not found.
-  if (!ticket) notFound();
+  // Not one of their clients' (or gone): indistinguishable from not found —
+  // unless another role they hold would show it.
+  if (!ticket) return ticketNotFound(profile, id);
 
   const site = ticket.site;
 
@@ -380,7 +419,7 @@ async function CoordinatorTicketDetail({ id, error }: { id: string; error?: stri
           <SiteCard site={siteFacts(site)} today={todayISO()} />
         </div>
 
-        <PreviousVisits visits={visits} linkable />
+        <PreviousVisits visits={visits} linkable hasSite={Boolean(site?.site_kind)} />
 
         <p className="text-sm text-muted-foreground">
           The service desk assigns the engineer and keeps this ticket up to date. You are

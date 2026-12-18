@@ -55,6 +55,10 @@ export function safeReturnPath(value: unknown): string | null {
     return null;
   }
   if (url.origin !== "http://bss.invalid") return null;
+  // Dot segments collapse while parsing ("/.//evil.com", "/a/..//evil.com",
+  // "/%2e//evil.com" all become "//evil.com"): check what comes out, not only
+  // what went in, or a link built from the result leaves the app.
+  if (url.pathname.startsWith("//") || url.pathname.startsWith("/\\")) return null;
   if (NO_RETURN_PREFIXES.some((prefix) => underPrefix(url.pathname, prefix))) return null;
 
   for (const param of DROPPED_PARAMS) url.searchParams.delete(param);
@@ -89,7 +93,16 @@ export function switchedMessage(role: UserRole): string {
   return `Now working as ${ROLE_LABELS[role]}.`;
 }
 
-/** The toast when the role was switched on another device (or by the office). */
+/** The toast when the role was switched on another device. */
 export function switchedElsewhereMessage(role: UserRole): string {
   return `Now working as ${ROLE_LABELS[role]} (switched on another device).`;
+}
+
+/**
+ * The toast when the office changed the roles someone holds and that moved
+ * the role they work in (it took the one they were working in away) — not a
+ * switch of theirs on another device.
+ */
+export function officeChangedRolesMessage(role: UserRole): string {
+  return `The office changed your roles — now working as ${ROLE_LABELS[role]}.`;
 }

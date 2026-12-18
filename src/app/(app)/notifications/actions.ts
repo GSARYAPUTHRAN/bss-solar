@@ -50,11 +50,20 @@ export interface UnreadState {
    * here first — the provider compares it with the page's and refreshes.
    */
   role: UserRole;
+  /**
+   * The roles held, read fresh: the office adding or taking one away changes
+   * the header's role switcher, so the provider refreshes on a difference too.
+   */
+  roles: UserRole[];
 }
 
 export async function getUnreadCount(): Promise<ActionResult<UnreadState>> {
   const me = await requireProfile();
-  return ok({ count: await notificationsRepository.unreadCount(), role: me.role });
+  return ok({
+    count: await notificationsRepository.unreadCount(),
+    role: me.role,
+    roles: me.roles,
+  });
 }
 
 /** Mark the given notifications (or, with null, all of them) read. */

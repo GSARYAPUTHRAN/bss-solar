@@ -91,6 +91,14 @@ describe("the switch page", () => {
     expect(screen.queryByRole("button", { name: /^switch to/i })).toBeNull();
   });
 
+  it("never continues to another site through a path that parses to //host", async () => {
+    await renderPage(
+      { to: "coordinator", next: "/.//evil.example/login" },
+      { ...FAISAL_ON_A_TICKET, role: "coordinator" } as Profile,
+    );
+    expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/work-orders");
+  });
+
   it("continues home when there is no way back", async () => {
     await renderPage({ to: "coordinator" }, { ...FAISAL_ON_A_TICKET, role: "coordinator" } as Profile);
     expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/work-orders");
