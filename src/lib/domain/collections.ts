@@ -211,7 +211,7 @@ const lakh = (n: number) => formatCurrency(n);
  * right). The office fixes the data before chasing the client:
  *   - the balance is above the contract value (refunds above what was paid,
  *     or a mistyped total);
- *   - money came in, yet it is still at the first step 60+ days after it was
+ *   - money beyond the advance came in, yet it is still at the first step 60+ days after it was
  *     booked (the steps were never updated after the import);
  *   - its price per kW is more than 3× the median of live solar sales, or
  *     below a third of it (a total typed with an extra digit, or the kW);
@@ -223,6 +223,7 @@ export function checkDataFlags(
     | "balanceDue"
     | "totalCost"
     | "receivedToDate"
+    | "advanceAmount"
     | "orderDate"
     | "planType"
     | "capacityKw"
@@ -244,13 +245,13 @@ export function checkDataFlags(
     currentStageOf(sale.currentStage ?? FIRST_STAGE) === FIRST_STAGE;
   if (
     atFirstStep &&
-    sale.receivedToDate > 0 &&
+    sale.receivedToDate > sale.advanceAmount &&
     isIsoDate(sale.orderDate) &&
     diffDays(sale.orderDate, ctx.today) > STUCK_DAYS
   ) {
     flags.push({
       code: "stuck_at_first_step",
-      text: `Money has come in but it is still at ${STAGE_LABELS[FIRST_STAGE]}, ${diffDays(sale.orderDate, ctx.today)} days after it was booked — update its steps.`,
+      text: `Payments beyond the advance came in but the project has not moved past the first step (${STAGE_LABELS[FIRST_STAGE]}), ${diffDays(sale.orderDate, ctx.today)} days after it was booked — update its steps.`,
     });
   }
   const kw = sale.capacityKw ?? 0;
@@ -291,6 +292,8 @@ export interface CollectionRow {
   stage: ProjectStage | "commissioned";
   stageLabel: string;
   plan: string;
+  /** A custom plan's `plan` is its description, not a capacity. */
+  planType: ReportSale["planType"];
   contractValue: number;
   received: number;
   balance: number;
@@ -344,6 +347,7 @@ export function collectionRows(
       stage,
       stageLabel: stage === "commissioned" ? (sale.planType === "custom" ? "Handed over" : "Commissioned") : STAGE_LABELS[stage],
       plan: sale.plan,
+      planType: sale.planType,
       contractValue: sale.totalCost,
       received: sale.receivedToDate,
       balance: sale.balanceDue,
@@ -610,10 +614,20 @@ export function officePhone(): string {
  * client's name, the plant, the balance and the office number. It never names
  * a date or threatens anything; the staff member reads it before sending.
  */
-export function paymentReminderText(row: Pick<CollectionRow, "clientName" | "plan" | "balance" | "dueNow">): string {
+export function paymentReminderText(
+  row: Pick<CollectionRow, "clientName" | "plan" | "planType" | "balance" | "dueNow">,
+): string {
   const name = row.clientName.trim() || "customer";
   const plan = row.plan.trim();
-  const what = plan ? `your ${plan} solar plant order` : "your order";
+  // A custom plan is not a solar plant, and its label is a description.
+  const what =
+    row.planType === "custom"
+      ? plan
+        ? `your order (${plan})`
+        : "your order"
+      : plan
+        ? `your ${plan} solar plant order`
+        : "your order";
   const lines = [
     `Dear ${name},`,
     "",

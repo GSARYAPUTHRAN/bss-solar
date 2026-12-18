@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { ChevronDown, Loader2 } from "lucide-react";
 import { followupHistory } from "@/app/(app)/collections/actions";
 import { Button } from "@/components/ui/button";
@@ -11,28 +11,46 @@ import { formatDate, formatDateTime } from "@/lib/format";
  * A sale's follow-ups, newest first — read from the server when first opened,
  * so the list itself stays small.
  */
-export function FollowupHistory({ workOrderId, count }: { workOrderId: string; count: number }) {
+export function FollowupHistory({
+  workOrderId,
+  count,
+  latestId,
+}: {
+  workOrderId: string;
+  count: number;
+  /** The sale's latest follow-up: when it (or the count) changes, an open list is read again. */
+  latestId?: string;
+}) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Followup[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  // What the list on screen was read for.
+  const loadedFor = useRef<string | null>(null);
+  const version = `${latestId ?? ""}:${count}`;
+
+  useEffect(() => {
+    if (!open || loadedFor.current === version) return;
+    loadedFor.current = version;
+    startTransition(async () => {
+      try {
+        const result = await followupHistory(workOrderId);
+        if (result.ok) {
+          setItems(result.data);
+          setError(null);
+        } else {
+          loadedFor.current = null;
+          setError(result.error);
+        }
+      } catch {
+        loadedFor.current = null;
+        setError("Could not read the follow-ups — check your connection and try again.");
+      }
+    });
+  }, [open, version, workOrderId]);
 
   function toggle() {
-    const next = !open;
-    setOpen(next);
-    if (next && items === null) {
-      startTransition(async () => {
-        try {
-          const result = await followupHistory(workOrderId);
-          if (result.ok) {
-            setItems(result.data);
-            setError(null);
-          } else setError(result.error);
-        } catch {
-          setError("Could not read the follow-ups — check your connection and try again.");
-        }
-      });
-    }
+    setOpen(!open);
   }
 
   return (

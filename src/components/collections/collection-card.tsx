@@ -164,7 +164,7 @@ export function CollectionCard({ row, today }: { row: CollectionRow; today: stri
           triggerClassName="h-11 md:h-8"
           triggerLabel={`Record a payment for ${row.clientName}`}
         />
-        {f && <FollowupHistory workOrderId={row.workOrderId} count={f.count} />}
+        {f && <FollowupHistory workOrderId={row.workOrderId} count={f.count} latestId={f.id} />}
       </div>
       {!tel && <p className="text-xs text-muted-foreground">No client phone number on file.</p>}
     </article>

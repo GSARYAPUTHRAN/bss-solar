@@ -25,7 +25,9 @@ import {
   type FollowupOutcome,
 } from "@/lib/domain/collections";
 import { addDays } from "@/lib/domain/dates";
+import { REQUEST_ID_FIELD } from "@/lib/domain/request-id";
 import { fail } from "@/lib/result";
+import { useRequestId, type SendTracker } from "@/components/payments/use-request-id";
 
 const FIELD =
   "h-11 w-full rounded-md border border-input bg-background px-3 text-base shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm";
@@ -46,8 +48,17 @@ export function FollowupDialog({
   today: string;
 }) {
   const [open, setOpen] = useState(false);
+  // Held here, not in the form: it outlives a close while a send is unanswered,
+  // so sending again after reopening logs the follow-up once.
+  const request = useRequestId();
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) request.closed();
+      }}
+    >
       <DialogTrigger asChild>
         <Button type="button" variant="outline" className="h-11 md:h-8" aria-label={`Log a follow-up for ${clientName}`}>
           <MessageSquarePlus className="mr-2 h-4 w-4" aria-hidden />
@@ -62,7 +73,16 @@ export function FollowupDialog({
             history; the client never does.
           </DialogDescription>
         </DialogHeader>
-        <FollowupForm workOrderId={workOrderId} today={today} onSaved={() => setOpen(false)} />
+        <FollowupForm
+          workOrderId={workOrderId}
+          today={today}
+          requestId={request.requestId}
+          track={request.track}
+          onSaved={() => {
+            request.saved();
+            setOpen(false);
+          }}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -71,10 +91,14 @@ export function FollowupDialog({
 function FollowupForm({
   workOrderId,
   today,
+  requestId,
+  track,
   onSaved,
 }: {
   workOrderId: string;
   today: string;
+  requestId: string;
+  track: SendTracker;
   onSaved: () => void;
 }) {
   const [outcome, setOutcome] = useState<FollowupOutcome>("called");
@@ -82,8 +106,10 @@ function FollowupForm({
   const [state, dispatch, pending] = useActionState(
     async (prev: FollowupFormState, formData: FormData): Promise<FollowupFormState> => {
       let result: FollowupFormState;
+      track.sent();
       try {
         result = await logFollowup(prev, formData);
+        track.answered();
       } catch (error) {
         unstable_rethrow(error);
         return fail(SERVER_UNREACHABLE_MESSAGE);
@@ -112,6 +138,7 @@ function FollowupForm({
     <form onSubmit={onSubmit} className="space-y-4" aria-busy={pending}>
       <FormError message={state && !state.ok ? state.error : undefined} />
       <input type="hidden" name="work_order_id" value={workOrderId} />
+      <input type="hidden" name={REQUEST_ID_FIELD} value={requestId} />
 
       <fieldset className="space-y-2">
         <legend className="mb-2 text-sm font-medium">How did it go?</legend>

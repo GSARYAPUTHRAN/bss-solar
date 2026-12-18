@@ -9,7 +9,13 @@ vi.mock("next/navigation", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ requireAdmin: vi.fn() }));
 vi.mock("@/server/data/collections.repository", () => ({
-  collectionsRepository: { create: vi.fn(), history: vi.fn(), load: vi.fn(), dueCounts: vi.fn() },
+  collectionsRepository: {
+    create: vi.fn(),
+    byRequestId: vi.fn(),
+    history: vi.fn(),
+    load: vi.fn(),
+    dueCounts: vi.fn(),
+  },
 }));
 vi.mock("@/server/collections", () => ({
   loadCollectionDesk: vi.fn(),
@@ -65,13 +71,17 @@ describe("logFollowup", () => {
       form({ work_order_id: WO, outcome: "promised", promised_on: "2026-12-24", note: " will pay " }),
     );
     expect(result).toEqual({ ok: true, data: { message: "Follow-up saved." } });
-    expect(repo.create).toHaveBeenCalledWith({
-      workOrderId: WO,
-      outcome: "promised",
-      note: "will pay",
-      promisedOn: "2026-12-24",
-      nextFollowupOn: null,
-    });
+    expect(repo.create).toHaveBeenCalledWith(
+      {
+        workOrderId: WO,
+        outcome: "promised",
+        note: "will pay",
+        promisedOn: "2026-12-24",
+        nextFollowupOn: null,
+      },
+      null,
+    );
+    expect(repo.byRequestId).not.toHaveBeenCalled();
     expect(revalidatePath).toHaveBeenCalledWith("/collections");
   });
 
@@ -85,6 +95,66 @@ describe("logFollowup", () => {
     repo.create.mockResolvedValue({ error: "This sale could not be found." });
     const result = await logFollowup(null, form({ work_order_id: WO, outcome: "called" }));
     expect(result).toEqual({ ok: false, error: "This sale could not be found." });
+  });
+});
+
+describe("logFollowup, sent twice", () => {
+  const REQUEST = "11111111-1111-4111-8111-111111111111";
+  const sent = () => form({ work_order_id: WO, outcome: "called", note: "no answer", request_id: REQUEST });
+  const logged = (overrides: Record<string, unknown> = {}) => ({
+    id: "f-1",
+    workOrderId: WO,
+    outcome: "called" as const,
+    note: "no answer",
+    promisedOn: null,
+    nextFollowupOn: null,
+    createdByName: null,
+    createdAt: "2026-12-18T05:00:00.000Z",
+    ...overrides,
+  });
+
+  it("sends the form's request id with the first send", async () => {
+    repo.byRequestId.mockResolvedValue(null);
+    repo.create.mockResolvedValue({ error: null });
+    expect(await logFollowup(null, sent())).toEqual({ ok: true, data: { message: "Follow-up saved." } });
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ workOrderId: WO }), REQUEST);
+  });
+
+  it("answers a repeat with the first send's follow-up and writes nothing", async () => {
+    repo.byRequestId.mockResolvedValue(logged());
+    expect(await logFollowup(null, sent())).toEqual({ ok: true, data: { message: "Follow-up saved." } });
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("answers the loser of two sends at once with the one that landed", async () => {
+    repo.byRequestId.mockResolvedValueOnce(null).mockResolvedValueOnce(logged());
+    repo.create.mockResolvedValue({ error: "dup", duplicate: true });
+    expect(await logFollowup(null, sent())).toEqual({ ok: true, data: { message: "Follow-up saved." } });
+  });
+
+  it("refuses an id already used on another sale", async () => {
+    repo.byRequestId.mockResolvedValue(logged({ workOrderId: "00000000-0000-4000-8000-000000000002" }));
+    expect(await logFollowup(null, sent())).toEqual({
+      ok: false,
+      error: "This form was already used for another entry — close it and open it again.",
+    });
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a repeat edited since, naming what was saved", async () => {
+    repo.byRequestId.mockResolvedValue(logged({ outcome: "no_answer" }));
+    const result = await logFollowup(null, sent());
+    expect(result).toMatchObject({ ok: false });
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses an id that is not a UUID", async () => {
+    const result = await logFollowup(
+      null,
+      form({ work_order_id: WO, outcome: "called", request_id: "nope" }),
+    );
+    expect(result).toMatchObject({ ok: false });
+    expect(repo.create).not.toHaveBeenCalled();
   });
 });
 

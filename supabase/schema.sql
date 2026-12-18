@@ -3063,6 +3063,9 @@ create table collection_followups (
   next_followup_on date,
   created_by uuid references profiles(id) on delete set null,
   created_at timestamptz not null default now(),
+  -- The submission that logged it (the browser makes the id when the form
+  -- opens): one row per submission. NULL when logged without one.
+  request_id uuid,
   constraint collection_followups_outcome_valid
     check (outcome in ('called', 'no_answer', 'promised', 'disputed', 'other')),
   constraint collection_followups_note_valid
@@ -3080,6 +3083,11 @@ create index idx_collection_followups_work_order
 create index idx_collection_followups_next
   on collection_followups (next_followup_on)
   where next_followup_on is not null;
+create unique index uniq_collection_followups_request_id
+  on collection_followups (request_id)
+  where request_id is not null;
+comment on column collection_followups.request_id is
+  'The submission that logged the follow-up (made by the browser when the form opens): one row per submission. NULL for follow-ups logged without one (the build before 2026-12-21).';
 
 -- Who logged it and when come from the session (a server context may give
 -- its own, kept only when that person exists).
