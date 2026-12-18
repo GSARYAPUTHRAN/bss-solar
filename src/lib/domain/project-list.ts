@@ -5,8 +5,10 @@ import {
   classifyFeasibility,
   type FeasibilityStatus,
 } from "./kseb";
+import type { PaymentSource } from "./payment";
 import { PLAN_TYPES } from "./plan";
 import { TONES, type StatusRegistry } from "./status";
+import { selectColumns } from "@/lib/supabase/select";
 import type { PlanType, ProjectListRow } from "@/lib/types";
 
 /**
@@ -109,6 +111,73 @@ export const PROJECT_LIST_FILTER_KEYS = [
   "plan",
   "documents",
 ];
+
+/**
+ * Every `projects_list` column the board reads — its cards, its filters
+ * (status, feasibility, coordinator) and its search — and nothing else. The
+ * board holds every project the viewer may see, so each column here is sent
+ * for all of them: the rest (cancellation remarks, documents and incentive
+ * detail, ids and dates no card shows) stays on the server, and the database
+ * skips computing it. The board and its card take {@link ProjectBoardRow}, so
+ * typecheck fails if either reads a column left out here.
+ */
+export const BOARD_COLUMNS = [
+  "id",
+  "current_stage",
+  "is_completed",
+  "cancellation",
+  "plan_type",
+  // Search (lib/search.ts PROJECT_SEARCH): name, phone, address, consumer no., team.
+  "client_name",
+  "client_phone",
+  "address",
+  "consumer_number",
+  "coordinator_name",
+  // The coordinator filter and the card's team line.
+  "coordinator_ids",
+  "coordinator_names",
+  "plant_capacity",
+  // The payment badge (PaymentSource) and the status filter.
+  "total_cost",
+  "advance_amount",
+  "payments_total",
+  "refunded_total",
+  "written_off_total",
+  "payment_pending",
+  // The feasibility badge and filter (FeasibilityColumns).
+  "feasibility_date",
+  "feasibility_valid_until",
+  "feasibility_days_left",
+  "financing_type",
+  "loan_bank_name",
+  "days_in_stage",
+  "milestones_done",
+  "milestones_total",
+  // The card's incentive line.
+  "incentive_total",
+  "incentive_paid",
+  "incentive_count",
+  "incentive_unpaid_count",
+] as const satisfies readonly (keyof ProjectListRow)[];
+
+export type BoardColumn = (typeof BOARD_COLUMNS)[number];
+
+/** A project as the board has it: {@link BOARD_COLUMNS} of a `projects_list` row. */
+export type ProjectBoardRow = Pick<ProjectListRow, BoardColumn>;
+
+type Assert<T extends true> = T;
+
+/**
+ * The payment badge reads `PaymentSource`, whose fields are optional: a column
+ * missing from the board would read as nothing paid rather than fail to
+ * compile. This fails to compile instead.
+ */
+export type BoardReadsEveryPaymentColumn = Assert<
+  Exclude<keyof PaymentSource, BoardColumn> extends never ? true : false
+>;
+
+/** The `select` for {@link BOARD_COLUMNS}. */
+export const BOARD_SELECT = selectColumns(BOARD_COLUMNS);
 
 function oneOf<T extends string>(values: readonly T[]) {
   return (value: string | null | undefined): value is T =>
@@ -253,6 +322,94 @@ export function matchesCoordinator(
   id: string,
 ): boolean {
   return row.coordinator_ids?.includes(id) ?? false;
+}
+
+/**
+ * The most cards a lane draws until asked for all of them. A lane can hold
+ * hundreds (the first stage, or Commissioned under "All projects"); drawing
+ * every card froze phones for seconds. The lane's count stays the whole count.
+ */
+export const BOARD_LANE_CAP = 25;
+
+/** The cards a lane draws, and how many it leaves for "Show all". */
+export function laneCards<T>(
+  items: readonly T[],
+  showAll: boolean,
+  cap: number = BOARD_LANE_CAP,
+): { shown: readonly T[]; hidden: number } {
+  if (showAll || items.length <= cap) return { shown: items, hidden: 0 };
+  return { shown: items.slice(0, cap), hidden: items.length - cap };
+}
+
+/** The board's "every option" value for its filters. */
+export const BOARD_ALL = "all";
+
+/**
+ * The board's filters. They live in the address (`replaceState`, no new read)
+ * under the list's names — `status`, `feasibility`, `coordinator`, `q` — so
+ * a reload, the back gesture and the project page's Back link come back to
+ * the same board, and the List tab opens filtered the same way.
+ */
+export interface BoardFilters {
+  /** The board shows active projects unless asked otherwise. */
+  status: ProjectStatusFilter | typeof BOARD_ALL;
+  feasibility: FeasibilityFilter | typeof BOARD_ALL;
+  /** A coordinator's id (the office's filter), or every coordinator. */
+  coordinator: string;
+  /** The search, as typed. */
+  q: string;
+}
+
+export const BOARD_DEFAULT_FILTERS: BoardFilters = {
+  status: "active",
+  feasibility: BOARD_ALL,
+  coordinator: BOARD_ALL,
+  q: "",
+};
+
+/**
+ * The board's filters as the address has them. An unknown value reads as the
+ * default, like the list's; a coordinator counts only when it is one of
+ * `coordinatorIds` — the office's options (a coordinator has none: their
+ * board is their own sales).
+ */
+export function boardFiltersFrom(
+  params: { get(name: string): string | null } | null | undefined,
+  coordinatorIds: readonly string[],
+): BoardFilters {
+  const status = params?.get("status");
+  const feasibility = params?.get("feasibility");
+  const coordinator = params?.get("coordinator");
+  return {
+    status:
+      status === BOARD_ALL || isProjectStatusFilter(status)
+        ? status
+        : BOARD_DEFAULT_FILTERS.status,
+    feasibility: isFeasibilityFilter(feasibility) ? feasibility : BOARD_ALL,
+    coordinator: coordinator && coordinatorIds.includes(coordinator) ? coordinator : BOARD_ALL,
+    q: params?.get("q") ?? "",
+  };
+}
+
+/**
+ * The address parameters for a change of the board's filters (null: leave the
+ * address). A default leaves it, so a plain board stays `/projects`.
+ */
+export function boardFilterParams(
+  changes: Partial<BoardFilters>,
+): Record<string, string | null> {
+  const params: Record<string, string | null> = {};
+  if (changes.status !== undefined) {
+    params.status = changes.status === BOARD_DEFAULT_FILTERS.status ? null : changes.status;
+  }
+  if (changes.feasibility !== undefined) {
+    params.feasibility = changes.feasibility === BOARD_ALL ? null : changes.feasibility;
+  }
+  if (changes.coordinator !== undefined) {
+    params.coordinator = changes.coordinator === BOARD_ALL ? null : changes.coordinator;
+  }
+  if (changes.q !== undefined) params.q = changes.q.trim() || null;
+  return params;
 }
 
 /** Milestone progress from the view's counts (the list never loads milestones). */
