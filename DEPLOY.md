@@ -395,6 +395,17 @@ build runs against it:
   - **after a rollback** a person with several roles sees the old build as the role they
     last switched to (the role worked in is all it reads). Plants and their tickets stay
     in the database, but the old build cannot record or edit a plant.
+- Migrations 32–33 are expand-only. Until the new build is live, the old one sends no
+  request id, so its payment, write-off and instalment dialogs record exactly as before —
+  including a second row on a double tap or a retry after a lost answer, as they always
+  could (the new build's dialogs cannot). Its dashboard reads the new `dashboard_metrics()`
+  and shows the same figures. Nothing to tell the office; after a rollback the ledger keeps
+  every request id (unused by the old build).
+
+  Code-only changes in the same release, live once the build is: the work-orders list's
+  *Balance outstanding* filter leaves out rejected sales; the projects list gains a
+  *Payment* filter (coordinators see it on their own projects); the monthly report gains
+  *Still to collect* (office only, like the rest of Reports).
 - **Rolling back** the build after it has gone live keeps every sale, payment and
   incentive row, but it is not entirely hands-off: the old build sees the first coordinator
   as the owner, a shared sale stays visible to its partners, and cancelled projects show no
@@ -417,6 +428,29 @@ build runs against it:
   project page: remove its payments, then save the agreed amount empty).
 
 Keep the gap short by merging `master → production` once CI is green.
+
+#### Sign-in checks from the speed release
+
+No setting changes, but know what the build does with every request:
+
+- **The proxy still asks Supabase Auth on every request** (`getUser()` in
+  `src/lib/supabase/middleware.ts`): pages, navigations, prefetches and server actions. A
+  signed-out (on any device), revoked or deleted session is refused on the next request,
+  exactly as before. Its matcher now also covers app paths that merely *end* in an image
+  extension (`/projects/x.png`); only top-level files and `public/brand` + `public/icons`
+  images skip it.
+- **Behind the proxy, pages and actions no longer ask Auth a second time.** They verify the
+  session's token locally (`getClaims()`) and still read the role from `profiles` on every
+  request, never from the token. That local check needs the project's **asymmetric JWT
+  signing key** (ES256; Supabase → Project Settings → JWT Keys). With the legacy shared
+  secret, or if the keys cannot be fetched, it falls back to asking Auth — as safe as
+  before, only not faster.
+- Adding, editing and deleting team members (the service-role actions) still ask Auth
+  themselves.
+- An account with no staff profile now stays on the sign-in page with *"This account is not
+  set up for the console. Contact the office."* instead of bouncing.
+- **After deploying:** Supabase → Logs → Auth should show roughly half the `/auth/v1/user`
+  calls per page view (one per request, from the proxy).
 
 #### Before merging the shared-coordinators release
 
