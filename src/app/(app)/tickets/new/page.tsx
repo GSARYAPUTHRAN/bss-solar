@@ -67,11 +67,21 @@ export default async function NewTicketPage({
       ? { kind: "service_plant", id: service_plant_id }
       : null;
 
-  const [{ sites, truncated }, preselected] = await Promise.all([
+  // The service desk's form also lists the engineers and brand suggestions:
+  // asked for together with the sites, not after them.
+  const deskReads = manager
+    ? Promise.all([
+        profilesRepository.serviceEngineers(),
+        // Brand suggestions for a plant recorded here (the form opens without them).
+        knownBrands(),
+      ])
+    : null;
+  const [{ sites, truncated }, preselected, desk] = await Promise.all([
     // The service desk's sites are every project and plant (two pages, asked
     // for together); a coordinator's, their own clients.
     ticketsRepository.siteOptions({ pagesAtOnce: manager ? 2 : 1 }),
     wanted ? ticketsRepository.siteOption(wanted) : Promise.resolve(null),
+    deskReads,
   ]);
   const listed =
     preselected && !sites.some((s) => s.kind === preselected.kind && s.id === preselected.id)
@@ -80,7 +90,7 @@ export default async function NewTicketPage({
   const query = q?.trim() ?? "";
   const initialSite = preselected ?? siteForQuery(listed, query);
 
-  if (!manager) {
+  if (!manager || !desk) {
     return (
       <RaiseRequestForm
         sites={listed}
@@ -93,11 +103,7 @@ export default async function NewTicketPage({
     );
   }
 
-  const [engineers, suggestions] = await Promise.all([
-    profilesRepository.serviceEngineers(),
-    // Brand suggestions for a plant recorded here (the form opens without them).
-    knownBrands(),
-  ]);
+  const [engineers, suggestions] = desk;
 
   return (
     <Page size="tight">

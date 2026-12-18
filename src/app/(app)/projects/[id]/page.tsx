@@ -83,6 +83,17 @@ export default async function ProjectDetailPage({
   // Deleters (DELETE_ROLES): the project, the whole sale, ledger entries, incentives.
   const canDelete = canDeleteRole(profile.role);
 
+  // The brand suggestions are the office's (it records them): every brand on
+  // record, so the one already in use is picked. A convenience the page opens
+  // without, so it never fails; it needs nothing from the project, so it is
+  // read beside it.
+  const brandsRead: Promise<RecordedBrand[]> = isOffice
+    ? equipmentRepository.brands().catch((failure: unknown): RecordedBrand[] => {
+        console.error("[project] recorded brands unavailable:", failure);
+        return [];
+      })
+    : Promise.resolve([]);
+
   // RLS returns nothing to a coordinator who is not on the sale.
   const project = await projectsRepository.byId(id);
   if (!project) notFound();
@@ -94,15 +105,7 @@ export default async function ProjectDetailPage({
   const [ledger, tickets, recordedBrands] = await Promise.all([
     paymentsRepository.listForWorkOrder(project.work_order_id),
     canSeeTickets ? ticketsRepository.listByProject(project.id) : Promise.resolve([]),
-    // The brand suggestions are the office's (it records them): every brand on
-    // record, so the one already in use is picked. A convenience the page
-    // opens without.
-    isOffice
-      ? equipmentRepository.brands().catch((failure: unknown): RecordedBrand[] => {
-          console.error("[project] recorded brands unavailable:", failure);
-          return [];
-        })
-      : Promise.resolve([]),
+    brandsRead,
   ]);
 
   const today = todayISO();

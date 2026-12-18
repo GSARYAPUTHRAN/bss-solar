@@ -136,6 +136,24 @@ describe("the site picker on the new-ticket page", () => {
   });
 });
 
+describe("the new-ticket page's reads", () => {
+  it("asks the service desk's engineers and brands beside the sites, not after them", async () => {
+    let release!: (v: { sites: SiteOption[]; truncated: boolean }) => void;
+    vi.mocked(ticketsRepository.siteOptions).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    const page = NewTicketPage({ searchParams: Promise.resolve({}) });
+    await vi.waitFor(() => expect(ticketsRepository.siteOptions).toHaveBeenCalled());
+    expect(profilesRepository.serviceEngineers).toHaveBeenCalledTimes(1);
+    expect(knownBrands).toHaveBeenCalledTimes(1);
+    release({ sites: [ANAND], truncated: false });
+    render(await page);
+    expect(screen.getByRole("heading", { name: "New Service Ticket" })).toBeInTheDocument();
+  });
+});
+
 describe("who raises what", () => {
   it("the office picks from every site and assigns an engineer", async () => {
     await render_();

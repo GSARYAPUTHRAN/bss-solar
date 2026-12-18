@@ -56,16 +56,19 @@ export default async function WorkOrderDetailPage({
   const { id } = await params;
   const { error, wa } = await searchParams;
 
+  const isAdmin = isOfficeRole(profile.role);
   // RLS returns nothing for someone else's order, so both reads 404 together.
-  const [wo, payments] = await Promise.all([
+  // The office may always change the team, so its directory is read beside
+  // them rather than after.
+  const [wo, payments, officeDirectory] = await Promise.all([
     workOrdersRepository.byId(id),
     paymentsRepository.listForWorkOrder(id),
+    isAdmin ? profilesRepository.coordinatorDirectory() : Promise.resolve(null),
   ]);
   if (!wo) notFound();
 
   const project = wo.project;
   const cancellation = project?.cancellation ?? null;
-  const isAdmin = isOfficeRole(profile.role);
   const canDelete = canDeleteRole(profile.role);
   // Everyone on the sale may edit it; RLS returns nothing for anyone else, so
   // reaching this page at all means the order is theirs (or they are the office).
@@ -76,7 +79,10 @@ export default async function WorkOrderDetailPage({
     status: wo.status,
     coordinatorIds: wo.coordinators.map((member) => member.id),
   });
-  const directory = authority === "none" ? [] : await profilesRepository.coordinatorDirectory();
+  const directory =
+    authority === "none"
+      ? []
+      : (officeDirectory ?? (await profilesRepository.coordinatorDirectory()));
   const totals = ledgerTotals(payments);
   const paymentSource = withLedger(wo, payments);
   const projectNote = project ? linkedProjectNote(project, wo.plan_type) : null;
