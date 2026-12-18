@@ -577,7 +577,7 @@ describe("ProjectsBoard — nothing matches", () => {
     renderBoard();
     const user = userEvent.setup();
     await user.type(screen.getByRole("searchbox", { name: "Search projects" }), "nobody at all");
-    expect(await screen.findByText("Nothing matches “nobody at all”.")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing matches your search.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(screen.getByRole("searchbox", { name: "Search projects" })).toHaveValue("");
     expect(screen.getByText("Live Sale")).toBeInTheDocument();
