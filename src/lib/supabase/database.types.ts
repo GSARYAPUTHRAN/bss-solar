@@ -43,6 +43,7 @@ export type Database = {
           note: string | null;
           outcome: string;
           promised_on: string | null;
+          request_id: string | null;
           work_order_id: string;
         };
         ComputedFields: never;
@@ -54,6 +55,7 @@ export type Database = {
           note?: string | null;
           outcome: string;
           promised_on?: string | null;
+          request_id?: string | null;
           work_order_id: string;
         };
         Update: {
@@ -64,6 +66,7 @@ export type Database = {
           note?: string | null;
           outcome?: string;
           promised_on?: string | null;
+          request_id?: string | null;
           work_order_id?: string;
         };
         Relationships: [

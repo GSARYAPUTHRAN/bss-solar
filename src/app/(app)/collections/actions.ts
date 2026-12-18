@@ -6,9 +6,17 @@ import {
   collectionsCsvRows,
   parseCollectionFilters,
   parseFollowup,
+  FOLLOWUP_OUTCOME_LABELS,
   type Followup,
+  type FollowupInput,
 } from "@/lib/domain/collections";
-import { todayISO } from "@/lib/format";
+import {
+  alreadySavedAs,
+  parseRequestId,
+  REQUEST_ID_FIELD,
+  REQUEST_ID_REUSED,
+} from "@/lib/domain/request-id";
+import { formatDate, todayISO } from "@/lib/format";
 import { fail, ok, type ActionResult } from "@/lib/result";
 import { loadCollectionDesk, loggedOn } from "@/server/collections";
 import { collectionsRepository } from "@/server/data/collections.repository";
@@ -21,7 +29,43 @@ import { str } from "@/server/form";
 
 export type FollowupFormState = ActionResult<{ message: string }> | null;
 
-/** Log a follow-up on a sale: the outcome, a note, a promised day, the next follow-up day. */
+const SAVED = "Follow-up saved.";
+
+/**
+ * A form sent before: answer with the follow-up its first send logged — never
+ * a second row. Sent again with other values (the first answer was lost and
+ * the person then edited it) it is refused, naming what was saved.
+ */
+function alreadyLogged(
+  logged: Followup,
+  sent: FollowupInput,
+): ActionResult<{ message: string }> {
+  if (logged.workOrderId.toLowerCase() !== sent.workOrderId.toLowerCase()) {
+    return fail(REQUEST_ID_REUSED);
+  }
+  revalidatePath("/collections");
+  revalidatePath("/");
+  const same =
+    logged.outcome === sent.outcome &&
+    logged.note === sent.note &&
+    logged.promisedOn === sent.promisedOn &&
+    logged.nextFollowupOn === sent.nextFollowupOn;
+  if (!same) {
+    return fail(
+      alreadySavedAs(
+        `a follow-up (${FOLLOWUP_OUTCOME_LABELS[logged.outcome]})`,
+        formatDate(logged.createdAt),
+      ),
+    );
+  }
+  return ok({ message: SAVED });
+}
+
+/**
+ * Log a follow-up on a sale: the outcome, a note, a promised day, the next
+ * follow-up day. Idempotent per form opening: the dialog's request id makes a
+ * double tap or a retry log it once.
+ */
 export async function logFollowup(
   _prev: FollowupFormState,
   formData: FormData,
@@ -38,11 +82,23 @@ export async function logFollowup(
     todayISO(),
   );
   if (!parsed.ok) return parsed;
-  const { error } = await collectionsRepository.create(parsed.data);
-  if (error) return fail(error);
+  const requestId = parseRequestId(formData.get(REQUEST_ID_FIELD));
+  if (!requestId.ok) return requestId;
+
+  if (requestId.data) {
+    const earlier = await collectionsRepository.byRequestId(requestId.data);
+    if (earlier) return alreadyLogged(earlier, parsed.data);
+  }
+  const { error, duplicate } = await collectionsRepository.create(parsed.data, requestId.data);
+  if (error) {
+    // Two sends at once: the database kept the one that landed first.
+    const twin =
+      duplicate && requestId.data ? await collectionsRepository.byRequestId(requestId.data) : null;
+    return twin ? alreadyLogged(twin, parsed.data) : fail(error);
+  }
   revalidatePath("/collections");
   revalidatePath("/");
-  return ok({ message: "Follow-up saved." });
+  return ok({ message: SAVED });
 }
 
 /** One sale's follow-ups, newest first (read when its history is opened). */

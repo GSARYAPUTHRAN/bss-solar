@@ -121,13 +121,25 @@ describe("checkDataFlags", () => {
   });
 
   it("flags money in but still at the first step more than 60 days after booking", () => {
-    const stale = sale({ currentStage: "kseb_portal_registration", orderDate: "2026-10-01" });
-    expect(checkDataFlags(stale, ctx).map((f) => f.code)).toEqual(["stuck_at_first_step"]);
+    const stale = sale({
+      currentStage: "kseb_portal_registration",
+      orderDate: "2026-10-01",
+      advanceAmount: 25000,
+      receivedToDate: 70000,
+    });
+    const flagged = checkDataFlags(stale, ctx);
+    expect(flagged.map((f) => f.code)).toEqual(["stuck_at_first_step"]);
+    expect(flagged[0].text).toContain(
+      "Payments beyond the advance came in but the project has not moved past the first step",
+    );
     // A retired first step counts as the first step.
     expect(checkDataFlags({ ...stale, currentStage: "site_feasibility_survey" }, ctx)).toHaveLength(1);
     // 60 days is not more than 60; nothing received is not flagged; a later step is fine.
     expect(checkDataFlags({ ...stale, orderDate: "2026-10-19" }, ctx)).toEqual([]);
-    expect(checkDataFlags({ ...stale, receivedToDate: 0 }, ctx)).toEqual([]);
+    expect(checkDataFlags({ ...stale, receivedToDate: 0, advanceAmount: 0 }, ctx)).toEqual([]);
+    // Only the advance in (the usual sale at step 1) is not flagged; nor is a refund-reduced total.
+    expect(checkDataFlags({ ...stale, receivedToDate: 25000 }, ctx)).toEqual([]);
+    expect(checkDataFlags({ ...stale, receivedToDate: 25001 }, ctx)).toHaveLength(1);
     expect(checkDataFlags({ ...stale, currentStage: "material_dispatch" }, ctx)).toEqual([]);
     expect(checkDataFlags({ ...stale, projectState: "commissioned" }, ctx)).toEqual([]);
   });
@@ -307,12 +319,28 @@ describe("filters, sort and pages", () => {
 
 describe("the WhatsApp reminder and the CSV", () => {
   it("is polite, from the sale's own figures, with the office number", () => {
-    const text = paymentReminderText({ clientName: "Anil Kumar", plan: "5kW", balance: 45000, dueNow: true });
+    const text = paymentReminderText({
+      clientName: "Anil Kumar",
+      plan: "5kW",
+      planType: "solar",
+      balance: 45000,
+      dueNow: true,
+    });
     expect(text).toMatch(/^Dear Anil Kumar,/);
     expect(text).toContain("₹45,000");
     expect(text).toContain("5kW solar plant");
     expect(text).toContain("0471-2439322");
     expect(text).toContain("— BSS Solar");
+  });
+
+  it("does not call a custom plan a solar plant", () => {
+    const row = { clientName: "Anil Kumar", balance: 45000, dueNow: true };
+    const described = paymentReminderText({ ...row, plan: "Rooftop shed repair", planType: "custom" });
+    expect(described).toContain("due on your order (Rooftop shed repair).");
+    expect(described).not.toContain("solar plant");
+    const bare = paymentReminderText({ ...row, plan: " ", planType: "custom" });
+    expect(bare).toContain("due on your order.");
+    expect(bare).not.toContain("solar plant");
   });
 
   it("writes no phone numbers and escapes formulas", () => {

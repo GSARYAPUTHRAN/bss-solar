@@ -100,8 +100,32 @@ export const collectionsRepository = {
       .filter((f): f is Followup => f !== null);
   },
 
-  /** Log a follow-up (who and when are stamped by the database). */
-  async create(input: FollowupInput): Promise<{ error: string | null }> {
+  /**
+   * The follow-up logged with `requestId` (see `@/lib/domain/request-id`), or
+   * null when there is none — or when it cannot be read: the unique index on
+   * `request_id` still refuses a second row, so a failed look-up never lets a
+   * repeat through.
+   */
+  async byRequestId(requestId: string): Promise<Followup | null> {
+    const db = await createClient();
+    const { data, error } = await db
+      .from("collection_followups")
+      .select("id, work_order_id, outcome, note, promised_on, next_followup_on, created_at")
+      .eq("request_id", requestId)
+      .maybeSingle();
+    if (error || !data) return null;
+    return toFollowup(data as unknown as FollowupRow);
+  },
+
+  /**
+   * Log a follow-up (who and when are stamped by the database). `requestId` is
+   * the submission's; null from a form without one, which is sent as before.
+   * `duplicate` is set when the database already holds a row for that id.
+   */
+  async create(
+    input: FollowupInput,
+    requestId: string | null = null,
+  ): Promise<{ error: string | null; duplicate?: boolean }> {
     const db = await createClient();
     const { error } = await db.from("collection_followups").insert({
       work_order_id: input.workOrderId,
@@ -109,8 +133,12 @@ export const collectionsRepository = {
       note: input.note,
       promised_on: input.promisedOn,
       next_followup_on: input.nextFollowupOn,
+      ...(requestId ? { request_id: requestId } : {}),
     });
     if (!error) return { error: null };
+    if (error.code === "23505") {
+      return { error: "This follow-up was already logged — refresh the page to see it.", duplicate: true };
+    }
     if (error.code === "23503") return { error: "This sale no longer exists — refresh the page." };
     if (error.code === "42501") return { error: "Only the office can log a follow-up." };
     return { error: `Could not save the follow-up: ${error.message}` };
