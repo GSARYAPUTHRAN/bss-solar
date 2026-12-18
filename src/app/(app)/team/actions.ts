@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireAdmin, requireDeleter } from "@/lib/auth";
+import { assertLiveSession, requireAdmin, requireDeleter } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { profilesRepository } from "@/server/data";
 import { str, text } from "@/server/form";
@@ -43,7 +43,9 @@ import type { UserRole } from "@/lib/types";
  * (`handle_new_user`); with other roles it works in the highest of them.
  */
 export async function createTeamMember(formData: FormData) {
-  await requireAdmin();
+  const me = await requireAdmin();
+  // The account is created with the service role: no RLS behind this check.
+  await assertLiveSession(me.id);
 
   const fullName = text(formData.get("full_name"));
   const email = text(formData.get("email"));
@@ -193,6 +195,8 @@ export async function updateTeamMember(
   formData: FormData,
 ): Promise<TeamEditState> {
   const me = await requireAdmin();
+  // Auth details are changed with the service role: no RLS behind this check.
+  await assertLiveSession(me.id);
 
   const [target, directory] = await Promise.all([
     profilesRepository.byId(text(formData.get("id"))),
@@ -340,6 +344,8 @@ export async function updateUserRoles(
  */
 export async function deleteTeamMember(formData: FormData) {
   const me = await requireDeleter();
+  // The account is deleted with the service role: no RLS behind this check.
+  await assertLiveSession(me.id);
   const userId = text(formData.get("user_id"));
 
   if (userId === me.id) {

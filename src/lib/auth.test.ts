@@ -17,6 +17,7 @@ const requestHeaders = vi.hoisted(() => vi.fn(async () => new Headers()));
 vi.mock("next/headers", () => ({ headers: requestHeaders }));
 
 import {
+  assertLiveSession,
   getProfile,
   requireProfile,
   requireRole,
@@ -34,22 +35,43 @@ import { PROFILE_COLUMNS, type Profile, type UserRole } from "./types";
 
 const mockedCreateClient = vi.mocked(createClient);
 
+/** Calls to the Auth server (`getUser`) the code under test made. */
+const authServer = vi.hoisted(() => vi.fn());
+
+/**
+ * A server client whose session token verifies locally (`getClaims`) as
+ * `user`, unless `claims` says otherwise, and whose `profiles` read returns
+ * `profile`. `getUser` (the Auth server) answers with `user` too, and counts.
+ */
 function fakeSupabase(opts: {
   user: { id: string } | null;
   profile?: { id: string; role: UserRole; roles?: UserRole[]; full_name: string } | null;
   onSelect?: (columns: string) => void;
+  /** What the local token check returns, when not simply `user`'s claims. */
+  claims?: () => Promise<{ data: { claims: Record<string, unknown> } | null; error: Error | null }>;
+  onProfileId?: (id: string) => void;
 }) {
   return {
     auth: {
-      getUser: async () => ({ data: { user: opts.user } }),
+      getClaims:
+        opts.claims ??
+        (async () => ({
+          data: opts.user ? { claims: { sub: opts.user.id, role: "authenticated" } } : null,
+          error: null,
+        })),
+      getUser: async () => {
+        authServer();
+        return { data: { user: opts.user } };
+      },
     },
     from: () => ({
       select: (columns: string) => {
         opts.onSelect?.(columns);
         return {
-          eq: () => ({
-            single: async () => ({ data: opts.profile ?? null }),
-          }),
+          eq: (_column: string, id: string) => {
+            opts.onProfileId?.(id);
+            return { single: async () => ({ data: opts.profile ?? null }) };
+          },
         };
       },
     }),
@@ -106,6 +128,87 @@ describe("getProfile", () => {
   it("returns null for a signed-in user without a profile row", async () => {
     mockedCreateClient.mockResolvedValue(fakeSupabase({ user: { id: "ghost" }, profile: null }));
     expect(await getProfile()).toBeNull();
+  });
+
+  it("verifies the token locally: no Auth server round trip (the proxy made it)", async () => {
+    signInAs("coordinator");
+    expect((await getProfile())?.id).toBe("coordinator-1");
+    expect(authServer).not.toHaveBeenCalled();
+  });
+
+  it("takes identity from the token and authority from the profile row: a claim of admin makes no admin", async () => {
+    const ids: string[] = [];
+    mockedCreateClient.mockResolvedValue(
+      fakeSupabase({
+        user: { id: "rahul-1" },
+        claims: async () => ({
+          data: {
+            claims: {
+              sub: "rahul-1",
+              role: "admin",
+              app_metadata: { role: "superadmin" },
+              user_metadata: { role: "admin", roles: ["admin"] },
+            },
+          },
+          error: null,
+        }),
+        profile: { id: "rahul-1", role: "coordinator", roles: ["coordinator"], full_name: "Rahul" },
+        onProfileId: (id) => ids.push(id),
+      }),
+    );
+    await expect(requireAdmin()).rejects.toThrow("REDIRECT:/work-orders");
+    expect(await getProfile()).toMatchObject({ role: "coordinator", roles: ["coordinator"] });
+    expect(ids.every((id) => id === "rahul-1")).toBe(true);
+  });
+
+  it("asks the Auth server when the local check refuses the token, and admits nobody it refuses", async () => {
+    mockedCreateClient.mockResolvedValue(
+      fakeSupabase({
+        user: null,
+        claims: async () => ({ data: null, error: new Error("Invalid JWT signature") }),
+      }),
+    );
+    expect(await getProfile()).toBeNull();
+    expect(authServer).toHaveBeenCalledTimes(1);
+    await expect(requireProfile()).rejects.toThrow("REDIRECT:/login");
+  });
+
+  it("does not sign out someone the Auth server vouches for when the keys cannot be fetched", async () => {
+    // The proxy just admitted them; turning them away here would bounce them
+    // between the page and /login.
+    mockedCreateClient.mockResolvedValue(
+      fakeSupabase({
+        user: { id: "u1" },
+        claims: async () => ({ data: null, error: new Error("Failed to fetch JWKS") }),
+        profile: { id: "u1", role: "admin", full_name: "Office" },
+      }),
+    );
+    expect((await getProfile())?.role).toBe("admin");
+    expect(authServer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("assertLiveSession (the service-role team actions)", () => {
+  it("passes when the Auth server confirms the session is the guard's own", async () => {
+    mockedCreateClient.mockResolvedValue(fakeSupabase({ user: { id: "admin-1" } }));
+    await expect(assertLiveSession("admin-1")).resolves.toBeUndefined();
+    expect(authServer).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a session the Auth server refuses to /login, though its token still verifies locally", async () => {
+    // Signed out on another device: the token stays locally valid until it expires.
+    mockedCreateClient.mockResolvedValue(
+      fakeSupabase({
+        user: null,
+        claims: async () => ({ data: { claims: { sub: "admin-1" } }, error: null }),
+      }),
+    );
+    await expect(assertLiveSession("admin-1")).rejects.toThrow("REDIRECT:/login");
+  });
+
+  it("sends a session that belongs to someone else to /login", async () => {
+    mockedCreateClient.mockResolvedValue(fakeSupabase({ user: { id: "other-1" } }));
+    await expect(assertLiveSession("admin-1")).rejects.toThrow("REDIRECT:/login");
   });
 });
 
@@ -295,7 +398,7 @@ describe("a person who holds several roles", () => {
     signInAs("service_engineer", FAISAL);
     const calls: string[] = [];
     mockedCreateClient.mockResolvedValue({
-      auth: { getUser: async () => ({ data: { user: { id: "u" } } }) },
+      auth: { getClaims: async () => ({ data: { claims: { sub: "u" } }, error: null }) },
       from: () => ({
         select: () => ({
           eq: () => ({

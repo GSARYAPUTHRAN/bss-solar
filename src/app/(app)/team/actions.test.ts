@@ -9,6 +9,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({
+  assertLiveSession: vi.fn(),
   requireAdmin: vi.fn(),
   requireDeleter: vi.fn(),
   requireSuperAdmin: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock("@/server/data/profiles.repository", () => ({
 }));
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin, requireDeleter } from "@/lib/auth";
+import { assertLiveSession, requireAdmin, requireDeleter } from "@/lib/auth";
 import { profilesRepository } from "@/server/data";
 import { createTeamMember, deleteTeamMember, updateTeamMember, updateUserRoles } from "./actions";
 
@@ -61,6 +62,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(requireAdmin).mockResolvedValue(ADMIN);
   vi.mocked(requireDeleter).mockResolvedValue(SUPERADMIN);
+  vi.mocked(assertLiveSession).mockResolvedValue(undefined);
   profiles.byId.mockResolvedValue(PRIYA);
   profiles.adminCount.mockResolvedValue(2);
   profiles.ownedWorkCount.mockResolvedValue(NOTHING);
@@ -76,6 +78,58 @@ beforeEach(() => {
   });
   profileWrite.mockResolvedValue({ error: null });
   profiles.accounts.mockResolvedValue({ accounts: DIRECTORY, error: null });
+});
+
+// --- the service role's extra check -----------------------------------------------
+
+describe("the actions that use the service role ask the Auth server about the session", () => {
+  // Their writes bypass RLS, so the app's check is the only one: a session
+  // signed out elsewhere must not pass on a locally valid token.
+  const SIGNED_OUT = new Error("REDIRECT:/login");
+
+  it("createTeamMember: checks the guard's own session, and creates nothing when it is not live", async () => {
+    const data = form({ full_name: "Faisal Hameed", email: "faisal@bsssolar.in", password: "a-long-enough-secret" });
+    data.append("roles", "coordinator");
+    vi.mocked(assertLiveSession).mockRejectedValueOnce(SIGNED_OUT);
+    await expect(createTeamMember(data)).rejects.toThrow("REDIRECT:/login");
+    expect(assertLiveSession).toHaveBeenCalledWith(ADMIN.id);
+    expect(createAdminClient).not.toHaveBeenCalled();
+    expect(adminClient.auth.admin.createUser).not.toHaveBeenCalled();
+  });
+
+  it("updateTeamMember: checks the guard's own session, and changes nothing when it is not live", async () => {
+    vi.mocked(assertLiveSession).mockRejectedValueOnce(SIGNED_OUT);
+    await expect(
+      updateTeamMember(null, form({ id: "priya-1", password: "a-brand-new-secret" })),
+    ).rejects.toThrow("REDIRECT:/login");
+    expect(assertLiveSession).toHaveBeenCalledWith(ADMIN.id);
+    expect(createAdminClient).not.toHaveBeenCalled();
+    expect(adminClient.auth.admin.updateUserById).not.toHaveBeenCalled();
+    expect(profileWrite).not.toHaveBeenCalled();
+  });
+
+  it("deleteTeamMember: checks the guard's own session, and deletes nothing when it is not live", async () => {
+    vi.mocked(assertLiveSession).mockRejectedValueOnce(SIGNED_OUT);
+    await expect(deleteTeamMember(form({ user_id: "priya-1" }))).rejects.toThrow("REDIRECT:/login");
+    expect(assertLiveSession).toHaveBeenCalledWith(SUPERADMIN.id);
+    expect(createAdminClient).not.toHaveBeenCalled();
+    expect(adminClient.auth.admin.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("updateUserRoles writes with the admin's own session (the database rules), so it needs no extra check", async () => {
+    await updateUserRoles("priya-1", ["coordinator", "service_engineer"]);
+    expect(assertLiveSession).not.toHaveBeenCalled();
+  });
+
+  it("the check runs once per act, after the role guard", async () => {
+    const data = form({ full_name: "Faisal Hameed", email: "faisal@bsssolar.in", password: "a-long-enough-secret" });
+    data.append("roles", "coordinator");
+    await expect(createTeamMember(data)).rejects.toThrow(/^REDIRECT:\/team\?flash=/);
+    expect(assertLiveSession).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(requireAdmin).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(assertLiveSession).mock.invocationCallOrder[0],
+    );
+  });
 });
 
 // --- createTeamMember --------------------------------------------------------------
