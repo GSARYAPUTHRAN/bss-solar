@@ -1,10 +1,8 @@
-import { formatDate } from "@/lib/format";
 import { classifyFeasibility, feasibilityDeadline, feasibilityStatus, type FeasibilityStatus } from "./kseb";
 import { isOfficeRole } from "./role";
 import type {
   PlanType,
   ProjectCancellation,
-  ProjectStage,
   UserRole,
   WorkOrderListRow,
   WorkOrderStatus,
@@ -78,19 +76,66 @@ export function workOrderListFeasibility(
 }
 
 /**
- * The flash after the office approves a work order. A solar order approved with
- * its feasibility date starts at material dispatch: the database marks the
- * survey, KSEB registration and KSEB clearance done (dated the feasibility day),
- * and the office is told so — `stage` is where the new project actually is.
+ * The flash after the office approves a work order. Approval completes no step:
+ * the project starts at its first step (KSEB portal registration).
  */
-export function approvalMessage(input: {
-  planType: PlanType;
-  feasibilityDate: string | null;
-  stage: ProjectStage | null;
-}): string {
-  const base = "Work order approved — project created.";
-  if (input.planType !== "solar" || !input.feasibilityDate || input.stage !== "material_dispatch") {
-    return base;
-  }
-  return `${base} The survey, KSEB registration and feasibility steps are marked done (${formatDate(input.feasibilityDate)}); it starts at material dispatch.`;
+export function approvalMessage(): string {
+  return "Work order approved — project created.";
+}
+
+// ---------------------------------------------------------------------------
+// The site survey (2026-12-20): a date on the work order, solar only
+// ---------------------------------------------------------------------------
+
+/** Refused when a coordinator changes the survey date after the office approved or rejected the order. */
+export const SITE_SURVEY_LOCKED_ERROR = "Ask the office to correct the site survey date.";
+
+/** Refused when the survey date is after today (IST). */
+export const SITE_SURVEY_FUTURE_ERROR = "The site survey date cannot be in the future.";
+
+/**
+ * Whether `role` may no longer change the order's site survey date: a
+ * coordinator, once the order has left "pending" (approved or rejected) — even
+ * to add a missing one. The office never is. The database's twin is
+ * `guard_work_order_update`.
+ */
+export function siteSurveyLocked(role: UserRole, workOrder: { status: WorkOrderStatus }): boolean {
+  return !isOfficeRole(role) && workOrder.status !== "pending";
+}
+
+/** What a solar work order still needs before the office can approve it. */
+export type ApprovalMissing = "site_survey" | "feasibility";
+
+/**
+ * What is missing for approval: a solar work order is approved only with its
+ * site survey date AND its KSEB feasibility date (a custom plan needs neither).
+ * The database refuses the approval otherwise (`guard_work_order_update`).
+ */
+export function approvalMissing(workOrder: {
+  plan_type: PlanType;
+  site_survey_on?: string | null;
+  feasibility_date: string | null;
+}): ApprovalMissing[] {
+  if (workOrder.plan_type !== "solar") return [];
+  const missing: ApprovalMissing[] = [];
+  if (!workOrder.site_survey_on) missing.push("site_survey");
+  if (!workOrder.feasibility_date) missing.push("feasibility");
+  return missing;
+}
+
+const MISSING_LABEL: Record<ApprovalMissing, string> = {
+  site_survey: "the site survey date",
+  feasibility: "the KSEB feasibility date",
+};
+
+/** "the site survey date and the KSEB feasibility date" / one of them. */
+export function missingLabel(missing: readonly ApprovalMissing[]): string {
+  return missing.map((m) => MISSING_LABEL[m]).join(" and ");
+}
+
+/** Why the office cannot approve yet (the database says the same), or null. */
+export function approvalBlockedMessage(missing: readonly ApprovalMissing[]): string | null {
+  return missing.length === 0
+    ? null
+    : `Record ${missingLabel(missing)} before approving this work order.`;
 }
