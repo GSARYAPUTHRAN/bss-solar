@@ -985,6 +985,7 @@ export type Database = {
           client_phone: string | null;
           client_phone_digits: string | null;
           completed_at: string | null;
+          consumer_digits: string | null;
           consumer_key: string | null;
           consumer_number: string | null;
           coordinator_id: string | null;
@@ -1070,6 +1071,7 @@ export type Database = {
           client_name: string | null;
           client_phone: string | null;
           client_phone_digits: string | null;
+          consumer_digits: string | null;
           consumer_key: string | null;
           consumer_number: string | null;
           created_at: string | null;
@@ -1111,6 +1113,7 @@ export type Database = {
           client_phone_digits: string | null;
           closed_at: string | null;
           commissioned_on: string | null;
+          consumer_digits: string | null;
           consumer_key: string | null;
           consumer_number: string | null;
           created_at: string | null;
@@ -1128,6 +1131,7 @@ export type Database = {
           scheduled_date: string | null;
           service_date: string | null;
           service_plant_id: string | null;
+          site_completed: boolean | null;
           site_kind: string | null;
           status: Database["public"]["Enums"]["ticket_status"] | null;
           ticket_no: string | null;
@@ -1219,6 +1223,7 @@ export type Database = {
           client_name: string | null;
           client_phone: string | null;
           client_phone_digits: string | null;
+          consumer_digits: string | null;
           consumer_key: string | null;
           consumer_number: string | null;
           id: string | null;
@@ -1245,6 +1250,7 @@ export type Database = {
           client_name: string | null;
           client_phone: string | null;
           client_phone_digits: string | null;
+          consumer_digits: string | null;
           consumer_key: string | null;
           consumer_number: string | null;
           coordinator_id: string | null;
@@ -1356,6 +1362,7 @@ export type Database = {
           client_phone: string;
           client_phone_digits: string;
           commissioned_on: string;
+          consumer_digits: string;
           consumer_key: string;
           consumer_number: string;
           created_at: string;
@@ -1372,6 +1379,7 @@ export type Database = {
           scheduled_date: string;
           service_date: string;
           service_plant_id: string;
+          site_completed: boolean;
           site_kind: string;
           status: Database["public"]["Enums"]["ticket_status"];
           ticket_no: string;
@@ -1524,6 +1532,10 @@ export type Database = {
           ticket_no: string;
           ticket_type: Database["public"]["Enums"]["ticket_type"];
         }[];
+      };
+      ticket_switch_role: {
+        Args: { p_ticket_id: string };
+        Returns: Database["public"]["Enums"]["user_role"];
       };
       unregister_push_subscription: {
         Args: { p_endpoint: string };

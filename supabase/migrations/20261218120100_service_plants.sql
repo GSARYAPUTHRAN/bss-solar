@@ -99,6 +99,10 @@ create table if not exists public.service_plants (
            or (location_url ~ '^https://[^[:space:]]+$' and char_length(location_url) <= 2000)),
   constraint service_plants_consumer_number_length
     check (consumer_number is null or char_length(consumer_number) <= 50),
+  -- One connection, one number: no list ("…941, …942") and no sheet's
+  -- trailing commas, so its key is the number itself.
+  constraint service_plants_one_consumer_number
+    check (consumer_number is null or consumer_number !~ '[,;&|\r\n]'),
   constraint service_plants_kseb_section_length
     check (kseb_section is null or char_length(kseb_section) <= 100),
   constraint service_plants_plant_capacity_length
@@ -127,17 +131,30 @@ create unique index if not exists uniq_service_plants_consumer_key
   on public.service_plants (public.consumer_key(consumer_number))
   where public.consumer_key(consumer_number) is not null;
 
--- Who recorded a plant, and when, come from the session and never change; a
--- server context (the seed, a restore from the deletion log) keeps what it
--- brings while that member still exists, and the FK's ON DELETE SET NULL (a
--- profile deleted) passes untouched. In every context a consumer number of a
--- live BSS project (not cancelled or refunded) is refused when it is given or
--- changed: that plant's tickets are raised on its project.
+-- Only the service desk records a plant — checked first, before the consumer
+-- number is looked up: this BEFORE trigger runs ahead of the insert policy,
+-- so anyone else would otherwise learn from the error whether a number is a
+-- BSS client's. (An update reaches the trigger only for rows the update
+-- policy lets through; fill_site_equipment() updates a plant's brands for its
+-- engineer.) Who recorded a plant, and when, come from the session and never
+-- change — not to another member, not to nobody; a server context (the seed,
+-- a restore from the deletion log) keeps what it brings while that member
+-- still exists, and the FK's ON DELETE SET NULL (the member's profile is
+-- already gone) passes. In every context a consumer number of a live BSS
+-- project (not cancelled or refunded) is refused when it is given or
+-- changed: that plant's tickets are raised on its project. A sale's field
+-- may hold more than one number ("…941, …942") or trail a sheet's commas
+-- ("…941,,,,"): each number in it counts.
 create or replace function public.guard_service_plant()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
   v_key text := consumer_key(new.consumer_number);
 begin
+  if tg_op = 'INSERT' and auth.uid() is not null and not can_manage_tickets() then
+    raise exception 'Only the service desk can record a service-only plant'
+      using errcode = '42501';
+  end if;
+
   if tg_op = 'INSERT' then
     if auth.uid() is not null then
       new.created_by := auth.uid();
@@ -148,7 +165,9 @@ begin
       new.created_by := null;
     end if;
   else
-    if new.created_by is not null and new.created_by is distinct from old.created_by then
+    if new.created_by is distinct from old.created_by
+       and (new.created_by is not null
+            or exists (select 1 from profiles where id = old.created_by)) then
       new.created_by := old.created_by;
     end if;
     if auth.uid() is not null then
@@ -162,8 +181,9 @@ begin
        select 1
        from projects p
        join work_orders w on w.id = p.work_order_id
+       cross join lateral regexp_split_to_table(w.consumer_number, '[,;&|\r\n]+') as piece
        where p.cancellation is null
-         and consumer_key(w.consumer_number) = v_key
+         and consumer_key(piece) = v_key
      ) then
     raise exception 'This consumer number belongs to a BSS project: raise the ticket on that project'
       using errcode = '23505',

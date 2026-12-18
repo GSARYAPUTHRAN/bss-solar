@@ -4,7 +4,9 @@
 -- ----------------------------------------------------------------------------
 -- work_orders_list, projects_list (SECURITY INVOKER — restated, so RLS keeps
 -- applying) append consumer_key (the consumer number as it is compared),
--- client_phone_digits (every digit of the phone field) and location_url.
+-- client_phone_digits (every digit of the phone field), location_url and
+-- consumer_digits (every digit of the consumer number field: what a number
+-- search looks in, so "1,145,459,024,941" or a stray en dash cannot hide one).
 -- projects_list keeps 20261217130000's documents_handed_over_before_tracking
 -- in its place before them, and its documents_pending still leaves those
 -- plants out.
@@ -14,8 +16,10 @@
 -- keep their names, types and positions and fall back to the plant. Appended:
 -- service_plant_id, site_kind ('project' | 'service_plant'; NULL for a ticket
 -- with no site), plan_type, installer ('BSS' for a BSS project), the day it
--- was commissioned (a plant: installed), location_url and the two search
--- keys. project_id stays a BSS project's only.
+-- was commissioned (a plant: installed), location_url, the two search
+-- keys, site_completed (a BSS project commissioned, or a plant; a commissioned
+-- project's date may not be on record) and consumer_digits. project_id stays
+-- a BSS project's only.
 --
 -- service_plants_list (INVOKER): the service-only plants with their search
 -- keys, ticket counts, newest open ticket and last visit — the office and
@@ -28,12 +32,17 @@
 -- previous build.
 --
 -- engineer_tickets(): the same site, plant brands, commissioning, plan, site
--- kind, map pin, search keys and installer, appended (DROP + CREATE + grants
+-- kind, map pin, search keys, installer, site_completed and consumer_digits,
+-- appended (DROP + CREATE + grants
 -- in this transaction: the return type grows). Like ticket_select, the
 -- assigned tickets are returned only while the caller works as an engineer.
 --
 -- ticket_site_history(ticket): the other visits to a ticket's site, newest
 -- first, last 10 — for whoever may read that ticket. No charges.
+--
+-- ticket_switch_role(ticket): which other role the caller holds would show
+-- them a ticket the role they work in cannot — a ticket link (notifications go
+-- to every role a person holds) is then offered as a switch, not a 404.
 --
 -- Every existing column keeps its name, type and position (the previous build
 -- reads them by name). Idempotent; safe to re-run.
@@ -90,7 +99,8 @@ select
   -- compared) and the site's map pin.
   consumer_key(w.consumer_number) as consumer_key,
   digits_only(w.client_phone) as client_phone_digits,
-  w.location_url
+  w.location_url,
+  digits_only(w.consumer_number) as consumer_digits
 from work_orders w
 left join projects pr on pr.work_order_id = w.id
 left join lateral (
@@ -205,7 +215,8 @@ select
   -- compared) and the site's map pin.
   consumer_key(wo.consumer_number) as consumer_key,
   digits_only(wo.client_phone) as client_phone_digits,
-  wo.location_url
+  wo.location_url,
+  digits_only(wo.consumer_number) as consumer_digits
 from projects pr
 left join work_orders wo on wo.id = pr.work_order_id
 left join lateral (
@@ -298,7 +309,11 @@ select
   end as commissioned_on,
   coalesce(wo.location_url, sp.location_url) as location_url,
   consumer_key(coalesce(wo.consumer_number, sp.consumer_number)) as consumer_key,
-  digits_only(coalesce(wo.client_phone, sp.client_phone)) as client_phone_digits
+  digits_only(coalesce(wo.client_phone, sp.client_phone)) as client_phone_digits,
+  case when t.project_id is not null then pr.is_completed
+       when t.service_plant_id is not null then true
+  end as site_completed,
+  digits_only(coalesce(wo.consumer_number, sp.consumer_number)) as consumer_digits
 from service_tickets t
 left join projects pr on pr.id = t.project_id
 left join work_orders wo on wo.id = pr.work_order_id
@@ -330,7 +345,8 @@ select
   coalesce(tk.open_count, 0)::integer as open_tickets,
   tk.open_ticket_no,
   tk.last_visit_on,
-  tk.last_ticket_at
+  tk.last_ticket_at,
+  digits_only(sp.consumer_number) as consumer_digits
 from service_plants sp
 left join lateral (
   select
@@ -371,7 +387,8 @@ select
   pr.cancellation,
   pr.is_completed,
   coalesce(o.open_tickets, 0)::integer as open_tickets,
-  o.open_ticket_no
+  o.open_ticket_no,
+  digits_only(wo.consumer_number) as consumer_digits
 from projects pr
 join work_orders wo on wo.id = pr.work_order_id
 left join lateral (
@@ -399,7 +416,8 @@ select
   null::project_cancellation,
   true,
   coalesce(o.open_tickets, 0)::integer,
-  o.open_ticket_no
+  o.open_ticket_no,
+  digits_only(sp.consumer_number)
 from service_plants sp
 left join lateral (
   select
@@ -453,7 +471,9 @@ returns table (
   location_url text,
   consumer_key text,
   client_phone_digits text,
-  installer text
+  installer text,
+  site_completed boolean,
+  consumer_digits text
 )
 language sql stable security definer set search_path = public as $$
   select
@@ -479,7 +499,11 @@ language sql stable security definer set search_path = public as $$
     coalesce(wo.location_url, sp.location_url),
     consumer_key(coalesce(wo.consumer_number, sp.consumer_number)),
     digits_only(coalesce(wo.client_phone, sp.client_phone)),
-    case when t.project_id is not null then 'BSS' else sp.installer end
+    case when t.project_id is not null then 'BSS' else sp.installer end,
+    case when t.project_id is not null then p.is_completed
+         when t.service_plant_id is not null then true
+    end,
+    digits_only(coalesce(wo.consumer_number, sp.consumer_number))
   from service_tickets t
   left join projects p on p.id = t.project_id
   left join work_orders wo on wo.id = p.work_order_id
@@ -543,5 +567,43 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function public.ticket_site_history(uuid) from public, anon;
 grant execute on function public.ticket_site_history(uuid) to authenticated, service_role;
+
+-- A ticket the role the caller works in cannot see may be one another role
+-- they HOLD can: a ticket link from a notification (they go to every role a
+-- person holds) opened in the wrong role. Which role, so the ticket page can
+-- offer the switch: the engineer's when the ticket is assigned to them (their
+-- job), else the supervisor's (the whole desk), else the coordinator's when
+-- it is on one of their clients' projects — each as ticket_select shows it in
+-- that role. NULL when the role worked in already shows it, when no other
+-- role held would, and for anything else (no such ticket, signed out): the
+-- page then shows the ticket, or not found. Only a role comes back, never
+-- anything of the ticket.
+create or replace function public.ticket_switch_role(p_ticket_id uuid)
+returns user_role
+language sql stable security definer set search_path = public as $$
+  with seen_as as (
+    select r.pref, r.role, r.role = me.role as working
+    from profiles me
+    join service_tickets t on t.id = p_ticket_id
+    cross join lateral (values
+      (1, 'service_engineer'::user_role, t.assigned_to = me.id),
+      (2, 'supervisor'::user_role, true),
+      (2, 'admin'::user_role, true),
+      (2, 'superadmin'::user_role, true),
+      (3, 'coordinator'::user_role,
+         t.project_id is not null and t.project_id in (select my_project_ids()))
+    ) as r (pref, role, sees)
+    where me.id = auth.uid()
+      and r.sees
+      and r.role = any (me.roles)
+  )
+  select s.role
+  from seen_as s
+  where not exists (select 1 from seen_as w where w.working)
+  order by s.pref
+  limit 1;
+$$;
+revoke execute on function public.ticket_switch_role(uuid) from public, anon;
+grant execute on function public.ticket_switch_role(uuid) to authenticated;
 
 commit;

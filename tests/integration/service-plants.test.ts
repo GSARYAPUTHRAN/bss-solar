@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -127,7 +128,54 @@ describe("who reaches service_plants", () => {
       expect(edited).toEqual([
         { notes: "Ladder at the back", created_by: user.id, created_at: created.created_at },
       ]);
+
+      // Not to nobody either.
+      const cleared = must(
+        await client
+          .from("service_plants")
+          .update({ created_by: null })
+          .eq("id", created.id)
+          .select("created_by"),
+        `${user.email} clears who recorded it`,
+      );
+      expect(cleared).toEqual([{ created_by: user.id }]);
     }
+  });
+
+  it("forgets who recorded a plant only when that member's account is deleted", async () => {
+    await rolledBack(async (db) => {
+      const member = randomUUID();
+      await db.query(
+        `insert into auth.users
+           (instance_id, id, aud, role, email, raw_user_meta_data, created_at, updated_at)
+         values ('00000000-0000-0000-0000-000000000000', $1, 'authenticated',
+                 'authenticated', $2, $3::jsonb, now(), now())`,
+        [member, `plant-${member.slice(0, 8)}@bsssolar.test`, JSON.stringify({ full_name: "Plant Desk" })],
+      );
+      await db.query(
+        "update public.profiles set role = 'supervisor', roles = '{supervisor}' where id = $1",
+        [member],
+      );
+      await db.query("select set_config('request.jwt.claims', $1, true)", [
+        JSON.stringify({ sub: member, role: "authenticated" }),
+      ]);
+      await db.query("set local role authenticated");
+      const plant = (
+        await db.query(
+          "insert into public.service_plants (client_name, client_phone) values ($1, '9847000123') returning id, created_by",
+          [`Recorded by a leaver ${RUN}`],
+        )
+      ).rows[0];
+      expect(plant.created_by).toBe(member);
+      await db.query("reset role");
+      await db.query("select set_config('request.jwt.claims', '', true)");
+
+      await db.query("delete from auth.users where id = $1", [member]);
+      const after = await db.query("select created_by from public.service_plants where id = $1", [
+        plant.id,
+      ]);
+      expect(after.rows[0].created_by).toBeNull();
+    });
   });
 
   it("engineers, coordinators and a coordinator who is also an engineer never reach the table", async () => {
@@ -138,6 +186,15 @@ describe("who reaches service_plants", () => {
 
       const insert = await client.from("service_plants").insert(plantValues(`By ${user.email}`));
       expect(insert.error?.code, user.email).toBe("42501");
+      // A live BSS client's number is refused in the same words: trying one
+      // says nothing of whether it is a BSS client (the guard runs before
+      // the insert policy, so it answers first).
+      const probe = await client
+        .from("service_plants")
+        .insert(plantValues(`Probe ${user.email}`, { consumer_number: ANAND_CONSUMER }));
+      expect(probe.error?.code, user.email).toBe("42501");
+      expect(probe.error?.message, user.email).toBe(insert.error?.message);
+      expect(probe.error?.message ?? "", user.email).not.toMatch(/BSS project/);
 
       const update = must(
         await client.from("service_plants").update({ notes: "x" }).eq("id", plantId).select("id"),
@@ -248,6 +305,42 @@ describe("what a plant must be", () => {
       .update({ consumer_number: ANAND_CONSUMER })
       .eq("id", id);
     expect(error?.code).toBe("23505");
+  });
+
+  it("is never a number inside a sale's imported field — trailing commas, or two numbers", async () => {
+    const padded = `44${Date.now()}`.slice(0, 13);
+    const first = `43${Date.now()}`.slice(0, 13);
+    const second = `42${Date.now()}`.slice(0, 13);
+    await fx.approvedProject({
+      workOrder: { client_name: `Padded sale ${RUN}`, consumer_number: `${padded},,,,,` },
+    });
+    await fx.approvedProject({
+      workOrder: { client_name: `Two connections ${RUN}`, consumer_number: `${first}, ${second}` },
+    });
+    const supervisor = await signedInAs(USERS.supervisor);
+    for (const number of [padded, `${padded.slice(0, 4)} ${padded.slice(4)}`, first, second]) {
+      const { error } = await supervisor
+        .from("service_plants")
+        .insert(plantValues(`Inside a field ${number}`, { consumer_number: number }));
+      expect(error?.code, number).toBe("23505");
+      expect(error?.message, number).toBe(
+        "This consumer number belongs to a BSS project: raise the ticket on that project",
+      );
+    }
+    // A longer number that merely contains one is another connection.
+    await fx.plant(plantValues("Longer", { consumer_number: `9${padded}` }));
+  });
+
+  it("holds one consumer number, so one plant per number has no way round it", async () => {
+    const number = `33${Date.now()}`.slice(0, 13);
+    const admin = await signedInAs(USERS.admin);
+    for (const typed of [`${number},`, `${number}, 3399999999999`, `${number};`, `${number} | x`]) {
+      const { error } = await admin
+        .from("service_plants")
+        .insert(plantValues(`Listed ${typed}`, { consumer_number: typed }));
+      expect(error?.code, typed).toBe("23514");
+      expect(error?.message, typed).toMatch(/service_plants_one_consumer_number/);
+    }
   });
 
   it("may share a number with a cancelled sale, and keeps one a sale took later", async () => {
