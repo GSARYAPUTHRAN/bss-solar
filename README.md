@@ -225,8 +225,12 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   projects list filtered to exactly those rows (*Payment: Balance outstanding*). The figure is
   only as good as the ledger: imported sales whose later payments were never entered show as
   owing. (The work-orders list's *Balance outstanding* is larger by design: it includes sales
-  awaiting approval.) Downloads: a **PDF** report and **CSV** files of the month's sales,
-  collections and the trend, and of still to collect (named by the day; no phone numbers).
+  awaiting approval.) On a past month the section says its figures are today's, not as at the
+  end of that month (contracts are not versioned, so a month-end balance cannot be rebuilt).
+  Downloads: a **PDF** report (with the still-to-collect block, no phone numbers) and **CSV**
+  files of the month's sales, collections and the trend, and of still to collect (named by
+  the day; no phone numbers). The report reads every sale, advance and project two
+  1,000-row pages at a time, with no date filter (still to collect needs every project).
 - **Services report** (office and supervisors, *Reports → Services*) — service visits
   completed per engineer and in total for a month or all time (routine / ad-hoc, charges
   billed), what each engineer has open, in progress and overdue now, a 12-month trend,
@@ -235,6 +239,30 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   **BSS projects** and **service-only plants**; the CSV has each visit's consumer number and
   kind of site. Complaints by brand stay BSS projects only.
 - **Scalable lists** — every list paginates, filters, sorts and searches **server-side** (URL-driven) via RLS-respecting Postgres views, so they hold up at large data volumes.
+- **Loading and waiting** — built for phones on mobile data:
+  - a thin **top bar** shows only while a page the person asked for is on its way (a link or
+    a button that opens another page); it never shows for Next's prefetches, a server action,
+    a background refresh, the bell's unread-count check or analytics, ends when the new page
+    has rendered, and is never left running after a Ctrl/Cmd/middle-click or a download.
+    After 8 seconds a small *Still loading — check your connection* note offers **Retry**;
+  - **filters, search, sort, paging, tabs and the report's month picker** show the new value
+    at once and keep the old rows on screen, dimmed and marked busy, until the new ones
+    arrive — never an empty table, never an overlay. A filter that matches nothing says
+    *No matches* with *Clear filters*, not the first-time "nothing here yet";
+  - a page opened from a list shows a **skeleton shaped like it**; the dashboard's tiles and
+    tables, and the projects incentive totals, stream in on their own, each with its own
+    *Try again* if it fails (only an error reference is shown);
+  - **only actions whose result must be seen before acting again block**, and only their own
+    form, dialog or button: payments, write-offs, refunds, incentive payments, approvals,
+    milestones, cancellations, deletes, team and role changes, import, sign-in and out. A
+    **money dialog** cannot be closed or sent twice while it saves, and carries one request
+    id per opening, so a retry after a lost answer records nothing new (the database refuses
+    a second row with the same id);
+  - the **projects board** reads only the columns its cards and search use, two pages at a
+    time, and draws 25 cards per lane with **Show all N** (the lane's count is always whole);
+    **Back** from a project returns to the board or list it was opened from, with its
+    filters. Dense lists of links (board cards, ticket cards, tiles) prefetch on touch,
+    hover or focus, not for being on screen.
 - **Search by consumer number and phone** — every search box (work orders, projects list and
   board, service tickets for the desk and coordinators, an engineer's worklist) finds a client
   by name, phone or KSEB consumer number however it was typed: "1156 30-4/012.5" is found as
@@ -700,7 +728,12 @@ Then make sure the team's accounts exist, **Check file**, and bulk-import. See
   the bell it rings), a solar sale from its required KSEB feasibility date through
   approval at Material Dispatch, the board's days-in-stage chip, commissioning with the
   panel and inverter brands (and the ticket filters by brand), to the invoices and
-  certificates handover and its WhatsApp message. Every spec owns the data it changes —
+  certificates handover and its WhatsApp message. The speed release adds: *Still to
+  collect* against the rows behind it (and office-only), a filter that keeps its rows while
+  it loads and a refresh with no overlay, a long board lane with *Show all* and Back to the
+  board or list, a money dialog that sends once (and records once after a lost answer), the
+  top bar for navigations only, and a 375 px phone pass over the dashboard, projects, board,
+  reports and new ticket. Every spec owns the data it changes —
   it deletes only what it created — so the suite can be re-run without resetting the
   database.
 - The **integration** suite counts some seed rows exactly (the one sale Rahul and Priya
