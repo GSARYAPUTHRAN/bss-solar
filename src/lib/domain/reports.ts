@@ -13,6 +13,7 @@ import { istDateOf } from "./dates";
 import { FINANCING_LABELS, PAYMENT_METHOD_LABELS } from "./payment";
 import { round2, splitUnits } from "./rounding";
 import { stillToCollect, type ToCollect } from "./to-collect";
+import { MONTH_END_NOTE, stillToCollectAt, type ToCollectAtMonthEnd } from "./to-collect-month-end";
 
 /**
  * The monthly management report (/reports): what the CEO and the office read
@@ -126,6 +127,11 @@ export interface ReportData {
   tickets: ReportTicket[];
   /** Instalments dated inside the report's range. */
   incentivePayments: ReportIncentivePayment[];
+  /**
+   * Ledger entries dated after the report's range (a past month only): what
+   * "still to collect as at the month end" takes back out of today's balances.
+   */
+  paymentsAfter?: ReportPayment[];
 }
 
 /**
@@ -1154,6 +1160,8 @@ export interface MonthlyReport {
   snapshot: ReportSnapshot;
   /** Live: what clients still owe, as of `generatedOn` (whichever month is selected). */
   toCollect: ToCollect;
+  /** A past month: what clients owed at its end (null for the current month). */
+  toCollectAtMonthEnd: ToCollectAtMonthEnd | null;
   sales: SaleLine[];
   collections: CollectionLine[];
 }
@@ -1191,6 +1199,9 @@ export function buildMonthlyReport(
       outstandingAmount: toCollect.commissioned.amount,
     },
     toCollect,
+    toCollectAtMonthEnd: period.soFar
+      ? null
+      : stillToCollectAt(data.sales, data.projects, data.paymentsAfter ?? [], period.current.to),
     sales: saleLines(prepared, period.current),
     collections: collectionLines(prepared, period.current),
   };
@@ -1244,7 +1255,11 @@ export const REPORT_NOTES: readonly { term: string; text: string }[] = [
   },
   {
     term: "Still to collect",
-    text: "Every live project's balance due: the contract total less the advance, contract payments and write-offs, plus refunds. Only balances above zero count, so an overpaid project never lowers it. Commissioned (handed over, for a custom plan) and in-progress projects are shown apart; the commissioned part is the dashboard's Outstanding Collections. Cancelled and refunded projects owe nothing; sales still awaiting approval and KSEB fees are not in it. By coordinator, a shared sale's balance is split evenly so the rows add up. As of today, whichever month is selected. Imported sales whose later payments were never entered show as still owing.",
+    text: "Every live project's balance due: the contract total less the advance, contract payments and write-offs, plus refunds. Only balances above zero count, so an overpaid project never lowers it. Commissioned (handed over, for a custom plan) and in-progress projects are shown apart; the commissioned part is the dashboard's Outstanding Collections. Cancelled and refunded projects owe nothing; sales still awaiting approval and KSEB fees are not in it. By coordinator, a shared sale's balance is split evenly so the rows add up. As of today, whichever month is selected; a past month also shows the figure as at its last day. Imported sales whose later payments were never entered show as still owing.",
+  },
+  {
+    term: "Still to collect at the month end",
+    text: `For a past month only, beside the live figure. ${MONTH_END_NOTE}`,
   },
   {
     term: "As of today",

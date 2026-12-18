@@ -12,12 +12,14 @@ import {
   type MonthlyReport,
 } from "@/lib/domain/reports";
 import { toCollectCsvRows, toCollectFileName } from "@/lib/domain/to-collect";
+import { monthEndCsvRows, monthEndFileName } from "@/lib/domain/to-collect-month-end";
 import { downloadCsv } from "./download-file";
 
 /**
  * The report's downloads, all built in the browser from the figures already on
  * the page: the executive PDF and four CSVs (sales, collections, the trend, and
- * still to collect — dated by the day, as it is live).
+ * still to collect — dated by the day, as it is live) — and, for a past
+ * month, still to collect as at its last day.
  */
 export function ReportDownloads({ report }: { report: MonthlyReport }) {
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -38,7 +40,12 @@ export function ReportDownloads({ report }: { report: MonthlyReport }) {
     }
   }
 
-  function csv(file: "sales" | "collections" | "trend" | "to-collect") {
+  function csv(file: "sales" | "collections" | "trend" | "to-collect" | "to-collect-at") {
+    if (file === "to-collect-at") {
+      const atEnd = report.toCollectAtMonthEnd;
+      if (atEnd) downloadCsv(monthEndFileName(atEnd.asAt), monthEndCsvRows(atEnd));
+      return;
+    }
     if (file === "to-collect") {
       downloadCsv(toCollectFileName(report.toCollect.asOf), toCollectCsvRows(report.toCollect));
       return;
@@ -84,6 +91,16 @@ export function ReportDownloads({ report }: { report: MonthlyReport }) {
         <FileSpreadsheet className="mr-1.5 h-4 w-4" />
         Still to collect (CSV)
       </Button>
+      {report.toCollectAtMonthEnd && (
+        <Button
+          variant="outline"
+          className={`${button} col-span-2`}
+          onClick={() => csv("to-collect-at")}
+        >
+          <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+          To collect at month end (CSV)
+        </Button>
+      )}
     </div>
   );
 }

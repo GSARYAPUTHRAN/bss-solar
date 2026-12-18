@@ -197,6 +197,35 @@ describe("buildReportDoc", () => {
     );
   });
 
+  it("prints a past month's still to collect as at its last day before the live one", () => {
+    const owing: ReportData = {
+      ...DATA,
+      sales: [...DATA.sales, sale(9, { projectId: "p-9", balanceDue: 0, orderDate: "2026-09-01" })],
+      projects: [
+        { workOrderId: "wo-9", isCompleted: false, completedAt: null, cancellation: null, cancelledOn: null },
+      ],
+      // Paid off in November: still owed at the end of October.
+      paymentsAfter: [
+        {
+          workOrderId: "wo-9",
+          paidOn: "2026-11-05",
+          amount: 80000,
+          purpose: "contract",
+          paidByOffice: false,
+          method: "upi",
+          reference: null,
+        },
+      ],
+    };
+    const text = pdfSource(buildReportDoc(report(owing, "2026-10")));
+    expect(text).toContain("Still to collect - as at 31 Oct 2026");
+    expect(text).toContain("Rs. 80,000.00");
+    expect(text.indexOf("Still to collect - as at 31 Oct 2026")).toBeLessThan(
+      text.indexOf("Still to collect - as of 24 Nov 2026"),
+    );
+    expect(pdfSource(buildReportDoc(report(owing)))).not.toContain("as at 3");
+  });
+
   it("builds an empty month without failing", () => {
     const empty = { sales: [], payments: [], projects: [], tickets: [], incentivePayments: [] };
     const text = pdfSource(buildReportDoc(report(empty, "2026-10")));

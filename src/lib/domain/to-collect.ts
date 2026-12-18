@@ -43,9 +43,8 @@ import { round2, splitUnits } from "./rounding";
  * Each sale counts once, however many coordinators share it. Sums are in whole
  * paise, so they agree with SQL's `sum(numeric)` to the paisa.
  *
- * Live, not "as at the end of the month": contracts are not versioned and many
- * imported projects have no commissioning or cancellation date, so a past
- * month's figure cannot be rebuilt truthfully.
+ * Live, as of today. A past month's report also shows the figure as at its
+ * last day, rebuilt from the ledger (`stillToCollectAt`, to-collect-month-end.ts).
  */
 
 /** A count of projects (or sales) and their amount, to the paisa. */

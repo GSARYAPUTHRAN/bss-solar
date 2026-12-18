@@ -8,6 +8,7 @@ import {
   type FigureFormat,
   type MonthlyReport,
 } from "./domain/reports";
+import { MONTH_END_NOTE } from "./domain/to-collect-month-end";
 
 /**
  * The monthly report as an A4 portrait PDF for the CEO and the team — the same
@@ -162,6 +163,9 @@ export function buildReportDoc(report: MonthlyReport): jsPDF {
     },
     y,
   );
+
+  // ---- a past month: still to collect as at its last day ----
+  y = monthEndTables(report, table, y);
 
   // ---- still to collect (live, as of the day it was made) ----
   y = toCollectTables(report, table, y);
@@ -453,6 +457,66 @@ function toCollectTables(report: MonthlyReport, table: TableFn, startY: number):
     },
     y,
   );
+}
+
+/**
+ * A past month: what clients owed at its end (rebuilt from the ledger), the
+ * summary then by coordinator. Nothing for the current month.
+ */
+function monthEndTables(report: MonthlyReport, table: TableFn, startY: number): number {
+  const t = report.toCollectAtMonthEnd;
+  if (!t) return startY;
+  const bold = (content: string) => ({ content, styles: { fontStyle: "bold" as const } });
+  let y = table(
+    `Still to collect - as at ${pdfDate(t.asAt)}`,
+    {
+      head: [["", "Projects", "Amount"]],
+      body: [
+        ["Commissioned / handed over", String(t.commissioned.count), pdfMoney(t.commissioned.amount)],
+        ...(t.commissionedUndated.count > 0
+          ? [
+              [
+                "  of which with no commissioning day on record",
+                String(t.commissionedUndated.count),
+                pdfMoney(t.commissionedUndated.amount),
+              ],
+            ]
+          : []),
+        ["In progress", String(t.inProgress.count), pdfMoney(t.inProgress.amount)],
+        [bold("Still to collect"), bold(String(t.total.count)), bold(pdfMoney(t.total.amount))],
+        [{ content: MONTH_END_NOTE, colSpan: 3, styles: { textColor: GREY, fontSize: 7 } }],
+      ],
+      columnStyles: rightAligned([1, 2]),
+    },
+    startY,
+  );
+  if (t.total.count === 0) return y;
+  const c = t.coordinators;
+  y = table(
+    `Still to collect per coordinator - as at ${pdfDate(t.asAt)}`,
+    {
+      head: [["Coordinator", "Projects", "Commissioned", "In progress", "Total"]],
+      body: c.rows.map((r) => [
+        r.name,
+        String(r.projects),
+        pdfMoney(r.dueNow),
+        pdfMoney(r.inProgress),
+        pdfMoney(r.total),
+      ]),
+      foot: [
+        [
+          "Total",
+          String(c.totals.projects),
+          pdfMoney(c.totals.dueNow),
+          pdfMoney(c.totals.inProgress),
+          pdfMoney(c.totals.total),
+        ],
+      ],
+      columnStyles: rightAligned([1, 2, 3, 4]),
+    },
+    y,
+  );
+  return y;
 }
 
 /** Builds the report and triggers the browser download (bss-report-YYYY-MM.pdf). */

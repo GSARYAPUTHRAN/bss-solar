@@ -117,7 +117,10 @@ describe("Reports page — access and the month", () => {
 
   it("defaults to the current month in India, read from the last financial year on", async () => {
     await renderPage();
-    expect(load).toHaveBeenCalledWith({ from: "2025-04-01", to: "2026-11-24" });
+    expect(load).toHaveBeenCalledWith(
+      { from: "2025-04-01", to: "2026-11-24" },
+      { paymentsAfter: undefined },
+    );
     expect(screen.getByTestId("report-comparing")).toHaveTextContent(
       "November 2026 so far (1–24 Nov 2026), compared day for day with 1–24 Oct 2026 and 1–24 Nov 2025.",
     );
@@ -125,12 +128,19 @@ describe("Reports page — access and the month", () => {
 
   it.each(["2026-13", "garbage", "2027-01"])("treats ?month=%s as the current month", async (month) => {
     await renderPage(month);
-    expect(load).toHaveBeenCalledWith({ from: "2025-04-01", to: "2026-11-24" });
+    expect(load).toHaveBeenCalledWith(
+      { from: "2025-04-01", to: "2026-11-24" },
+      { paymentsAfter: undefined },
+    );
   });
 
   it("reports a past month whole", async () => {
     await renderPage("2026-10");
-    expect(load).toHaveBeenCalledWith({ from: "2025-04-01", to: "2026-10-31" });
+    // A past month also reads the ledger after its end (as at the month end).
+    expect(load).toHaveBeenCalledWith(
+      { from: "2025-04-01", to: "2026-10-31" },
+      { paymentsAfter: "2026-10-31" },
+    );
     expect(screen.getByTestId("report-comparing")).toHaveTextContent(
       "October 2026, compared with Sep 2026 and Oct 2025.",
     );

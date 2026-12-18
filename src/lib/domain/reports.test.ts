@@ -1078,6 +1078,33 @@ describe("buildMonthlyReport", () => {
     expect(past.toCollect).toEqual(now.toCollect);
   });
 
+  it("adds the month-end figure for a past month only, without later payments", () => {
+    const owed = sale({ projectState: "active", balanceDue: 0, orderDate: "2025-01-02" });
+    const d = data({
+      sales: [owed],
+      projects: [
+        { workOrderId: owed.id, isCompleted: false, completedAt: null, cancellation: null, cancelledOn: null },
+      ],
+      paymentsAfter: [
+        {
+          workOrderId: owed.id,
+          paidOn: "2025-04-02",
+          amount: 7000,
+          purpose: "contract",
+          paidByOffice: false,
+          method: "upi",
+          reference: null,
+        },
+      ],
+    });
+    const past = buildMonthlyReport(d, reportPeriod("2025-03", TODAY), SNAPSHOT, TODAY);
+    expect(past.toCollectAtMonthEnd?.asAt).toBe("2025-03-31");
+    expect(past.toCollectAtMonthEnd?.total).toEqual({ count: 1, amount: 7000 });
+    expect(past.toCollect.total.count).toBe(0);
+    const now = buildMonthlyReport(d, reportPeriod(TODAY.slice(0, 7), TODAY), SNAPSHOT, TODAY);
+    expect(now.toCollectAtMonthEnd).toBeNull();
+  });
+
   it("is a report of zeros for an empty business", () => {
     const report = buildMonthlyReport(data(), reportPeriod("2026-11", TODAY), SNAPSHOT, TODAY);
     expect(report.kpis.every((k) => k.value === 0 && k.vsPrevious === null)).toBe(true);
