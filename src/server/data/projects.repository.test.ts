@@ -485,6 +485,33 @@ describe("projectsRepository.page — filters agree with the row predicates", ()
   });
 });
 
+describe("projectsRepository.recent", () => {
+  it("is the list's first page in its default order, read once and never counted", async () => {
+    response = { data: [{ id: "p-1" }], error: null };
+    expect(await projectsRepository.recent(8)).toEqual([{ id: "p-1" }]);
+    expect(queries).toHaveLength(1);
+    expect(lastQuery().table).toBe("projects_list");
+    expect(lastQuery().calls).toEqual([
+      ["select", "*"],
+      ["order", "created_at", { ascending: false, nullsFirst: false }],
+      ["order", "id", { ascending: true }],
+      ["range", 0, 7],
+    ]);
+    // The same order page() uses when nothing is picked.
+    await projectsRepository.page(params({}, { pageSize: 8 }));
+    expect(lastQuery().calls.slice(1)).toEqual([
+      ["order", "created_at", { ascending: false, nullsFirst: false }],
+      ["order", "id", { ascending: true }],
+      ["range", 0, 7],
+    ]);
+  });
+
+  it("throws on a failed read instead of an empty table", async () => {
+    response = { data: null, error: { message: "boom" } };
+    await expect(projectsRepository.recent(5)).rejects.toThrow("Could not load projects: boom");
+  });
+});
+
 describe("projectsRepository.page — search and order", () => {
   it("searches the combined coordinator names", async () => {
     await projectsRepository.page(params({}, { q: "Abhijith" }));

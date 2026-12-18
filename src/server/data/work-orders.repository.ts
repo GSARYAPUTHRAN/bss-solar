@@ -201,16 +201,22 @@ export const workOrdersRepository = {
   },
 
   /** Most-recent slice (flattened rows) for dashboard/overview contexts. */
+  /**
+   * The dashboard's latest sales: the list's default order (`page()` with no
+   * sort — newest order date, then newest created, then `id`), one read and
+   * no count of the whole view, which nothing here shows. A failed read throws.
+   */
   async recent(limit: number): Promise<WorkOrderListRow[]> {
-    const { rows } = await this.page({
-      page: 1,
-      pageSize: limit,
-      q: "",
-      sort: null,
-      dir: "desc",
-      filters: {},
-    });
-    return rows;
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("work_orders_list")
+      .select("*")
+      .order("order_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(0, limit - 1);
+    if (error) throw new Error(`Could not load work orders: ${error.message}`);
+    return (data ?? []) as WorkOrderListRow[];
   },
 
   /**

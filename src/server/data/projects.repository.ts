@@ -377,16 +377,21 @@ export const projectsRepository = {
   },
 
   /** Most-recent slice (flattened rows) for dashboard/overview contexts. */
+  /**
+   * The dashboard's latest projects: the list's default order (`page()` with
+   * no sort — newest first, then `id`), one read and no count of the whole
+   * view, which nothing here shows. A failed read throws.
+   */
   async recent(limit: number): Promise<ProjectListRow[]> {
-    const { rows } = await this.page({
-      page: 1,
-      pageSize: limit,
-      q: "",
-      sort: null,
-      dir: "desc",
-      filters: {},
-    });
-    return rows;
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("projects_list")
+      .select("*")
+      .order("created_at", { ascending: false, nullsFirst: false })
+      .order("id", { ascending: true })
+      .range(0, limit - 1);
+    if (error) throw new Error(`Could not load projects: ${error.message}`);
+    return (data ?? []) as ProjectListRow[];
   },
 
   /**
@@ -397,8 +402,9 @@ export const projectsRepository = {
    *
    * The filters mirror the row predicates in lib/domain/project-list.ts
    * (matchesProjectStatus, matchesFeasibilityFilter, matchesCoordinator,
-   * matchesSaleIncentiveFilter, matchesProjectPayment), which the board and client-mode tables apply to
-   * the same rows; projects.repository.test.ts pins the two together.
+   * matchesSaleIncentiveFilter, matchesProjectPayment), which the board and
+   * client-mode tables apply to the same rows; projects.repository.test.ts
+   * pins the two together.
    */
   async page(params: PageParams): Promise<PageResult<ProjectListRow>> {
     const supabase = await createClient();
