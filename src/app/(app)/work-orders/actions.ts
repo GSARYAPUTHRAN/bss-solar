@@ -41,7 +41,13 @@ import {
 import { canEditContractTerms } from "@/lib/domain/payment";
 import { feasibilityDateRefusal } from "@/lib/domain/project-settings";
 import { isOfficeRole } from "@/lib/domain/role";
-import { approvalMessage, feasibilityDateLocked } from "@/lib/domain/work-order-feasibility";
+import {
+  approvalBlockedMessage,
+  approvalMessage,
+  approvalMissing,
+  feasibilityDateLocked,
+  siteSurveyLocked,
+} from "@/lib/domain/work-order-feasibility";
 
 function withError(path: string, message: string): string {
   return `${path}?error=${encodeURIComponent(message)}`;
@@ -226,6 +232,8 @@ export async function updateWorkOrder(formData: FormData) {
     previousPlan: workOrder.plan_type,
     previousFeasibilityDate: workOrder.feasibility_date,
     feasibilityDateLocked: feasibilityDateLocked(profile.role, workOrder),
+    previousSiteSurveyOn: workOrder.site_survey_on ?? null,
+    siteSurveyLocked: siteSurveyLocked(profile.role, workOrder),
     // A custom plan switched to a solar plant is a new solar sale: it comes
     // with its date, as one logged that way does. (Still a custom plan, the
     // order carries none, so this asks nothing.)
@@ -355,11 +363,16 @@ export async function approveWorkOrder(formData: FormData) {
   const wo = await workOrdersRepository.byId(id);
   if (!wo) redirect(withError(`/work-orders/${id}`, "Work order not found."));
 
+  // A solar sale is approved with its site survey date and KSEB feasibility
+  // date (the database refuses it otherwise, with the same words).
+  const blocked = approvalBlockedMessage(approvalMissing(wo));
+  if (blocked && wo.status !== "approved") redirect(withError(`/work-orders/${id}`, blocked));
+
   const statusRes = await workOrdersRepository.setStatus(id, "approved");
   if (statusRes.error) redirect(withError(`/work-orders/${id}`, statusRes.error));
 
-  // Create the active project (a DB trigger seeds its milestones: the nine KSEB
-  // stages, or one Handover step for a custom plan).
+  // Create the active project (a DB trigger seeds its milestones: the eight
+  // solar steps, or one Handover step for a custom plan; none is completed).
   // Guard against duplicates if approve is pressed twice.
   if (!(await projectsRepository.existsForWorkOrder(id))) {
     const projRes = await projectsRepository.createForWorkOrder(
@@ -387,11 +400,7 @@ export async function approveWorkOrder(formData: FormData) {
   revalidateWorkOrder(id, projectId);
   const back = withFlash(
     `/work-orders/${id}`,
-    approvalMessage({
-      planType: wo.plan_type,
-      feasibilityDate: wo.feasibility_date,
-      stage: approvedNow ? (project?.current_stage ?? null) : null,
-    }),
+    approvalMessage(),
   );
   // The work has started: offer to tell the customer on WhatsApp (the page
   // shows the message when it is still true — a live project, not completed).

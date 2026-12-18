@@ -17,6 +17,7 @@ import {
 import { AdvanceDetailsFields } from "@/components/work-orders/advance-details-fields";
 import { ContractTermsFields } from "@/components/work-orders/contract-terms-fields";
 import { FeasibilityDateField } from "@/components/work-orders/feasibility-date-field";
+import { SiteSurveyDateField } from "@/components/work-orders/site-survey-date-field";
 import { FinancingFields } from "@/components/work-orders/financing-fields";
 import { PlanFields } from "@/components/work-orders/plan-fields";
 import { TOUCH_INPUT } from "@/components/work-orders/touch";
@@ -60,6 +61,7 @@ export function WorkOrderForm({
   team,
   contractTermsLocked = false,
   feasibilityLocked = false,
+  siteSurveyLocked = false,
   error,
   cancelHref,
   submitLabel,
@@ -76,6 +78,8 @@ export function WorkOrderForm({
   contractTermsLocked?: boolean;
   /** Show the feasibility date read-only (see `feasibilityDateLocked`). */
   feasibilityLocked?: boolean;
+  /** Show the site survey date read-only (see `siteSurveyLocked`). */
+  siteSurveyLocked?: boolean;
   error?: string;
   cancelHref: string;
   submitLabel: string;
@@ -189,6 +193,12 @@ export function WorkOrderForm({
             className={TOUCH_INPUT}
           />
         </FormField>
+        <SiteSurveyDateField
+          defaultValue={wo?.site_survey_on}
+          defaultPlan={wo?.plan_type ?? "solar"}
+          today={todayISO()}
+          locked={siteSurveyLocked}
+        />
         <FeasibilityDateField
           defaultValue={wo?.feasibility_date}
           defaultPlan={wo?.plan_type ?? "solar"}

@@ -41,7 +41,11 @@ import { isSaleCoordinator, teamAuthority } from "@/lib/domain/coordinators";
 import { amount, ledgerTotals, withLedger } from "@/lib/domain/payment";
 import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
 import { linkedProjectNote } from "@/lib/domain/work-order-list";
-import { workOrderFeasibility } from "@/lib/domain/work-order-feasibility";
+import {
+  approvalBlockedMessage,
+  approvalMissing,
+  workOrderFeasibility,
+} from "@/lib/domain/work-order-feasibility";
 
 export const metadata = { title: "Work Order" };
 
@@ -88,6 +92,9 @@ export default async function WorkOrderDetailPage({
   const projectNote = project ? linkedProjectNote(project, wo.plan_type) : null;
   // The clock runs from the sale: before approval too, until commissioning.
   const feasibility = workOrderFeasibility(wo, todayISO());
+  // A solar sale is approved with its site survey and KSEB feasibility dates.
+  const missing = approvalMissing(wo);
+  const blocked = approvalBlockedMessage(missing);
   // Approved, its project under way: tell the customer the work has started
   // (free WhatsApp click-to-chat) — offered after approving (`?wa=started`) too.
   const started =
@@ -210,6 +217,12 @@ export default async function WorkOrderDetailPage({
           <Field label="KSEB section" value={wo.kseb_section} />
           {wo.plan_type === "solar" && (
             <Field
+              label="Site survey date"
+              value={wo.site_survey_on ? formatDate(wo.site_survey_on) : "Not recorded yet"}
+            />
+          )}
+          {wo.plan_type === "solar" && (
+            <Field
               label="KSEB feasibility date"
               className="sm:col-span-2"
               value={
@@ -329,11 +342,29 @@ export default async function WorkOrderDetailPage({
         {isAdmin && (
           <>
             <Separator />
+            {wo.status !== "approved" && blocked && (
+              <p
+                id="approve-blocked"
+                data-testid="approve-blocked"
+                className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
+              >
+                {blocked} Add {missing.length === 1 ? "it" : "them"} under{" "}
+                <Link href={`/work-orders/${wo.id}/edit`} className="font-medium underline">
+                  Edit
+                </Link>{" "}
+                (the sale&apos;s coordinators can too).
+              </p>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               {wo.status !== "approved" && (
                 <form action={approveWorkOrder}>
                   <input type="hidden" name="id" value={wo.id} />
-                  <SubmitButton className="h-10 md:h-8" loadingText="Approving…">
+                  <SubmitButton
+                    className="h-11 md:h-8"
+                    loadingText="Approving…"
+                    disabled={blocked !== null}
+                    aria-describedby={blocked ? "approve-blocked" : undefined}
+                  >
                     <CheckCircle2 className="mr-2 h-4 w-4" /> Approve & Create
                     Project
                   </SubmitButton>
