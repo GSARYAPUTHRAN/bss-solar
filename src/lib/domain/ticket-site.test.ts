@@ -10,6 +10,7 @@ import {
   siteMapLink,
   siteSummary,
   startedOnLabel,
+  undatedStartLabel,
   type TicketSiteFacts,
 } from "./ticket-site";
 
@@ -67,6 +68,16 @@ describe("who installed it", () => {
     expect(startedOnLabel(PROJECT)).toBe("Commissioned on");
     expect(startedOnLabel(PLANT)).toBe("Installed on");
     expect(startedOnLabel({ site_kind: null })).toBe("Commissioned on");
+  });
+
+  it("with no date on record, says not commissioned only for a project that is not", () => {
+    expect(undatedStartLabel({ site_kind: "project", site_completed: false })).toBe("Not commissioned yet");
+    expect(undatedStartLabel({ site_kind: "project", site_completed: true })).toBe(
+      "Commissioned — date not recorded",
+    );
+    expect(undatedStartLabel({ site_kind: "project" })).toBe("Not recorded");
+    expect(undatedStartLabel({ site_kind: "service_plant", site_completed: true })).toBeNull();
+    expect(undatedStartLabel({ site_kind: null, site_completed: null })).toBeNull();
   });
 });
 

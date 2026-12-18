@@ -1,4 +1,4 @@
-import { spreadsheetText, toCsv } from "@/lib/csv";
+import { spreadsheetReference, spreadsheetText, toCsv } from "@/lib/csv";
 import type { TicketSiteKind, TicketStatus, TicketType } from "@/lib/types";
 import { isIsoDate, istDateOf, monthKey, monthName } from "./dates";
 import {
@@ -568,7 +568,8 @@ export const SITE_KIND_LABELS: Record<TicketSiteKind, string> = {
  * The completed list as CSV (no BOM — the download adds it): dates as
  * YYYY-MM-DD, amounts as plain numbers. The customer and engineer names and
  * the consumer number are typed text and go through `spreadsheetText`, so one
- * typed as a formula stays text in Excel.
+ * typed as a formula stays text in Excel; a consumer number typed as digits
+ * alone stays whole (`spreadsheetReference`).
  */
 export function servicesCsv(list: readonly CompletedService[]): string {
   return toCsv([
@@ -580,7 +581,7 @@ export function servicesCsv(list: readonly CompletedService[]): string {
       spreadsheetText(s.engineer),
       SERVICE_TYPE_LABELS[s.ticketType],
       s.total.toFixed(2),
-      spreadsheetText(s.consumerNumber ?? ""),
+      spreadsheetReference(s.consumerNumber ?? ""),
       s.siteKind ? SITE_KIND_LABELS[s.siteKind] : "",
     ]),
   ]);

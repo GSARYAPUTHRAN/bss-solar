@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { decodeCsvBytes, parseCsv, parseCsvRecords, spreadsheetText, toCsv } from "./csv";
+import {
+  decodeCsvBytes,
+  parseCsv,
+  parseCsvRecords,
+  spreadsheetReference,
+  spreadsheetText,
+  toCsv,
+} from "./csv";
 
 describe("parseCsv", () => {
   it("parses simple rows", () => {
@@ -322,5 +329,29 @@ describe("spreadsheetText", () => {
     const cell = spreadsheetText('=1+1,"x"');
     expect(toCsv([[cell]])).toBe(`"'=1+1,""x"""`);
     expect(parseCsv(toCsv([[cell]]))).toEqual({ rows: [[`'=1+1,"x"`]], lines: [1] });
+  });
+});
+
+describe("spreadsheetReference", () => {
+  it.each([
+    ["1145459024941", "\t1145459024941"],
+    ["114545902494", "\t114545902494"],
+    ["0471243932", "\t0471243932"],
+  ])("keeps the digits-only reference %j whole in Excel", (value, kept) => {
+    expect(spreadsheetReference(value)).toBe(kept);
+    // Quoted, as a cell starting with whitespace is, and read back exactly.
+    expect(parseCsv(toCsv([[kept]]))).toEqual({ rows: [[kept]], lines: [1] });
+  });
+
+  it.each(["11456 7890-1234", "12345678901", "", "Applied"])(
+    "leaves %j as it is: Excel keeps it",
+    (value) => {
+      expect(spreadsheetReference(value)).toBe(value);
+    },
+  );
+
+  it("is free text otherwise: a formula stays text", () => {
+    expect(spreadsheetReference("=1+1")).toBe("'=1+1");
+    expect(spreadsheetReference("-1145459024941")).toBe("'-1145459024941");
   });
 });

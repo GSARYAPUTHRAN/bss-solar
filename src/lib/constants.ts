@@ -50,6 +50,14 @@ export const LOGIN_RATE_LIMIT = { max: 5, windowMs: 15 * 60 * 1000 };
 export const LIST_QUERY_LIMIT = 1000;
 
 /**
+ * The most projects the Project Tracker's board is given, read a page at a
+ * time past PostgREST's 1000 rows a request: every one today (~1,150), with
+ * room to grow, so a list that grows without bound cannot swamp a phone. The
+ * board says when it stops there.
+ */
+export const BOARD_LIMIT = 5000;
+
+/**
  * Shown when a server action call itself fails (offline, dropped mobile
  * connection, a deploy in between) — as opposed to an error the action returns.
  */

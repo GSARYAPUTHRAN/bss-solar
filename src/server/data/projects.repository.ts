@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { LIST_QUERY_LIMIT, STAGE_LABELS } from "@/lib/constants";
+import { BOARD_LIMIT, STAGE_LABELS } from "@/lib/constants";
 import {
   fetchCountedPage,
   rangeFor,
@@ -26,6 +26,7 @@ import {
 } from "@/lib/domain/project-list";
 import { deleteRolesLabel } from "@/lib/domain/role";
 import { oneToOne } from "./embeds";
+import { readAllPages } from "./read-all";
 import type { PlantEquipment } from "@/lib/domain/equipment";
 import type { DocumentsHandoverInput } from "@/lib/domain/documents-handover";
 import type {
@@ -316,21 +317,34 @@ type BriefRow = Omit<
  */
 export const projectsRepository = {
   /**
-   * Rows for the board (bounded, newest first). The board reads the flattened
-   * view: payment state comes from the payments ledger and the feasibility
-   * clock from SQL, neither of which a plain projects select can provide.
+   * Rows for the board, newest first: every project the caller may see — read
+   * a page at a time, past PostgREST's 1000 rows a request, since the board's
+   * search looks across all of them — up to `limit` ({@link BOARD_LIMIT}; the
+   * board says when it stopped there). The board reads the flattened view:
+   * payment state comes from the payments ledger and the feasibility clock
+   * from SQL, neither of which a plain projects select can provide. A failed
+   * read is logged and shows an empty board, as before.
    */
-  async board(limit: number = LIST_QUERY_LIMIT): Promise<ProjectListRow[]> {
+  async board(limit: number = BOARD_LIMIT): Promise<ProjectListRow[]> {
     const supabase = await createClient();
-    const { data } = await supabase
-      .from("projects_list")
-      .select("*")
-      .order("created_at", { ascending: false })
-      // Unique last (an import's rows share one created_at): the same rows make
-      // the cut every time.
-      .order("id", { ascending: true })
-      .limit(limit);
-    return (data as ProjectListRow[] | null) ?? [];
+    try {
+      return await readAllPages<ProjectListRow>(
+        (from, to) =>
+          supabase
+            .from("projects_list")
+            .select("*")
+            .order("created_at", { ascending: false })
+            // Unique last (an import's rows share one created_at): the pages
+            // neither skip nor repeat a row, and the same rows make the cut.
+            .order("id", { ascending: true })
+            .range(from, to),
+        (message) => new Error(message),
+        limit,
+      );
+    } catch (error) {
+      console.error("[projects] board unavailable:", error);
+      return [];
+    }
   },
 
   /** Most-recent slice (flattened rows) for dashboard/overview contexts. */
