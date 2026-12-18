@@ -7,10 +7,12 @@ import {
   runFeasibilityAlerts,
 } from "@/server/cron/feasibility";
 import { loadMeterWaiting, runMeterReminders } from "@/server/cron/meter";
+import { loadCollectionWatches, runCollectionAlerts } from "@/server/cron/collections";
 
 /**
  * Daily scheduled job (vercel.json: 02:30 UTC = 08:00 IST). Today it sends the
- * KSEB feasibility alerts and the Meter Installation reminders; add further
+ * KSEB feasibility alerts, the Meter Installation reminders and the collection
+ * desk's follow-up alerts (office only); add further
  * daily jobs here. Public in the proxy
  * (no session cookie on a cron call) — the bearer secret is the only gate.
  */
@@ -51,14 +53,22 @@ export async function GET(request: NextRequest) {
   const meter = await attempt("meter reminders", () =>
     runMeterReminders({ today, loadWaiting: loadMeterWaiting, deliver }),
   );
-  if (!feasibility.ok || !meter.ok) {
+  const collections = await attempt("collection alerts", () =>
+    runCollectionAlerts({ today, loadWatches: loadCollectionWatches, deliver }),
+  );
+  if (!feasibility.ok || !meter.ok || !collections.ok) {
     return NextResponse.json(
       { ok: false, error: "The daily job failed. See the server logs." },
       { status: 500, headers: NO_STORE },
     );
   }
   return NextResponse.json(
-    { ok: true, feasibility: feasibility.report, meter: meter.report },
+    {
+      ok: true,
+      feasibility: feasibility.report,
+      meter: meter.report,
+      collections: collections.report,
+    },
     { headers: NO_STORE },
   );
 }

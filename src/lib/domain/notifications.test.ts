@@ -125,6 +125,22 @@ const EVENTS: { [K in EmittedNotificationType]: EventOf<K> } = {
     days: 14,
     enteredOn: "2026-12-04",
   },
+  "collection.followups_due": {
+    type: "collection.followups_due",
+    actorId: null,
+    date: "2026-12-18",
+    dueToday: 3,
+    overdue: 2,
+  },
+  "collection.promise_missed": {
+    type: "collection.promise_missed",
+    actorId: null,
+    followupId: "fu-1",
+    workOrderId: "wo-1",
+    clientName: "Anil Kumar",
+    promisedOn: "2026-12-15",
+    balanceDue: 45000,
+  },
   "project.commissioned": {
     type: "project.commissioned",
     actorId: "admin-1",
@@ -473,6 +489,8 @@ describe("audienceFor", () => {
     ["project.documents_ready", office(["coord-1"])],
     ["project.documents_handed_over", office(["coord-1"])],
     ["payment.recorded", only(["coord-1"])],
+    ["collection.followups_due", office()],
+    ["collection.promise_missed", office()],
     ["incentive.updated", only(["coord-1"])],
     ["incentive.paid", only(["coord-1"])],
     ["ticket.assigned", only(["eng-1"])],
@@ -761,7 +779,8 @@ describe("describe — invariants for every event", () => {
         event.type.startsWith("feasibility.") ||
         event.type === "project.documents_ready" ||
         event.type === "project.meter_due" ||
-        event.type === "project.meter_reminder";
+        event.type === "project.meter_reminder" ||
+        event.type.startsWith("collection.");
       if (once) expect(describeEvent(event).dedupeKey).toEqual(expect.any(String));
       else expect(describeEvent(event).dedupeKey).toBeNull();
     }
@@ -1291,9 +1310,29 @@ describe("describe — content per type", () => {
     expect(describeEvent({ ...expiring, workOrderId: "wo-2" }).pushTag).toBe("feasibility:wo-2");
     // Nothing else sets one: the dedupe key (or nothing) tags it.
     for (const event of VARIANTS) {
-      if (event.type.startsWith("feasibility.") || event.type === "project.meter_reminder") continue;
+      if (
+        event.type.startsWith("feasibility.") ||
+        event.type === "project.meter_reminder" ||
+        event.type === "collection.followups_due"
+      ) {
+        continue;
+      }
       expect(describeEvent(event)).not.toHaveProperty("pushTag");
     }
+  });
+
+  it("collection alerts link to the desk's list, never to a client by name, once each", () => {
+    const due = describeEvent(EVENTS["collection.followups_due"]);
+    expect(due).toMatchObject({
+      title: "5 collection follow-ups due",
+      body: "3 due today, 2 overdue.",
+      link: "/collections?followup=due",
+      dedupeKey: "collection.followups_due:2026-12-18",
+    });
+    const missed = describeEvent(EVENTS["collection.promise_missed"]);
+    expect(missed.link).toBe("/collections?followup=broken");
+    expect(missed.dedupeKey).toBe("collection.promise_missed:fu-1");
+    expect(missed.body).toContain("Anil Kumar promised to pay by");
   });
 
   it("links a pending work order's alert to the work order, a project's to the project", () => {

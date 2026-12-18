@@ -58,6 +58,8 @@ export const NOTIFICATION_TYPES = {
   "project.documents_ready": { label: "Documents ready to hand over", push: true, category: "project" },
   "project.documents_handed_over": { label: "Documents handed over", push: true, category: "project" },
   "payment.recorded": { label: "Payment recorded", push: true, category: "payment" },
+  "collection.followups_due": { label: "Collection follow-ups due", push: true, category: "payment" },
+  "collection.promise_missed": { label: "Payment promise passed", push: true, category: "payment" },
   "incentive.updated": { label: "Incentive updated", push: true, category: "payment" },
   "incentive.paid": { label: "Incentive instalment paid", push: true, category: "payment" },
   "ticket.assigned": { label: "Service ticket assigned", push: true, category: "service" },
@@ -207,6 +209,23 @@ export type NotificationEvent = Actor &
         days: number;
         /** The day the project entered the step (dedupe key: a later visit starts again). */
         enteredOn: string;
+      }
+    | {
+        /** The daily digest of the collection desk's follow-ups due (office only). */
+        type: "collection.followups_due";
+        /** IST day it is for (dedupe key: once a day). */
+        date: string;
+        dueToday: number;
+        overdue: number;
+      }
+    | {
+        /** A client's promised payment day passed with no payment since (office only). */
+        type: "collection.promise_missed";
+        followupId: string;
+        workOrderId: string;
+        clientName: string;
+        promisedOn: string;
+        balanceDue: number;
       }
     | {
         type: "project.commissioned";
@@ -390,6 +409,8 @@ export function audienceFor(event: NotificationEvent): Audience {
   switch (event.type) {
     case "work_order.submitted":
     case "ticket.status_changed":
+    case "collection.followups_due":
+    case "collection.promise_missed":
       return { office: true, supervisors: false, users: [] };
     case "work_order.assigned":
     case "work_order.approved":
@@ -700,6 +721,29 @@ export function describe(event: NotificationEvent): NotificationMessage {
         }. KSEB inspection is next.`,
         `/projects/${event.projectId}`,
       );
+    case "collection.followups_due": {
+      const total = event.dueToday + event.overdue;
+      return {
+        title: `${total} collection follow-up${total === 1 ? "" : "s"} due`,
+        body:
+          event.overdue > 0
+            ? `${event.dueToday} due today, ${event.overdue} overdue.`
+            : `${event.dueToday} due today.`,
+        link: "/collections?followup=due",
+        // Once a day.
+        dedupeKey: `collection.followups_due:${event.date}`,
+        pushTag: "collection.followups_due",
+      };
+    }
+    case "collection.promise_missed":
+      return {
+        title: "Payment promise passed",
+        body: `${event.clientName} promised to pay by ${formatDate(event.promisedOn)} — ${formatCurrency(event.balanceDue)} still due.`,
+        // The list, never the client's name, in the link.
+        link: "/collections?followup=broken",
+        // Once per promise.
+        dedupeKey: `collection.promise_missed:${event.followupId}`,
+      };
     case "project.meter_reminder":
       return {
         title: `Meter installation pending for ${event.days} days`,
@@ -944,6 +988,60 @@ export function meterReminderEvents(wait: MeterWait, today: string): Notificatio
       enteredOn,
     },
   ];
+}
+
+/** A sale's latest collection follow-up, as the daily alerts read it. */
+export interface CollectionFollowupWatch {
+  followupId: string;
+  workOrderId: string;
+  clientName: string;
+  /** A live project (not cancelled or refunded) with a balance above zero. */
+  owing: boolean;
+  balanceDue: number;
+  nextFollowupOn: string | null;
+  promisedOn: string | null;
+  /** The India day the follow-up was logged. */
+  loggedOn: string;
+  /** The last contract payment, if any. */
+  lastPaymentOn: string | null;
+}
+
+/** A promise that passed longer ago than this is not announced (a first run must not flood). */
+export const PROMISE_MISSED_LOOKBACK_DAYS = 7;
+
+/**
+ * The collection desk's daily alerts, to the office only: one digest of the
+ * follow-ups due today and overdue (once a day), and one alert per promised
+ * payment day that has passed with no contract payment since the promise was
+ * logged (once per promise; promises older than a week are left to the desk's
+ * filter). Only sales that still owe money count.
+ */
+export function collectionAlertEvents(
+  watches: readonly CollectionFollowupWatch[],
+  today: string,
+): NotificationEvent[] {
+  const owing = watches.filter((w) => w.owing && w.balanceDue > 0);
+  const dueToday = owing.filter((w) => w.nextFollowupOn === today).length;
+  const overdue = owing.filter((w) => w.nextFollowupOn !== null && w.nextFollowupOn < today).length;
+  const events: NotificationEvent[] = [];
+  if (dueToday + overdue > 0) {
+    events.push({ type: "collection.followups_due", actorId: null, date: today, dueToday, overdue });
+  }
+  for (const w of owing) {
+    if (!w.promisedOn || w.promisedOn >= today) continue;
+    if (diffDays(w.promisedOn, today) > PROMISE_MISSED_LOOKBACK_DAYS) continue;
+    if (w.lastPaymentOn && w.lastPaymentOn >= w.loggedOn) continue;
+    events.push({
+      type: "collection.promise_missed",
+      actorId: null,
+      followupId: w.followupId,
+      workOrderId: w.workOrderId,
+      clientName: w.clientName,
+      promisedOn: w.promisedOn,
+      balanceDue: w.balanceDue,
+    });
+  }
+  return events;
 }
 
 /** One sale's feasibility clock, as the daily alerts read it. */
