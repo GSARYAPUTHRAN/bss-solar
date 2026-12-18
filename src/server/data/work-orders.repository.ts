@@ -187,6 +187,10 @@ export interface SetCoordinatorsResult {
   code?: string;
 }
 
+/** A reject that changed nothing: approved meanwhile, gone, or not the caller's. */
+export const REJECT_REFUSED =
+  "The work order was not rejected — it may have been approved meanwhile. Refresh the page.";
+
 export const workOrdersRepository = {
   async list(limit: number = LIST_QUERY_LIMIT): Promise<WorkOrderDetail[]> {
     const supabase = await createClient();
@@ -269,9 +273,13 @@ export const workOrdersRepository = {
       if (isPlanFilter(plan)) query = query.eq("plan_type", plan);
       // "Money still to collect" across the CRM, regardless of project stage. A
       // cancelled or refunded project's balance is no longer receivable, and a
-      // rejected sale was never owed.
+      // rejected sale without a project was never owed (one with a live
+      // project counts by the project, as Still to collect does).
       if (params.filters.payment === "pending") {
-        query = query.gt("balance_due", 0).is("cancellation", null).neq("status", "rejected");
+        query = query
+          .gt("balance_due", 0)
+          .is("cancellation", null)
+          .or("status.neq.rejected,project_id.not.is.null");
       } else if (params.filters.payment === "settled") {
         query = query.lte("balance_due", 0);
       }
@@ -408,6 +416,26 @@ export const workOrdersRepository = {
       .update({ status })
       .eq("id", id);
     return { error: error?.message ?? null };
+  },
+
+  /**
+   * Reject a sale — only while it is not approved. Approving makes the project,
+   * so a sale rejected after that (a second office user on a page loaded before
+   * the approval) would be "rejected" with a live project. The status is checked
+   * in the same UPDATE, so the two cannot race; a row RLS filters out changes
+   * nothing without raising, so the changed row is asked back.
+   */
+  async reject(id: string): Promise<{ error: string | null }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("work_orders")
+      .update({ status: "rejected" })
+      .eq("id", id)
+      .neq("status", "approved")
+      .select("id");
+    if (error) return { error: error.message };
+    if (!data || data.length === 0) return { error: REJECT_REFUSED };
+    return { error: null };
   },
 
   /**

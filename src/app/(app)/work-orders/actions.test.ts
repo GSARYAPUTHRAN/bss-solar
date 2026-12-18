@@ -23,6 +23,7 @@ vi.mock("@/server/data/work-orders.repository", () => ({
     create: vi.fn(),
     update: vi.fn(),
     setStatus: vi.fn(),
+    reject: vi.fn(),
     setCoordinators: vi.fn(),
     remove: vi.fn(),
     removeMany: vi.fn(),
@@ -163,6 +164,7 @@ beforeEach(() => {
   workOrders.create.mockResolvedValue({ id: "wo-new", error: null });
   workOrders.update.mockResolvedValue({ error: null });
   workOrders.setStatus.mockResolvedValue({ error: null });
+  workOrders.reject.mockResolvedValue({ error: null });
   workOrders.setCoordinators.mockResolvedValue({ added: [], removed: [], error: null });
   workOrders.byId.mockResolvedValue(pendingOrder());
   projects.existsForWorkOrder.mockResolvedValue(false);
@@ -1571,7 +1573,7 @@ describe("approve / reject", () => {
       pendingOrder({ coordinators: [RAHUL_ON_SALE, PRIYA_ON_SALE] }),
     );
     await expect(rejectWorkOrder(form({ id: "wo-1" }))).rejects.toThrow(/flash=/);
-    expect(workOrders.setStatus).toHaveBeenCalledWith("wo-1", "rejected");
+    expect(workOrders.reject).toHaveBeenCalledWith("wo-1");
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "work_order.rejected",
@@ -1580,8 +1582,26 @@ describe("approve / reject", () => {
     );
   });
 
+  it.each([
+    ["approved", { status: "approved" as const }],
+    ["has a project", { project: { id: "p-1" } as WorkOrder["project"] }],
+  ])("a sale that is %s cannot be rejected (a page loaded before the approval)", async (_label, change) => {
+    workOrders.byId.mockResolvedValue(pendingOrder(change));
+    await expect(rejectWorkOrder(form({ id: "wo-1" }))).rejects.toThrow(
+      /^REDIRECT:\/work-orders\/wo-1\?error=This%20work%20order%20is%20approved/,
+    );
+    expect(workOrders.reject).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("an approval landing between the read and the write wins: nothing is announced", async () => {
+    workOrders.reject.mockResolvedValue({ error: "The work order was not rejected — it may have been approved meanwhile. Refresh the page." });
+    await expect(rejectWorkOrder(form({ id: "wo-1" }))).rejects.toThrow(/\?error=/);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it("a status write that fails is reported and not announced", async () => {
-    workOrders.setStatus.mockResolvedValue({ error: "permission denied" });
+    workOrders.reject.mockResolvedValue({ error: "permission denied" });
     await expect(rejectWorkOrder(form({ id: "wo-1" }))).rejects.toThrow(
       "REDIRECT:/work-orders/wo-1?error=permission%20denied",
     );

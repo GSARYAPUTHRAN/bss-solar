@@ -404,8 +404,15 @@ export async function rejectWorkOrder(formData: FormData) {
 
   const wo = await workOrdersRepository.byId(id);
   if (!wo) redirect(withError(`/work-orders/${id}`, "Work order not found."));
+  // An approved sale has a project: rejecting it would leave a "rejected" sale
+  // with live work and money due (a page loaded before someone approved it).
+  if (wo.status === "approved" || wo.project) {
+    redirect(withError(`/work-orders/${id}`, "This work order is approved — it can no longer be rejected."));
+  }
 
-  const { error } = await workOrdersRepository.setStatus(id, "rejected");
+  // The repository checks the status again in the same write, so an approval
+  // landing between the read and here still wins.
+  const { error } = await workOrdersRepository.reject(id);
   if (error) redirect(withError(`/work-orders/${id}`, error));
 
   if (wo.status !== "rejected") {
