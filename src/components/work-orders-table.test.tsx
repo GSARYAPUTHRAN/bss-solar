@@ -398,7 +398,7 @@ describe("WorkOrdersTable — the dashboard's latest few", () => {
     await userEvent
       .setup()
       .type(screen.getByPlaceholderText(/consumer no\./i), "1156 30-4/012.5{Enter}");
-    expect(nav.push).toHaveBeenCalledWith("/work-orders?q=1156+30-4%2F012.5", undefined);
+    expect(nav.push).toHaveBeenCalledWith("/work-orders?q=1156+30-4%2F012.5");
   });
 
   it("does nothing on Enter in a list that is not a slice", async () => {

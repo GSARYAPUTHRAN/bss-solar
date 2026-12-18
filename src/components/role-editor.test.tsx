@@ -5,9 +5,6 @@ import userEvent from "@testing-library/user-event";
 
 const updateUserRoles = vi.hoisted(() => vi.fn());
 vi.mock("@/app/(app)/team/actions", () => ({ updateUserRoles }));
-vi.mock("@/lib/loading/loading-context", () => ({
-  useLoading: () => ({ trackStart: vi.fn(), trackPromise: <T,>(promise: Promise<T>) => promise }),
-}));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 

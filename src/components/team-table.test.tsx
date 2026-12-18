@@ -15,9 +15,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/team",
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/lib/loading/loading-context", () => ({
-  useLoading: () => ({ trackStart: vi.fn(), trackPromise: <T,>(promise: Promise<T>) => promise }),
-}));
 vi.mock("@/app/(app)/team/actions", () => ({
   updateTeamMember: vi.fn(),
   updateUserRoles: vi.fn(),

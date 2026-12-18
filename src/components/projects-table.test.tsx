@@ -24,7 +24,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/projects",
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/lib/loading/loading-context", () => ({ useLoading: () => ({ trackStart: vi.fn() }) }));
 
 // jsdom lacks what Radix Select needs to open its list.
 beforeAll(() => {
@@ -724,6 +723,6 @@ describe("ProjectsTable — search by consumer number and phone", () => {
       screen.getByRole("link", { name: /search all projects for “1145678901234”/i }),
     ).toHaveAttribute("href", "/projects?view=list&q=1145678901234");
     await userEvent.setup().keyboard("{Enter}");
-    expect(push).toHaveBeenCalledWith("/projects?view=list&q=1145678901234", undefined);
+    expect(push).toHaveBeenCalledWith("/projects?view=list&q=1145678901234");
   });
 });
