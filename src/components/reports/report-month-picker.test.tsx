@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { Suspense, startTransition, use, useEffect, useState } from "react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { InPlaceBody, InPlaceScope } from "@/components/layout/in-place";
+import {
+  announceNavigation,
+  onNavigationStart,
+  type NavigationStart,
+} from "@/lib/loading/navigation-events";
 import { ReportMonthPicker } from "./report-month-picker";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn<(url: string, opts?: unknown) => void>() }));
@@ -53,5 +60,77 @@ describe("ReportMonthPicker", () => {
     expect(screen.getByRole("combobox", { name: "Month" }).className).toContain(
       "data-[size=default]:h-10",
     );
+  });
+});
+
+describe("ReportMonthPicker — while the month is on its way", () => {
+  // The "router": push starts a transition the server holds until answered,
+  // as Next's does.
+  let answer: () => void = () => {};
+  let navigations: NavigationStart[] = [];
+
+  function Report({ month }: { month: Promise<string> }) {
+    return <p>Figures for {use(month)}</p>;
+  }
+
+  function Page() {
+    const [month, setMonth] = useState(() => Promise.resolve("2026-11"));
+    const [shown, setShown] = useState("2026-11");
+    useEffect(() => {
+      push.mockImplementation((url: string) => {
+        const next = new URL(url, "http://localhost").searchParams.get("month")!;
+        const arrived = new Promise<string>((resolve) => {
+          answer = () => resolve(next);
+        });
+        startTransition(() => {
+          announceNavigation(url, "push");
+          setShown(next);
+          setMonth(arrived);
+        });
+      });
+    }, []);
+    return (
+      <InPlaceScope>
+        <ReportMonthPicker month={shown} options={OPTIONS} />
+        <Suspense fallback={<p>Route skeleton</p>}>
+          <InPlaceBody>
+            <Report month={month} />
+          </InPlaceBody>
+        </Suspense>
+      </InPlaceScope>
+    );
+  }
+
+  beforeEach(() => {
+    navigations = [];
+  });
+
+  it("shows the new month at once, and keeps the old figures dimmed until the new ones are in", async () => {
+    const stop = onNavigationStart((start) => navigations.push(start));
+    await act(async () => {
+      render(<Page />);
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Month" }));
+    const september = await screen.findByRole("option", { name: "September 2026" });
+    await act(async () => {
+      await user.click(september);
+    });
+
+    expect(screen.getByRole("combobox", { name: "Month" })).toHaveTextContent("September 2026");
+    const body = screen.getByText("Figures for 2026-11").closest("[data-in-place-body]")!;
+    expect(body).toHaveAttribute("aria-busy", "true");
+    expect(body).toHaveClass("opacity-60");
+    expect(screen.queryByText("Route skeleton")).toBeNull();
+    expect(screen.getByLabelText("Loading the report")).toBeInTheDocument();
+    // An in-place update: the page-level bar stays out of it.
+    expect(navigations).toEqual([expect.objectContaining({ inPlace: true })]);
+
+    await act(async () => answer());
+    const arrived = screen.getByText("Figures for 2026-09").closest("[data-in-place-body]")!;
+    expect(arrived).not.toHaveAttribute("aria-busy");
+    expect(screen.getByRole("combobox", { name: "Month" })).toHaveTextContent("September 2026");
+    expect(screen.queryByLabelText("Loading the report")).toBeNull();
+    stop();
   });
 });
