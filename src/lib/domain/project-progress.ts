@@ -6,12 +6,13 @@ import type { MilestoneStatus, PlanType, ProjectStage } from "@/lib/types";
  * What a milestone change implies beyond the milestone itself — decided here,
  * purely, so the server actions only carry it out:
  *   - completion timestamps that survive re-saves;
- *   - the feasibility date captured when KSEB clears the feasibility;
  *   - which notifications the change announces.
  */
 
-/** Completing this milestone means KSEB has issued the feasibility. */
-export const FEASIBILITY_CAPTURE_STAGE: ProjectStage = "kseb_feasibility_clearance";
+/** The step a coordinator of the sale may update (the rest are the office's). */
+export const COORDINATOR_STAGE: ProjectStage = "meter_installation";
+/** Completing this step means the meter is due. */
+export const METER_DUE_AFTER_STAGE: ProjectStage = "wcr_submitted";
 
 /**
  * The completion instant a record should carry: `now` only on a real transition
@@ -63,23 +64,6 @@ export function isNewlyCompleted(
   return before !== "completed" && after === "completed";
 }
 
-/**
- * Whether a milestone change should stamp the project's feasibility date: only
- * the feasibility-clearance milestone, only at the moment it is completed, and
- * never over a date the office has already entered.
- */
-export function shouldCaptureFeasibility(input: {
-  stage: ProjectStage;
-  newlyCompleted: boolean;
-  feasibilityDate: string | null;
-}): boolean {
-  return (
-    input.stage === FEASIBILITY_CAPTURE_STAGE &&
-    input.newlyCompleted &&
-    !input.feasibilityDate
-  );
-}
-
 export interface ProgressChange {
   actorId: string;
   /** `coordinatorIds`: everyone on the sale; `planType` words the finish ("handed over"). */
@@ -93,12 +77,15 @@ export interface ProgressChange {
   completedStage: ProjectStage | null;
   /** The project has just become commissioned (was not before). */
   commissioned: boolean;
+  /** The day the completed step was done (YYYY-MM-DD), when known. */
+  doneOn?: string | null;
 }
 
 /**
  * The notifications a progress change announces. Commissioning supersedes the
- * final milestone's own notice, so one click never tells the coordinator the
- * same news twice.
+ * final milestone's own notice, and WCR submitted and the meter installed say
+ * what comes next instead of the generic "milestone completed" (and reach the
+ * office too), so one click never tells anyone the same news twice.
  */
 export function progressEvents(change: ProgressChange): NotificationEvent[] {
   const { actorId, project } = change;
@@ -110,6 +97,12 @@ export function progressEvents(change: ProgressChange): NotificationEvent[] {
   };
   if (change.commissioned) {
     return [{ ...base, type: "project.commissioned", planType: project.planType }];
+  }
+  if (change.completedStage === METER_DUE_AFTER_STAGE) {
+    return [{ ...base, type: "project.meter_due" }];
+  }
+  if (change.completedStage === COORDINATOR_STAGE) {
+    return [{ ...base, type: "project.meter_installed", doneOn: change.doneOn ?? null }];
   }
   if (change.completedStage) {
     return [

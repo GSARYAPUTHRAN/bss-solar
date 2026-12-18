@@ -1,4 +1,4 @@
-import { PROJECT_STAGES, STAGE_LABELS } from "@/lib/constants";
+import { PROJECT_STAGES } from "@/lib/constants";
 import { fail, ok, type ActionResult } from "@/lib/result";
 import type {
   FinancingType,
@@ -394,7 +394,26 @@ export function cancellationCell(
   );
 }
 
-export const STAGE_VOCABULARY = new Vocabulary<ProjectStage>(STAGE_LABELS);
+/**
+ * The stages a sheet may name: the eight steps, by key or label. Sheets from
+ * before 2026-12-20 name steps that no longer exist: the site survey and the
+ * KSEB feasibility clearance now live on the work order, so a project there is
+ * at its first step (portal registration); and the old combined "KSEB
+ * Inspection & Bi-directional Meter" step is the meter, with the inspection
+ * still to come. (The key `kseb_inspection_meter` stays the KSEB Inspection.)
+ */
+export const STAGE_VOCABULARY = new Vocabulary<ProjectStage>(
+  Object.fromEntries(PROJECT_STAGES.map((s) => [s.value, s.label])) as Record<ProjectStage, string>,
+  {
+    site_feasibility_survey: "kseb_portal_registration",
+    "Site Feasibility Survey": "kseb_portal_registration",
+    kseb_feasibility_clearance: "kseb_portal_registration",
+    "KSEB Feasibility Clearance": "kseb_portal_registration",
+    "KSEB Inspection & Bi-directional Meter": "meter_installation",
+    "Bi-directional Meter": "meter_installation",
+    "Meter Installation & KSEB Inspection": "meter_installation",
+  },
+);
 
 /**
  * Ways a sheet says "this project is finished": the last stage, completed.

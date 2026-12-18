@@ -1,4 +1,4 @@
-import { STAGE_ORDER } from "@/lib/constants";
+import { STAGE_ORDER, currentStageOf } from "@/lib/constants";
 import { fail, ok, type ActionResult } from "@/lib/result";
 import type {
   PlanType,
@@ -150,7 +150,7 @@ const STATUS_RANK: Record<WorkOrderStatus, number> = { approved: 2, pending: 1, 
 
 /** How far the project got; no project (or no stage) is lowest. */
 function stageProgress(sale: CleanupSale): number {
-  return sale.currentStage === null ? -1 : STAGE_ORDER.indexOf(sale.currentStage);
+  return sale.currentStage === null ? -1 : STAGE_ORDER.indexOf(currentStageOf(sale.currentStage));
 }
 
 /** An instant's time for comparing; an unknown one is the oldest. */
