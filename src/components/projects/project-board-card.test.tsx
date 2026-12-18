@@ -15,10 +15,12 @@ import {
   RAHUL,
   projectListRow,
   sharedSale,
+  toBoardRow,
 } from "./project-list-row.fixture";
+import type { ProjectBoardRow } from "@/lib/domain/project-list";
 
 /** The card as the office sees it unless a test says otherwise. */
-function card(project: ProjectListRow, props: Partial<ComponentProps<typeof ProjectBoardCard>> = {}) {
+function card(project: ProjectBoardRow, props: Partial<ComponentProps<typeof ProjectBoardCard>> = {}) {
   return <ProjectBoardCard project={project} showCoordinator viewerId={RAHUL} {...props} />;
 }
 
@@ -202,4 +204,24 @@ describe("ProjectBoardCard — days in stage", () => {
     render(card(projectListRow({ days_in_stage: null, is_completed: true })));
     expect(screen.queryByText(/in stage/i)).not.toBeInTheDocument();
   });
+});
+
+describe("ProjectBoardCard — the board's columns", () => {
+  // The board is sent only BOARD_COLUMNS; the card must say the same from them
+  // as from a whole row — every badge, the team, the incentive and progress.
+  const rows: [string, ProjectListRow][] = [
+    ["a live sale", projectListRow({ feasibility_date: "2026-09-01", feasibility_valid_until: "2026-10-01", feasibility_days_left: 3 })],
+    ["an expired feasibility on a loan", projectListRow({ financing_type: "loan", loan_bank_name: "SBI", feasibility_date: "2026-08-01", feasibility_valid_until: "2026-08-31", feasibility_days_left: -4, days_in_stage: 20 })],
+    ["a commissioned plant still owed money", projectListRow({ is_completed: true, payment_pending: true, total_cost: 200000, advance_amount: 20000, payments_total: 100000, written_off_total: 5000, refunded_total: 1000, days_in_stage: null })],
+    ["a shared sale part paid", sharedSale({ ...PART_PAID_INCENTIVE })],
+    ["a refunded custom plan", projectListRow({ plan_type: "custom", cancellation: "refunded", plant_capacity: "Inverter" })],
+  ];
+
+  for (const [name, row] of rows) {
+    it(`shows ${name} the same`, () => {
+      const whole = render(card(row)).container.innerHTML;
+      const cut = render(card(toBoardRow(row))).container.innerHTML;
+      expect(cut).toBe(whole);
+    });
+  }
 });

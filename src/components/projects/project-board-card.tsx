@@ -12,10 +12,13 @@ import { SaleIncentiveLine } from "./incentive-badge";
 import { StageDaysChip } from "./stage-days";
 import { amount } from "@/lib/domain/payment";
 import { completionLabel } from "@/lib/domain/plan";
-import { listRowFeasibility, listRowProgress } from "@/lib/domain/project-list";
+import {
+  listRowFeasibility,
+  listRowProgress,
+  type ProjectBoardRow,
+} from "@/lib/domain/project-list";
 import { teamNote } from "@/lib/domain/work-order-list";
 import { formatCurrency } from "@/lib/format";
-import type { ProjectListRow } from "@/lib/types";
 
 const CHIP = "text-[10px]";
 
@@ -34,7 +37,7 @@ export function ProjectBoardCard({
   showCoordinator,
   viewerId,
 }: {
-  project: ProjectListRow;
+  project: ProjectBoardRow;
   showCoordinator: boolean;
   /** The signed-in person, so a shared sale leaves themself out of "with …". */
   viewerId: string;

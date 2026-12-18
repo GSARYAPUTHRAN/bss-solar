@@ -1,7 +1,6 @@
 import { requireWorkOrderRole } from "@/lib/auth";
 import { profilesRepository, projectsRepository } from "@/server/data";
 import { parsePageParams } from "@/lib/pagination";
-import { BOARD_LIMIT } from "@/lib/constants";
 import { Page, PageHeader } from "@/components/layout";
 import { ProjectsBoard } from "@/components/projects-board";
 import { ProjectsTable } from "@/components/projects-table";
@@ -32,13 +31,23 @@ export default async function ProjectsPage({
     defaultDir: "desc",
   });
   // A coordinator's totals are their own (RLS scopes the RPC regardless); the
-  // office sees everyone's, or the coordinator the list is filtered to.
-  const incentiveScope = isOffice ? (params.filters.coordinator ?? null) : profile.id;
+  // office sees everyone's, or the coordinator the list is filtered to. (The
+  // board filters in the browser, without asking the server again, so its
+  // coordinator filter cannot rescope the totals: they stay everyone's there.)
+  const incentiveScope = isOffice
+    ? view === "list"
+      ? (params.filters.coordinator ?? null)
+      : null
+    : profile.id;
 
   // Only the active tab's data is fetched: switching tabs is a navigation
-  // (`?view=`), which renders the page again for the other one.
-  const [boardProjects, listPage, coordinators, incentives] = await Promise.all([
-    view === "board" ? projectsRepository.board() : Promise.resolve(null),
+  // (`?view=`), which renders the page again for the other one. The office's
+  // board is every sale (two pages of rows, asked for together); a
+  // coordinator's, their own sales, fits one.
+  const [board, listPage, coordinators, incentives] = await Promise.all([
+    view === "board"
+      ? projectsRepository.board({ pagesAtOnce: isOffice ? 2 : 1 })
+      : Promise.resolve(null),
     view === "list" ? projectsRepository.page(params) : Promise.resolve(null),
     isOffice ? profilesRepository.coordinators() : Promise.resolve([]),
     projectsRepository.incentiveSummary(incentiveScope),
@@ -68,14 +77,13 @@ export default async function ProjectsPage({
       <ProjectsTabs
         view={view}
         board={
-          boardProjects && (
+          board && (
             <ProjectsBoard
-              projects={boardProjects}
+              projects={board.rows}
               coordinators={coordinators}
               isAdmin={isOffice}
               viewerId={profile.id}
-              initialQuery={params.q}
-              truncated={boardProjects.length >= BOARD_LIMIT}
+              truncated={board.truncated}
             />
           )
         }

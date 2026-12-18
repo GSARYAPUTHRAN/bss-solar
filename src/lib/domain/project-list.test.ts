@@ -3,6 +3,11 @@ import { addDays, diffDays } from "./dates";
 import { feasibilityStatus, KSEB_FEES } from "./kseb";
 import { PLAN_TYPES } from "./plan";
 import {
+  BOARD_ALL,
+  BOARD_COLUMNS,
+  BOARD_DEFAULT_FILTERS,
+  BOARD_LANE_CAP,
+  BOARD_SELECT,
   DOCUMENTS_FILTERS,
   DOCUMENTS_FILTER_LABELS,
   FEASIBILITY_FILTERS,
@@ -14,6 +19,8 @@ import {
   PROJECT_SORT_COLUMNS,
   PROJECT_STATUS_FILTERS,
   PROJECT_STATUS_FILTER_LABELS,
+  boardFilterParams,
+  boardFiltersFrom,
   incentiveStateLabel,
   isDocumentsFilter,
   isFeasibilityFilter,
@@ -21,6 +28,7 @@ import {
   isPlanFilter,
   isProjectSortColumn,
   isProjectStatusFilter,
+  laneCards,
   listRowFeasibility,
   listRowProgress,
   matchesCoordinator,
@@ -31,6 +39,8 @@ import {
   saleIncentiveState,
   type FeasibilityColumns,
 } from "./project-list";
+import { PROJECT_SEARCH } from "@/lib/search";
+import { projectListRow } from "@/components/projects/project-list-row.fixture";
 import type { PlanType, ProjectCancellation, ProjectListRow } from "@/lib/types";
 
 const TODAY = "2026-10-10";
@@ -693,5 +703,149 @@ describe("listRowProgress", () => {
       milestones_total: number;
     };
     expect(listRowProgress(row)).toEqual({ done: 9, total: 9, pct: 100 });
+  });
+});
+
+describe("BOARD_COLUMNS", () => {
+  it("names each column once, every one of them a column of the view", () => {
+    expect(new Set(BOARD_COLUMNS).size).toBe(BOARD_COLUMNS.length);
+    const viewColumns = Object.keys(projectListRow());
+    for (const column of BOARD_COLUMNS) expect(viewColumns).toContain(column);
+    expect(BOARD_SELECT).toBe(BOARD_COLUMNS.join(", "));
+  });
+
+  it("holds what the search, the filters and the payment badge read", () => {
+    const needed = [
+      ...PROJECT_SEARCH.text,
+      PROJECT_SEARCH.consumer,
+      PROJECT_SEARCH.phone,
+      // matchesProjectStatus, matchesCoordinator, FeasibilityColumns.
+      "is_completed",
+      "payment_pending",
+      "cancellation",
+      "coordinator_ids",
+      "feasibility_date",
+      "feasibility_valid_until",
+      "feasibility_days_left",
+      "plan_type",
+      // PaymentSource: optional fields, so typecheck alone would not miss one.
+      "total_cost",
+      "advance_amount",
+      "payments_total",
+      "refunded_total",
+      "written_off_total",
+    ];
+    for (const column of needed) expect(BOARD_COLUMNS).toContain(column);
+  });
+
+  it("leaves out what the board never shows", () => {
+    for (const column of [
+      "cancellation_remarks",
+      "cancelled_on",
+      "kseb_section",
+      "balance_due",
+      "documents_pending",
+      "incentive_unpaid_coordinator_ids",
+      "incentive_paid_coordinator_ids",
+      "coordinator_incentive",
+    ]) {
+      expect(BOARD_COLUMNS).not.toContain(column);
+    }
+  });
+});
+
+describe("laneCards", () => {
+  const lane = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+  it(`draws a lane of up to ${BOARD_LANE_CAP} whole`, () => {
+    expect(laneCards(lane(3), false)).toEqual({ shown: lane(3), hidden: 0 });
+    expect(laneCards(lane(BOARD_LANE_CAP), false)).toEqual({
+      shown: lane(BOARD_LANE_CAP),
+      hidden: 0,
+    });
+    expect(laneCards([], false)).toEqual({ shown: [], hidden: 0 });
+  });
+
+  it("draws the first cards of a longer lane, and says how many are left", () => {
+    const { shown, hidden } = laneCards(lane(325), false);
+    expect(shown).toEqual(lane(BOARD_LANE_CAP));
+    expect(hidden).toBe(325 - BOARD_LANE_CAP);
+    expect(laneCards(lane(BOARD_LANE_CAP + 1), false).hidden).toBe(1);
+  });
+
+  it("draws every card once asked to", () => {
+    expect(laneCards(lane(325), true)).toEqual({ shown: lane(325), hidden: 0 });
+  });
+
+  it("takes another cap", () => {
+    expect(laneCards(lane(5), false, 2)).toEqual({ shown: [0, 1], hidden: 3 });
+  });
+});
+
+describe("the board's filters in the address", () => {
+  const COORDINATORS = ["c1", "c2"];
+  const from = (query: string, ids: readonly string[] = COORDINATORS) =>
+    boardFiltersFrom(new URLSearchParams(query), ids);
+
+  it("opens on active projects of everyone, with no search", () => {
+    expect(from("")).toEqual(BOARD_DEFAULT_FILTERS);
+    expect(BOARD_DEFAULT_FILTERS).toEqual({
+      status: "active",
+      feasibility: BOARD_ALL,
+      coordinator: BOARD_ALL,
+      q: "",
+    });
+    expect(boardFiltersFrom(null, COORDINATORS)).toEqual(BOARD_DEFAULT_FILTERS);
+  });
+
+  it("reads every status the board offers, all projects included", () => {
+    for (const status of [...PROJECT_STATUS_FILTERS, BOARD_ALL]) {
+      expect(from(`status=${status}`).status).toBe(status);
+    }
+  });
+
+  it("reads the feasibility, coordinator and search", () => {
+    expect(from("feasibility=expired&coordinator=c2&q=11456%207890")).toEqual({
+      status: "active",
+      feasibility: "expired",
+      coordinator: "c2",
+      q: "11456 7890",
+    });
+  });
+
+  it("reads an unknown value as the default, like the list", () => {
+    expect(from("status=extended&feasibility=extended&coordinator=someone-else")).toEqual(
+      BOARD_DEFAULT_FILTERS,
+    );
+  });
+
+  it("takes a coordinator only from the office's options: a coordinator's board is their own", () => {
+    expect(from("coordinator=c1", []).coordinator).toBe(BOARD_ALL);
+  });
+
+  it("keeps the defaults out of the address", () => {
+    expect(
+      boardFilterParams({ status: "active", feasibility: BOARD_ALL, coordinator: BOARD_ALL, q: "  " }),
+    ).toEqual({ status: null, feasibility: null, coordinator: null, q: null });
+  });
+
+  it("writes only what changed, under the list's names", () => {
+    expect(boardFilterParams({ status: BOARD_ALL })).toEqual({ status: BOARD_ALL });
+    expect(boardFilterParams({ status: "refunded" })).toEqual({ status: "refunded" });
+    expect(boardFilterParams({ feasibility: "expiring" })).toEqual({ feasibility: "expiring" });
+    expect(boardFilterParams({ coordinator: "c1" })).toEqual({ coordinator: "c1" });
+    expect(boardFilterParams({ q: " Anand " })).toEqual({ q: "Anand" });
+    for (const key of Object.keys(boardFilterParams({ status: "closed", q: "x" }))) {
+      expect(PROJECT_LIST_FILTER_KEYS.includes(key) || key === "q").toBe(true);
+    }
+  });
+
+  it("reads back what it wrote", () => {
+    const filters = { status: "closed", feasibility: "not_set", coordinator: "c1", q: "Anand" } as const;
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(boardFilterParams(filters))) {
+      if (value) params.set(key, value);
+    }
+    expect(boardFiltersFrom(params, COORDINATORS)).toEqual(filters);
   });
 });

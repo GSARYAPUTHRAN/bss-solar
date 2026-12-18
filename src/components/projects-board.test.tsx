@@ -1,16 +1,32 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   ARUN,
   PRIYA,
   RAHUL,
-  projectListRow,
-  sharedSale,
+  projectListRow as fullRow,
+  sharedSale as fullSharedSale,
+  toBoardRow,
 } from "@/components/projects/project-list-row.fixture";
+import { BOARD_LANE_CAP, type ProjectBoardRow } from "@/lib/domain/project-list";
 import type { ProjectListRow } from "@/lib/types";
 import { ProjectsBoard } from "./projects-board";
+
+// The board starts from the address, as Next.js gives it.
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
+// The board only ever has the columns it reads (projectsRepository.board):
+// every row here is cut down to them, so a card or filter reading anything
+// else would show it.
+const projectListRow = (overrides: Partial<ProjectListRow> = {}) => toBoardRow(fullRow(overrides));
+const sharedSale = (overrides: Partial<ProjectListRow> = {}) =>
+  toBoardRow(fullSharedSale(overrides));
+
+beforeEach(() => window.history.replaceState(null, "", "/projects"));
 
 // jsdom lacks what Radix Select needs to open its list.
 beforeAll(() => {
@@ -57,7 +73,7 @@ const CUSTOM = projectListRow({
 const ALL = [LIVE, COMMISSIONED, CANCELLED, REFUNDED, CUSTOM];
 
 function renderBoard(
-  projects: ProjectListRow[] = ALL,
+  projects: ProjectBoardRow[] = ALL,
   props: Partial<Parameters<typeof ProjectsBoard>[0]> = {},
 ) {
   return render(
@@ -264,7 +280,6 @@ describe("ProjectsBoard — search", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    window.history.replaceState(null, "", "/");
   });
 
   function searchBox(): HTMLElement {
@@ -345,8 +360,9 @@ describe("ProjectsBoard — search", () => {
     expect(replaceState).toHaveBeenLastCalledWith(null, "", "/projects?coordinator=x");
   });
 
-  it("opens with the search the page was opened with", () => {
-    renderBoard([LIVE, CALLER], { initialQuery: "Sathyan" });
+  it("opens with the search in the address", () => {
+    window.history.replaceState(null, "", "/projects?q=Sathyan");
+    renderBoard([LIVE, CALLER]);
     expect(searchBox()).toHaveValue("Sathyan");
     expect(onBoardOf([LIVE, CALLER])).toEqual(["Sathyan Nambiar"]);
   });
@@ -373,6 +389,168 @@ describe("ProjectsBoard — when the board stops at its limit", () => {
 });
 
 /** Names of the given projects that are on the board. */
-function onBoardOf(projects: ProjectListRow[]): string[] {
+function onBoardOf(projects: ProjectBoardRow[]): string[] {
   return projects.map((p) => p.client_name as string).filter((name) => screen.queryByText(name));
 }
+
+describe("ProjectsBoard — the filters in the address", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("opens with the status, feasibility and coordinator in the address", () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/projects?status=closed&coordinator=${ARUN}&feasibility=expired`,
+    );
+    renderBoard();
+    expect(screen.getByRole("combobox", { name: "Project status" })).toHaveTextContent(
+      "Cancelled or refunded",
+    );
+    expect(screen.getByRole("combobox", { name: "Feasibility" })).toHaveTextContent(
+      "Feasibility expired",
+    );
+    expect(screen.getByRole("combobox", { name: "Coordinator" })).toHaveTextContent(
+      "Arun Krishnan",
+    );
+  });
+
+  it("shows what the address asks for", () => {
+    window.history.replaceState(null, "", "/projects?status=refunded");
+    renderBoard();
+    expect(onBoard()).toEqual(["Refunded Sale"]);
+  });
+
+  it("ignores a coordinator in the address on a coordinator's own board", () => {
+    window.history.replaceState(null, "", `/projects?coordinator=${PRIYA}`);
+    renderBoard([LIVE], { isAdmin: false });
+    expect(onBoard()).toEqual(["Live Sale"]);
+  });
+
+  it("keeps each change in the address, a default leaving it, without reloading the board", async () => {
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    renderBoard();
+    await pickStatus("Refunded");
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/projects?status=refunded");
+    await pickStatus("All projects");
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/projects?status=all");
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Coordinator" }));
+    await user.click(await screen.findByRole("option", { name: "Priya Suresh" }));
+    expect(replaceState).toHaveBeenLastCalledWith(
+      null,
+      "",
+      `/projects?status=all&coordinator=${PRIYA}`,
+    );
+
+    await pickStatus("Active");
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", `/projects?coordinator=${PRIYA}`);
+  });
+});
+
+describe("ProjectsBoard — long lanes", () => {
+  /** `n` active projects in one stage, newest first: "Client 1", "Client 2"… */
+  function lane(n: number, overrides: Partial<ProjectListRow> = {}): ProjectBoardRow[] {
+    return Array.from({ length: n }, (_, i) =>
+      projectListRow({
+        id: `lane-${overrides.plan_type ?? "solar"}-${i + 1}`,
+        client_name: `Client ${i + 1}`,
+        current_stage: "site_feasibility_survey",
+        ...overrides,
+      }),
+    );
+  }
+
+  const cardsIn = (name: string) => within(lane_(name)).queryAllByRole("link");
+  const lane_ = (name: string) => screen.getByRole("region", { name });
+
+  it(`draws the first ${BOARD_LANE_CAP} cards of a longer lane, and offers the rest`, async () => {
+    renderBoard(lane(30));
+    const survey = lane_("Site Feasibility Survey");
+    expect(cardsIn("Site Feasibility Survey")).toHaveLength(BOARD_LANE_CAP);
+    // The newest come first; the count is the whole lane's.
+    expect(within(survey).getByText("Client 1")).toBeInTheDocument();
+    expect(within(survey).queryByText("Client 26")).toBeNull();
+    expect(within(survey).getByText("30")).toBeInTheDocument();
+    expect(screen.getByText("30 projects")).toBeInTheDocument();
+
+    const more = within(survey).getByRole("button", {
+      name: "Show all 30 in Site Feasibility Survey",
+    });
+    expect(more).toHaveTextContent("Show all 30");
+    // A phone-sized tap target.
+    expect(more.className).toMatch(/\bh-11\b/);
+
+    await userEvent.setup().click(more);
+    expect(cardsIn("Site Feasibility Survey")).toHaveLength(30);
+    expect(within(survey).getByText("Client 30")).toBeInTheDocument();
+    expect(within(survey).queryByRole("button", { name: /show all/i })).toBeNull();
+  });
+
+  it("can be opened from the keyboard", async () => {
+    renderBoard(lane(26));
+    const user = userEvent.setup();
+    within(lane_("Site Feasibility Survey"))
+      .getByRole("button", { name: /show all 26/i })
+      .focus();
+    await user.keyboard("{Enter}");
+    expect(cardsIn("Site Feasibility Survey")).toHaveLength(26);
+  });
+
+  it(`draws a lane of ${BOARD_LANE_CAP} whole, with nothing to show`, () => {
+    renderBoard(lane(BOARD_LANE_CAP));
+    expect(cardsIn("Site Feasibility Survey")).toHaveLength(BOARD_LANE_CAP);
+    expect(screen.queryByRole("button", { name: /show all/i })).toBeNull();
+  });
+
+  it("caps the custom plans lane too", async () => {
+    renderBoard(lane(27, { plan_type: "custom", plant_capacity: "Inverter" }));
+    expect(cardsIn("Custom plans")).toHaveLength(BOARD_LANE_CAP);
+    expect(within(lane_("Custom plans")).getByText("27")).toBeInTheDocument();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Show all 27 in Custom plans" }));
+    expect(cardsIn("Custom plans")).toHaveLength(27);
+  });
+
+  it("caps the last lane under Commissioned", async () => {
+    renderBoard(lane(40, { current_stage: "plant_commissioning", is_completed: true }));
+    await pickStatus("Commissioned");
+    expect(cardsIn("Plant Commissioning")).toHaveLength(BOARD_LANE_CAP);
+    expect(screen.getByRole("button", { name: "Show all 40 in Plant Commissioning" })).toBeVisible();
+  });
+
+  it("caps a search's matches too, and counts every one of them", async () => {
+    renderBoard([...lane(28), projectListRow({ id: "x", client_name: "Someone Else" })]);
+    await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search projects" }), "client");
+    expect(screen.getByText("28 matches across all statuses")).toBeInTheDocument();
+    expect(cardsIn("Site Feasibility Survey")).toHaveLength(BOARD_LANE_CAP);
+    expect(screen.getByRole("button", { name: "Show all 28 in Site Feasibility Survey" })).toBeVisible();
+  });
+
+  it("closes an opened lane again when the filters change", async () => {
+    renderBoard(lane(30));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /show all 30/i }));
+    expect(cardsIn("Site Feasibility Survey")).toHaveLength(30);
+
+    await pickStatus("All projects");
+    expect(cardsIn("Site Feasibility Survey")).toHaveLength(BOARD_LANE_CAP);
+    expect(screen.getByRole("button", { name: /show all 30/i })).toBeVisible();
+  });
+
+  it("keeps other lanes as they are when one is opened", async () => {
+    renderBoard([
+      ...lane(30),
+      ...lane(30, { current_stage: "panel_installation" }).map((p, i) => ({
+        ...p,
+        id: `panel-${i}`,
+      })),
+    ]);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Show all 30 in Site Feasibility Survey" }));
+    expect(cardsIn("Site Feasibility Survey")).toHaveLength(30);
+    expect(cardsIn("Panel Installation")).toHaveLength(BOARD_LANE_CAP);
+  });
+});

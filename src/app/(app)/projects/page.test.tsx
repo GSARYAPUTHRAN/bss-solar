@@ -58,7 +58,7 @@ async function renderPage(search: Record<string, string> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  board.mockResolvedValue([projectListRow()]);
+  board.mockResolvedValue({ rows: [projectListRow()], truncated: false });
   page.mockResolvedValue({ rows: [projectListRow()], total: 1, page: 1, pageSize: 10 });
   coordinators.mockResolvedValue([
     { id: RAHUL, full_name: "Rahul Menon" },
@@ -108,13 +108,37 @@ describe("ProjectsPage — board", () => {
     expect(screen.queryByText(/sales you logged or share/i)).toBeNull();
   });
 
-  it("opens the board with the search in the address, and reads no list for it", async () => {
+  it("reads no list for a search on the board: the board searches what it has", async () => {
     signInAs("coordinator", RAHUL);
     await renderPage({ q: " 11456 7890-1234 " });
-    expect(boardProps).toHaveBeenCalledWith(
-      expect.objectContaining({ initialQuery: "11456 7890-1234" }),
-    );
+    expect(board).toHaveBeenCalled();
     expect(page).not.toHaveBeenCalled();
+  });
+
+  it("asks for the office's two pages of projects together, and a coordinator's one page alone", async () => {
+    signInAs("admin");
+    await renderPage();
+    expect(board).toHaveBeenLastCalledWith({ pagesAtOnce: 2 });
+
+    signInAs("coordinator", RAHUL);
+    await renderPage();
+    expect(board).toHaveBeenLastCalledWith({ pagesAtOnce: 1 });
+  });
+
+  it("hands the board its rows and says when the read stopped at its limit", async () => {
+    signInAs("admin");
+    const rows = [projectListRow()];
+    board.mockResolvedValue({ rows, truncated: true });
+    await renderPage();
+    expect(boardProps).toHaveBeenCalledWith(expect.objectContaining({ projects: rows, truncated: true }));
+  });
+
+  it("keeps the office's incentive totals everyone's, whatever the board is filtered to", async () => {
+    // The board filters in the browser: a coordinator in its address cannot
+    // rescope totals the server drew once.
+    signInAs("admin");
+    await renderPage({ coordinator: PRIYA });
+    expect(incentiveSummary).toHaveBeenCalledWith(null);
   });
 });
 

@@ -16,17 +16,19 @@ import {
   type IncentiveSetting,
 } from "@/lib/domain/project-settings";
 import {
+  BOARD_SELECT,
   isDocumentsFilter,
   isFeasibilityFilter,
   isIncentiveFilter,
   isPlanFilter,
   isProjectSortColumn,
   isProjectStatusFilter,
+  type ProjectBoardRow,
   type ProjectSortColumn,
 } from "@/lib/domain/project-list";
 import { deleteRolesLabel } from "@/lib/domain/role";
 import { oneToOne } from "./embeds";
-import { readAllPages } from "./read-all";
+import { readAllPages, uniqueBy } from "./read-all";
 import type { PlantEquipment } from "@/lib/domain/equipment";
 import type { DocumentsHandoverInput } from "@/lib/domain/documents-handover";
 import type {
@@ -318,6 +320,12 @@ type BriefRow = Omit<
   } | null;
 };
 
+/** The board's projects, and whether the read stopped at its limit. */
+export interface BoardRead {
+  rows: ProjectBoardRow[];
+  truncated: boolean;
+}
+
 /**
  * Projects. RLS decides visibility (a coordinator reads the projects of sales
  * they share) and makes every write office-only. A write that RLS filters out
@@ -328,20 +336,29 @@ export const projectsRepository = {
   /**
    * Rows for the board, newest first: every project the caller may see — read
    * a page at a time, past PostgREST's 1000 rows a request, since the board's
-   * search looks across all of them — up to `limit` ({@link BOARD_LIMIT}; the
-   * board says when it stopped there). The board reads the flattened view:
-   * payment state comes from the payments ledger and the feasibility clock
-   * from SQL, neither of which a plain projects select can provide. A failed
-   * read is logged and shows an empty board, as before.
+   * search looks across all of them — up to `limit` ({@link BOARD_LIMIT};
+   * `truncated` says the read stopped there). The board reads the flattened
+   * view, only the columns it shows, filters and searches
+   * (`BOARD_COLUMNS`, lib/domain/project-list.ts): payment state comes from the payments ledger and
+   * the feasibility clock from SQL, neither of which a plain projects select
+   * can provide.
+   *
+   * `pagesAtOnce` asks for that many pages together (one round trip for the
+   * office's ~1,500 rows instead of two); a project that moved across a page
+   * boundary between the pages' statements is kept once. A failed read is
+   * logged and shows an empty board, as before.
    */
-  async board(limit: number = BOARD_LIMIT): Promise<ProjectListRow[]> {
+  async board({
+    limit = BOARD_LIMIT,
+    pagesAtOnce = 1,
+  }: { limit?: number; pagesAtOnce?: number } = {}): Promise<BoardRead> {
     const supabase = await createClient();
     try {
-      return await readAllPages<ProjectListRow>(
+      const rows = await readAllPages<ProjectBoardRow>(
         (from, to) =>
           supabase
             .from("projects_list")
-            .select("*")
+            .select(BOARD_SELECT)
             .order("created_at", { ascending: false })
             // Unique last (an import's rows share one created_at): the pages
             // neither skip nor repeat a row, and the same rows make the cut.
@@ -349,10 +366,12 @@ export const projectsRepository = {
             .range(from, to),
         (message) => new Error(message),
         limit,
+        { pagesAtOnce },
       );
+      return { rows: uniqueBy(rows, (row) => row.id), truncated: rows.length >= limit };
     } catch (error) {
       console.error("[projects] board unavailable:", error);
-      return [];
+      return { rows: [], truncated: false };
     }
   },
 

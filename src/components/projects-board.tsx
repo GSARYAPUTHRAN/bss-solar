@@ -1,7 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { Package, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -14,23 +17,27 @@ import { ProjectBoardCard } from "@/components/projects/project-board-card";
 import { PROJECT_STAGES, STAGE_LABELS } from "@/lib/constants";
 import { isCustomPlan } from "@/lib/domain/plan";
 import {
+  BOARD_ALL,
   FEASIBILITY_FILTERS,
   FEASIBILITY_FILTER_LABELS,
   PROJECT_STATUS_FILTERS,
   PROJECT_STATUS_FILTER_LABELS,
+  boardFilterParams,
+  boardFiltersFrom,
   isFeasibilityFilter,
   isProjectStatusFilter,
+  laneCards,
   matchesCoordinator,
   matchesFeasibilityFilter,
   matchesProjectStatus,
+  type BoardFilters,
+  type ProjectBoardRow,
 } from "@/lib/domain/project-list";
 import { sanitizeSearch } from "@/lib/pagination";
-import Link from "next/link";
 import { PROJECT_SEARCH, matchesSearch, searchHref } from "@/lib/search";
+import { cn } from "@/lib/utils";
 import type { Coordinator } from "@/server/data";
-import type { ProjectListRow, ProjectStage } from "@/lib/types";
-
-const ALL = "all";
+import type { ProjectStage } from "@/lib/types";
 
 // The shared status filters, then everything. Active is the default, so a
 // cancelled or refunded project only appears when asked for.
@@ -39,7 +46,7 @@ const STATUS_OPTIONS: { value: string; label: string }[] = [
     value,
     label: PROJECT_STATUS_FILTER_LABELS[value],
   })),
-  { value: ALL, label: "All projects" },
+  { value: BOARD_ALL, label: "All projects" },
 ];
 
 // Phones get tall triggers (≥ 40px tap target); desktop keeps the compact size.
@@ -48,15 +55,27 @@ const TRIGGER = "w-full data-[size=default]:h-10 sm:data-[size=default]:h-8";
 const LANE = "w-[85vw] max-w-72 shrink-0 snap-start sm:w-72";
 
 /**
- * Keeps the board's search in the address bar (`?q=`) without asking the
- * server for the board again — so the List tab, a reload or the back button
- * keep it (Next.js syncs `history.replaceState` with `useSearchParams`).
+ * Keeps the board's filters in the address bar without asking the server for
+ * the board again — so the List tab, a reload, the back gesture and the
+ * project page's Back link keep them (Next.js syncs `history.replaceState`
+ * with `useSearchParams`). Only the parameters that changed are touched.
  */
-function rememberSearch(q: string) {
+function rememberInAddress(changes: Record<string, string | null>) {
   const url = new URL(window.location.href);
-  if (q.trim()) url.searchParams.set("q", q.trim());
-  else url.searchParams.delete("q");
+  for (const [key, value] of Object.entries(changes)) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
   window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+}
+
+/** One column of the board: the custom plans, or a stage. */
+interface Lane {
+  key: string;
+  label: string;
+  /** The stage's number, or the custom plans' marker. */
+  marker: number | "custom";
+  items: ProjectBoardRow[];
 }
 
 /**
@@ -66,65 +85,96 @@ function rememberSearch(q: string) {
  *
  * A search (client, phone, consumer no. — the list's spec) looks across every
  * status while it is set: a client ringing about a plant usually has a
- * commissioned one, which the default Active filter would hide.
+ * commissioned one, which the default Active filter would hide. Typing stays
+ * quick on a phone: the lanes catch up with the box (`useDeferredValue`), dim
+ * while they do, and draw at most `BOARD_LANE_CAP` cards each until
+ * "Show all" — the lane's count is always the whole count.
  *
  * A custom plan has no KSEB stages, so its projects live in their own
  * "Custom plans" lane ahead of stage 1 instead of landing in a stage column
  * they never pass through; the lane appears once a project in view needs it.
+ *
+ * The filters start from the address and are kept there (see
+ * {@link BoardFilters}).
  */
 export function ProjectsBoard({
   projects,
   coordinators,
   isAdmin,
   viewerId,
-  initialQuery = "",
   truncated = false,
 }: {
-  projects: ProjectListRow[];
+  projects: readonly ProjectBoardRow[];
   coordinators: Coordinator[];
   isAdmin: boolean;
   /** The signed-in person, so a shared sale reads "with …". */
   viewerId: string;
-  /** The search the page was opened with (`?q=`). */
-  initialQuery?: string;
   /** The board stopped at its limit: older projects are only in the List tab. */
   truncated?: boolean;
 }) {
-  const [coordinator, setCoordinator] = useState(ALL);
-  const [status, setStatus] = useState<string>("active");
-  const [feasibility, setFeasibility] = useState(ALL);
-  const [query, setQuery] = useState(initialQuery);
-  const searching = sanitizeSearch(query) !== "";
+  const address = useSearchParams();
+  const [initial] = useState(() =>
+    boardFiltersFrom(
+      address,
+      isAdmin ? coordinators.map((c) => c.id) : [],
+    ),
+  );
+  const [coordinator, setCoordinator] = useState(initial.coordinator);
+  const [status, setStatus] = useState<string>(initial.status);
+  const [feasibility, setFeasibility] = useState<string>(initial.feasibility);
+  const [query, setQuery] = useState(initial.q);
+  // The box shows every key at once; the lanes follow when there is time.
+  const shownQuery = useDeferredValue(query);
+  const stale = shownQuery !== query;
+  const searching = sanitizeSearch(shownQuery) !== "";
 
   const filtered = useMemo(
     () =>
       projects.filter(
         (p) =>
-          (coordinator === ALL || matchesCoordinator(p, coordinator)) &&
+          (coordinator === BOARD_ALL || matchesCoordinator(p, coordinator)) &&
           // A search looks across every status.
           (searching
-            ? matchesSearch(p, query, PROJECT_SEARCH)
+            ? matchesSearch(p, shownQuery, PROJECT_SEARCH)
             : !isProjectStatusFilter(status) || matchesProjectStatus(p, status)) &&
           (!isFeasibilityFilter(feasibility) || matchesFeasibilityFilter(p, feasibility)),
       ),
-    [projects, coordinator, status, feasibility, query, searching],
+    [projects, coordinator, status, feasibility, shownQuery, searching],
   );
 
-  function search(value: string) {
-    setQuery(value);
-    rememberSearch(value);
-  }
-
-  const { byStage, customPlans } = useMemo(() => {
-    const map = new Map<ProjectStage, ProjectListRow[]>();
-    PROJECT_STAGES.forEach((s) => map.set(s.value, []));
-    const custom: ProjectListRow[] = [];
+  const lanes = useMemo(() => {
+    const byStage = new Map<ProjectStage, ProjectBoardRow[]>();
+    PROJECT_STAGES.forEach((s) => byStage.set(s.value, []));
+    const custom: ProjectBoardRow[] = [];
     filtered.forEach((p) => {
       if (isCustomPlan(p)) custom.push(p);
-      else map.get(p.current_stage)?.push(p);
+      else byStage.get(p.current_stage)?.push(p);
     });
-    return { byStage: map, customPlans: custom };
+    const out: Lane[] = [];
+    if (custom.length > 0) {
+      out.push({ key: "custom", label: "Custom plans", marker: "custom", items: custom });
+    }
+    PROJECT_STAGES.forEach((stage, idx) =>
+      out.push({
+        key: stage.value,
+        label: STAGE_LABELS[stage.value],
+        marker: idx + 1,
+        items: byStage.get(stage.value) ?? [],
+      }),
+    );
+    return out;
   }, [filtered]);
+
+  function change(changes: Partial<BoardFilters>) {
+    rememberInAddress(boardFilterParams(changes));
+  }
+
+  // A lane opened with "Show all" closes again when the filters change: what
+  // it holds is another set of projects, perhaps a much longer one.
+  const view = [status, feasibility, coordinator, shownQuery].join("\u0000");
+
+  // Only typing in the box marks a search as on its way.
+  const typedSearch = sanitizeSearch(query) !== "";
 
   return (
     <div className="space-y-4">
@@ -139,12 +189,22 @@ export function ProjectsBoard({
             aria-label="Search projects"
             placeholder={PROJECT_SEARCH.placeholder}
             value={query}
-            onChange={(e) => search(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              change({ q: e.target.value });
+            }}
             className="h-10 pl-8 sm:h-8"
           />
         </div>
         {/* A search looks across every status, so the status filter rests meanwhile. */}
-        <Select value={status} onValueChange={setStatus} disabled={searching}>
+        <Select
+          value={status}
+          onValueChange={(value) => {
+            setStatus(value);
+            change({ status: value as BoardFilters["status"] });
+          }}
+          disabled={typedSearch}
+        >
           <SelectTrigger aria-label="Project status" className={`${TRIGGER} sm:w-60`}>
             <SelectValue />
           </SelectTrigger>
@@ -156,12 +216,18 @@ export function ProjectsBoard({
             ))}
           </SelectContent>
         </Select>
-        <Select value={feasibility} onValueChange={setFeasibility}>
+        <Select
+          value={feasibility}
+          onValueChange={(value) => {
+            setFeasibility(value);
+            change({ feasibility: value as BoardFilters["feasibility"] });
+          }}
+        >
           <SelectTrigger aria-label="Feasibility" className={`${TRIGGER} sm:w-56`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={ALL}>Any feasibility</SelectItem>
+            <SelectItem value={BOARD_ALL}>Any feasibility</SelectItem>
             {FEASIBILITY_FILTERS.map((f) => (
               <SelectItem key={f} value={f}>
                 {FEASIBILITY_FILTER_LABELS[f]}
@@ -170,12 +236,18 @@ export function ProjectsBoard({
           </SelectContent>
         </Select>
         {isAdmin && (
-          <Select value={coordinator} onValueChange={setCoordinator}>
+          <Select
+            value={coordinator}
+            onValueChange={(value) => {
+              setCoordinator(value);
+              change({ coordinator: value });
+            }}
+          >
             <SelectTrigger aria-label="Coordinator" className={`${TRIGGER} sm:w-52`}>
               <SelectValue placeholder="Coordinator" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL}>All coordinators</SelectItem>
+              <SelectItem value={BOARD_ALL}>All coordinators</SelectItem>
               {coordinators.map((c) => (
                 <SelectItem key={c.id} value={c.id}>
                   {c.full_name}
@@ -194,7 +266,7 @@ export function ProjectsBoard({
       {truncated && (
         <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
           The board shows the newest {projects.length.toLocaleString("en-IN")} projects.{" "}
-          {searching ? (
+          {typedSearch ? (
             <>
               <Link
                 href={searchHref("/projects?view=list", query)}
@@ -210,69 +282,101 @@ export function ProjectsBoard({
         </p>
       )}
 
-      {/* One column per swipe on phones; the scroll stays inside the board. */}
-      <div className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4 sm:snap-none">
-        {customPlans.length > 0 && (
-          <section aria-label="Custom plans" className={LANE}>
-            <div className="mb-2 flex items-center justify-between rounded-md bg-muted px-3 py-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-500 text-white">
-                  <Package className="h-3 w-3" aria-hidden="true" />
-                </span>
-                <span className="text-xs font-semibold leading-tight">Custom plans</span>
-              </div>
-              <span className="rounded-full bg-background px-2 text-xs font-medium">
-                {customPlans.length}
-              </span>
-            </div>
-            <div className="space-y-2">
-              {customPlans.map((p) => (
-                <ProjectBoardCard
-                  key={p.id}
-                  project={p}
-                  showCoordinator={isAdmin}
-                  viewerId={viewerId}
-                />
-              ))}
-            </div>
-          </section>
-        )}
-        {PROJECT_STAGES.map((stage, idx) => {
-          const items = byStage.get(stage.value) ?? [];
-          return (
-            <section key={stage.value} aria-label={STAGE_LABELS[stage.value]} className={LANE}>
-              <div className="mb-2 flex items-center justify-between rounded-md bg-muted px-3 py-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold text-white">
-                    {idx + 1}
-                  </span>
-                  <span className="text-xs font-semibold leading-tight">
-                    {STAGE_LABELS[stage.value]}
-                  </span>
-                </div>
-                <span className="rounded-full bg-background px-2 text-xs font-medium">
-                  {items.length}
-                </span>
-              </div>
-              <div className="space-y-2">
-                {items.map((p) => (
-                  <ProjectBoardCard
-                    key={p.id}
-                    project={p}
-                    showCoordinator={isAdmin}
-                    viewerId={viewerId}
-                  />
-                ))}
-                {items.length === 0 && (
-                  <div className="rounded-md border border-dashed py-6 text-center text-xs text-muted-foreground">
-                    Empty
-                  </div>
-                )}
-              </div>
-            </section>
-          );
-        })}
+      <div
+        aria-busy={stale || undefined}
+        className={cn("transition-opacity", stale && "opacity-60")}
+      >
+        <BoardLanes lanes={lanes} view={view} showCoordinator={isAdmin} viewerId={viewerId} />
       </div>
     </div>
   );
 }
+
+const NO_LANES_OPEN: ReadonlySet<string> = new Set();
+
+/**
+ * The lanes, drawn again only when what they hold changes — not on every key
+ * typed into the search box. `view` names the filters the lanes were drawn
+ * for: a lane opened with "Show all" stays open only while it is the same.
+ */
+const BoardLanes = memo(function BoardLanes({
+  lanes,
+  view,
+  showCoordinator,
+  viewerId,
+}: {
+  lanes: readonly Lane[];
+  view: string;
+  showCoordinator: boolean;
+  viewerId: string;
+}) {
+  const [opened, setOpened] = useState<{ view: string; lanes: ReadonlySet<string> }>({
+    view,
+    lanes: NO_LANES_OPEN,
+  });
+  const open = opened.view === view ? opened.lanes : NO_LANES_OPEN;
+
+  function showAll(key: string) {
+    setOpened((was) => ({
+      view,
+      lanes: new Set([...(was.view === view ? was.lanes : []), key]),
+    }));
+  }
+
+  return (
+    // One column per swipe on phones; the scroll stays inside the board.
+    <div className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4 sm:snap-none">
+      {lanes.map((lane) => {
+        const { shown, hidden } = laneCards(lane.items, open.has(lane.key));
+        const count = lane.items.length.toLocaleString("en-IN");
+        return (
+          <section key={lane.key} aria-label={lane.label} className={LANE}>
+            <div className="mb-2 flex items-center justify-between rounded-md bg-muted px-3 py-2">
+              <div className="flex items-center gap-2">
+                {lane.marker === "custom" ? (
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-500 text-white">
+                    <Package className="h-3 w-3" aria-hidden="true" />
+                  </span>
+                ) : (
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold text-white">
+                    {lane.marker}
+                  </span>
+                )}
+                <span className="text-xs font-semibold leading-tight">{lane.label}</span>
+              </div>
+              <span className="rounded-full bg-background px-2 text-xs font-medium">
+                {count}
+              </span>
+            </div>
+            <div className="space-y-2">
+              {shown.map((p) => (
+                <ProjectBoardCard
+                  key={p.id}
+                  project={p}
+                  showCoordinator={showCoordinator}
+                  viewerId={viewerId}
+                />
+              ))}
+              {lane.items.length === 0 && (
+                <div className="rounded-md border border-dashed py-6 text-center text-xs text-muted-foreground">
+                  Empty
+                </div>
+              )}
+              {hidden > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-11 w-full sm:h-9"
+                  aria-label={`Show all ${count} in ${lane.label}`}
+                  onClick={() => showAll(lane.key)}
+                >
+                  Show all {count}
+                </Button>
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+});
