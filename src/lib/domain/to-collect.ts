@@ -1,4 +1,5 @@
 import { spreadsheetText } from "@/lib/csv";
+import { STAGE_ORDER, STAGE_LABELS, currentStageOf } from "@/lib/constants";
 import type { ProjectStage } from "@/lib/types";
 import type { ReportSale } from "./reports";
 import { round2, splitUnits } from "./rounding";
@@ -29,6 +30,16 @@ import { round2, splitUnits } from "./rounding";
  * - cancelled and refunded projects owe nothing (the app-wide rule), and a
  *   rejected sale without a project was never owed.
  *
+ * By stage (`byStage`): every LIVE project (not cancelled or refunded; sales
+ * awaiting approval have no project yet) in the step it stands at — the eight
+ * solar steps, then "Commissioned" — with its contract value, what was
+ * received and what is still to collect. A custom plan has one step, its
+ * Handover: while open it counts under the last solar step (Plant
+ * Commissioning), once handed over under Commissioned. The still-to-collect
+ * column is exactly the balances counted in the total above, so its footer
+ * equals the "Still to collect" total (overpaid projects owe 0 there, never
+ * a negative).
+ *
  * Each sale counts once, however many coordinators share it. Sums are in whole
  * paise, so they agree with SQL's `sum(numeric)` to the paisa.
  *
@@ -44,7 +55,7 @@ export interface DueTotal {
 }
 
 /** The stage every solar project starts at: the stale imports wait here. */
-export const FIRST_STAGE: ProjectStage = "site_feasibility_survey";
+export const FIRST_STAGE: ProjectStage = STAGE_ORDER[0];
 
 export const NO_COORDINATOR_ROW = "No coordinator";
 
@@ -77,6 +88,24 @@ export interface ToCollectLine {
   lastPaymentOn: string | null;
 }
 
+/** The by-stage table's last row: live projects that are commissioned (a custom plan: handed over). */
+export const BY_STAGE_COMMISSIONED = "commissioned" as const;
+export type ByStageKey = ProjectStage | typeof BY_STAGE_COMMISSIONED;
+
+/** One step of the by-stage table. */
+export interface ByStageRow {
+  key: ByStageKey;
+  label: string;
+  /** Live projects standing at this step (paid up or not). */
+  projects: number;
+  /** Σ their contract value (total cost). */
+  contractValue: number;
+  /** Σ net received (advance + contract payments − refunds). */
+  received: number;
+  /** Σ their balance still due (never negative). */
+  toCollect: number;
+}
+
 export interface ToCollect {
   /** Today (India): the figures are live whichever month is selected. */
   asOf: string;
@@ -97,6 +126,8 @@ export interface ToCollect {
   };
   /** The largest commissioned balances, biggest first. */
   largest: ToCollectLine[];
+  /** Live projects per step, as of today; the footer's `toCollect` equals `total.amount`. */
+  byStage: { rows: ByStageRow[]; totals: Omit<ByStageRow, "key" | "label"> };
 }
 
 /** How many of the largest commissioned balances are listed. */
@@ -162,12 +193,31 @@ export function stillToCollect(
     return row;
   };
 
+  type StageUnits = { projects: number; value: number; received: number; owed: number };
+  const stages = new Map<ByStageKey, StageUnits>(
+    [...STAGE_ORDER, BY_STAGE_COMMISSIONED].map((k) => [
+      k,
+      { projects: 0, value: 0, received: 0, owed: 0 },
+    ]),
+  );
+
   const owing: { sale: ReportSale; units: number }[] = [];
   const seen = new Set<string>();
   for (const sale of sales) {
     // Each sale once, even if a read handed it over twice.
     if (seen.has(sale.id)) continue;
     seen.add(sale.id);
+    if (sale.projectState === "active" || sale.projectState === "commissioned") {
+      const key: ByStageKey =
+        sale.projectState === "commissioned"
+          ? BY_STAGE_COMMISSIONED
+          : currentStageOf(sale.currentStage ?? FIRST_STAGE);
+      const row = stages.get(key) ?? (stages.get(FIRST_STAGE) as StageUnits);
+      row.projects += 1;
+      row.value += toUnits(sale.totalCost);
+      row.received += toUnits(sale.receivedToDate);
+      row.owed += Math.max(0, toUnits(sale.balanceDue));
+    }
     const state = dueState(sale);
     if (state === null) continue;
     const units = toUnits(sale.balanceDue);
@@ -238,6 +288,24 @@ export function stillToCollect(
       }),
     );
 
+  const stageRows: ByStageRow[] = [...stages.entries()].map(([key, u]) => ({
+    key,
+    label: key === BY_STAGE_COMMISSIONED ? "Commissioned" : STAGE_LABELS[key],
+    projects: u.projects,
+    contractValue: fromUnits(u.value),
+    received: fromUnits(u.received),
+    toCollect: fromUnits(u.owed),
+  }));
+  const stageSum = [...stages.values()].reduce(
+    (a, u) => ({
+      projects: a.projects + u.projects,
+      value: a.value + u.value,
+      received: a.received + u.received,
+      owed: a.owed + u.owed,
+    }),
+    { projects: 0, value: 0, received: 0, owed: 0 },
+  );
+
   const total = {
     count: commissioned.count + inProgress.count,
     units: commissioned.units + inProgress.units,
@@ -261,6 +329,15 @@ export function stillToCollect(
       },
     },
     largest,
+    byStage: {
+      rows: stageRows,
+      totals: {
+        projects: stageSum.projects,
+        contractValue: fromUnits(stageSum.value),
+        received: fromUnits(stageSum.received),
+        toCollect: fromUnits(stageSum.owed),
+      },
+    },
   };
 }
 
@@ -300,6 +377,8 @@ export const TO_COLLECT_CSV_HEADER = [
   "in_progress",
   "total",
   "last_payment_on",
+  "contract_value",
+  "received",
 ] as const;
 
 const money = (n: number) => round2(n).toFixed(2);
@@ -320,6 +399,8 @@ export function toCollectCsvRows(t: ToCollect): string[][] {
     inProgress: number | null,
     total: number,
     lastPaymentOn = "",
+    contractValue: number | null = null,
+    received: number | null = null,
   ) => [
     t.asOf,
     section,
@@ -330,6 +411,8 @@ export function toCollectCsvRows(t: ToCollect): string[][] {
     inProgress === null ? "" : money(inProgress),
     money(total),
     lastPaymentOn,
+    contractValue === null ? "" : money(contractValue),
+    received === null ? "" : money(received),
   ];
   const c = t.coordinators;
   return [
@@ -399,6 +482,22 @@ export function toCollectCsvRows(t: ToCollect): string[][] {
       c.totals.dueNow,
       c.totals.inProgress,
       c.totals.total,
+    ),
+    // Live projects per step (the to-collect column is the total's balances).
+    ...t.byStage.rows.map((r) =>
+      line("by_stage", r.label, "", r.projects, null, null, r.toCollect, "", r.contractValue, r.received),
+    ),
+    line(
+      "by_stage_total",
+      "Total",
+      "",
+      t.byStage.totals.projects,
+      null,
+      null,
+      t.byStage.totals.toCollect,
+      "",
+      t.byStage.totals.contractValue,
+      t.byStage.totals.received,
     ),
     ...t.largest.map((l) =>
       line(
