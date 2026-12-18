@@ -240,6 +240,36 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     the column is added, with the touch trigger off, so *last edited* does not change), and
     it waits at most 10 seconds for its table locks. To see what it flagged:
     `select count(*) from projects where documents_handed_over_before_tracking;`
+29. `20261218120000_multi_role.sql` — **one person, more than one role.** Adds
+    `profiles.roles` (the roles a person holds; backfilled as their one role) next to
+    `profiles.role`, which stays the role they are working in and is still what every
+    policy reads. Coordinator, supervisor and service engineer combine; an admin or the
+    Super Admin holds that role alone. `switch_role()` lets the signed-in person move
+    between the roles they hold; only the office changes which roles someone holds.
+    Checks about the person a sale or ticket is given to (who may own or share a sale, who
+    may hold a ticket) read the roles they hold, and an engineer's own tickets are read
+    through the assignment only while they work as an engineer.
+30. `20261218120100_service_plants.sql` — **plants BSS services but did not install.**
+    `consumer_key()` and `digits_only()` (the search keys), the `service_plants` table (one
+    plant per consumer number, never a live BSS project's, one consumer number per plant;
+    the office and supervisors record them), `service_tickets.service_plant_id` (a ticket
+    is for a project or a plant, at most one), `work_orders.location_url` (an optional
+    https map link) and `fill_site_equipment()` (the desk or the ticket's engineer records
+    a missing brand on the ticket's site).
+31. `20261218120200_service_views.sql` — the search keys appended to `work_orders_list`
+    and `projects_list` (which keeps step 28's flag before them); `service_tickets_list`
+    takes a plant ticket's site from the plant and appends the site's columns;
+    `engineer_tickets()` grows the same columns (dropped and created again, with its
+    grants, in the same transaction); new `service_plants_list`, `ticket_site_options`,
+    `ticket_site_history()` and `ticket_switch_role()` (which other role a person holds
+    would show a ticket link they opened). Every old column keeps its name, type and
+    position.
+
+    **Safe to apply on live data:** each of steps 29–31 is one transaction and waits at
+    most 10 seconds for its table locks. **Run them in order, and re-run 29 only followed
+    by 30 and 31:** 30 and 31 redefine `guard_service_ticket()` and `service_tickets_list`
+    after 29, so 29 run on its own would put back its older ticket guard. 30 and 31 are
+    each idempotent on their own.
 
 Steps 17–20 are **expand-only**: the currently-deployed build keeps working against them
 (see *Behaviour changes* below). A later release removes what they deprecate — the
@@ -250,7 +280,7 @@ that gap short too.
 Steps 25–27 are expand-only too; the one thing the previous build can no longer do is
 commission a solar plant without its brands (see *Behaviour changes* below). A later
 release drops the deprecated `feasibility_periods()` and `feasibility_renewal_fee()`.
-Step 28 is expand-only as well.
+Step 28 is expand-only as well, and so are steps 29–31 (see *Behaviour changes* below).
 
 Or, if the project is linked to the CLI, run `npx supabase db push` (the CLI applies
 each file in its own transaction, so the enum rule takes care of itself).
@@ -338,6 +368,18 @@ build runs against it:
   shows as *Ready to hand over* again if it is still commissioned and fully paid. Undoing
   tells nobody, as with any undo, and no "documents ready" notice is ever sent for a
   flagged plant.
+- Migrations 29–31 are expand-only: until the new build is live everyone holds exactly
+  the one role they had, the old build never names the new columns, and nobody can record
+  a service-only plant. Two things to know:
+  - **The old build's role picker** (Team → a member → role) writes the role alone. Picking
+    a role the member does not hold makes them that role only, as before; picking one of
+    several roles they already hold is now refused (*"Only the member can switch between
+    the roles they hold"*). Before the new build is live nobody holds two, so this only
+    matters after a rollback: then a member who holds several roles loses all but the one
+    picked there. Change roles on the new build's Team page instead;
+  - **after a rollback** a person with several roles sees the old build as the role they
+    last switched to (the role worked in is all it reads). Plants and their tickets stay
+    in the database, but the old build cannot record or edit a plant.
 - **Rolling back** the build after it has gone live keeps every sale, payment and
   incentive row, but it is not entirely hands-off: the old build sees the first coordinator
   as the owner, a shared sale stays visible to its partners, and cancelled projects show no

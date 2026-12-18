@@ -96,6 +96,11 @@ describe("the search keys", () => {
     "0-0/0",
     "",
     "   ",
+    // Imported fields: a sheet's empty cells, Excel's grouping, a list.
+    "1145459024941,,,,,",
+    "1,145,459,024,941",
+    "1145459024941; 1145459024942",
+    ",,,,,",
   ];
 
   it("consumer_key() is normaliseConsumerNumber() in SQL, placeholders included", async () => {
@@ -219,12 +224,13 @@ describe("the sales lists", () => {
       consumer_key: "11563040125",
       client_phone_digits: "91984705512304712439322",
       location_url: "https://maps.google.com/?q=8.5,76.9",
+      consumer_digits: "11563040125",
     };
     expect(
       must(
         await admin
           .from("work_orders_list")
-          .select("consumer_key, client_phone_digits, location_url")
+          .select("consumer_key, client_phone_digits, location_url, consumer_digits")
           .eq("id", workOrderId)
           .single(),
         "work_orders_list",
@@ -234,7 +240,7 @@ describe("the sales lists", () => {
       must(
         await admin
           .from("projects_list")
-          .select("consumer_key, client_phone_digits, location_url")
+          .select("consumer_key, client_phone_digits, location_url, consumer_digits")
           .eq("id", projectId)
           .single(),
         "projects_list",
@@ -257,9 +263,40 @@ describe("the sales lists", () => {
   });
 });
 
+describe("a consumer number imported with commas or a stray dash", () => {
+  it("is found by its digits on every list, as a caller reads them out", async () => {
+    const digits = `1145${Date.now()}`.slice(0, 13);
+    const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ","); // Excel's grouping
+    const { workOrderId, projectId } = await fx.approvedProject({
+      workOrder: { client_name: `Search Grouped ${RUN}`, consumer_number: grouped },
+    });
+    const ticketId = await fx.ticket({ project_id: projectId, nature_of_complaint: RUN });
+    const admin = await signedInAs(USERS.admin);
+    for (const [view, id] of [
+      ["work_orders_list", workOrderId],
+      ["projects_list", projectId],
+      ["service_tickets_list", ticketId],
+    ] as const) {
+      const found = must(
+        await admin.from(view).select("id, consumer_digits").like("consumer_digits", `%${digits}%`),
+        view,
+      );
+      expect(found, view).toEqual([{ id, consumer_digits: digits }]);
+    }
+    const site = must(
+      await admin
+        .from("ticket_site_options")
+        .select("id, consumer_digits")
+        .like("consumer_digits", `%${digits}%`),
+      "ticket_site_options",
+    );
+    expect(site).toEqual([{ id: projectId, consumer_digits: digits }]);
+  });
+});
+
 describe("service_tickets_list", () => {
   const SITE =
-    "client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, project_id, service_plant_id, site_kind, plan_type, installer, commissioned_on, location_url, consumer_key, client_phone_digits";
+    "client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, project_id, service_plant_id, site_kind, plan_type, installer, commissioned_on, location_url, consumer_key, client_phone_digits, site_completed, consumer_digits";
 
   it("takes a plant ticket's site from the plant", async () => {
     const admin = await signedInAs(USERS.admin);
@@ -285,6 +322,8 @@ describe("service_tickets_list", () => {
       location_url: "https://maps.google.com/?q=11.8745,75.3704",
       consumer_key: null,
       client_phone_digits: "919447042424",
+      site_completed: true,
+      consumer_digits: null,
     });
   });
 
@@ -323,6 +362,8 @@ describe("service_tickets_list", () => {
       commissioned_on: "2026-09-02",
       consumer_key: "1100223344",
       client_phone_digits: "9847066777",
+      site_completed: true,
+      consumer_digits: "1100223344",
     });
 
     // A ticket with no site has none.
@@ -331,12 +372,37 @@ describe("service_tickets_list", () => {
       must(
         await admin
           .from("service_tickets_list")
-          .select("site_kind, installer, client_name")
+          .select("site_kind, installer, client_name, site_completed")
           .eq("id", orphan)
           .single(),
         "orphan",
       ),
-    ).toEqual({ site_kind: null, installer: null, client_name: null });
+    ).toEqual({ site_kind: null, installer: null, client_name: null, site_completed: null });
+  });
+
+  it("says a project commissioned with no date on record is commissioned, and one in progress is not", async () => {
+    const undated = await fx.approvedProject({
+      workOrder: { client_name: `Search Undated ${RUN}` },
+      project: { is_completed: true, current_stage: "plant_commissioning", completed_at: null },
+    });
+    const building = await fx.approvedProject({ workOrder: { client_name: `Search Building ${RUN}` } });
+    const admin = await signedInAs(USERS.admin);
+    for (const [project, completed] of [
+      [undated.projectId, true],
+      [building.projectId, false],
+    ] as const) {
+      const ticketId = await fx.ticket({ project_id: project, nature_of_complaint: RUN });
+      expect(
+        must(
+          await admin
+            .from("service_tickets_list")
+            .select("site_completed, commissioned_on")
+            .eq("id", ticketId)
+            .single(),
+          String(completed),
+        ),
+      ).toEqual({ site_completed: completed, commissioned_on: null });
+    }
   });
 
   it("finds a plant's ticket by its consumer number typed without the spaces and dashes", async () => {
@@ -460,6 +526,7 @@ describe("ticket_site_options", () => {
     "client_name",
     "client_phone",
     "client_phone_digits",
+    "consumer_digits",
     "consumer_key",
     "consumer_number",
     "id",

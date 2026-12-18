@@ -896,6 +896,75 @@ describe("tickets follow the role worked in", () => {
     });
   });
 
+  it("names the other role held that would show a ticket, and nothing else (ticket_switch_role)", async () => {
+    await rolledBack(async (db) => {
+      const PLANT_BABU = "40000000-0000-0000-0000-000000000001";
+      const insertTicket = async (no: string, site: "project" | "plant", assignee: string | null) => {
+        const { rows } = await db.query(
+          `insert into public.service_tickets (ticket_no, project_id, service_plant_id, ticket_type, status, assigned_to)
+           values ($1, $2, $3, 'adhoc', $4, $5) returning id`,
+          [
+            no,
+            site === "project" ? FAISAL_PROJECT : null,
+            site === "plant" ? PLANT_BABU : null,
+            assignee ? "scheduled" : "open",
+            assignee,
+          ],
+        );
+        return rows[0].id as string;
+      };
+      const job = await ticketId(db, FAISAL_TICKET); // his engineer job, on Arun's client
+      const client = await insertTicket(`MRS-${tag}`, "project", VINEETH); // his client, Vineeth's job
+      const plant = await insertTicket(`MRP-${tag}`, "plant", null); // a service-only plant's
+      const roleFor = async (who: string, ticket: string) =>
+        (allowed(await as(db, who, "select public.ticket_switch_role($1)::text as role", [ticket])).rows[0]
+          ?.role ?? null) as string | null;
+
+      // Working as a coordinator: his job is the engineer's; his client's ticket
+      // he already sees; a plant's ticket no role of his would show.
+      expect(await roleFor(FAISAL, job)).toBe("service_engineer");
+      expect(await roleFor(FAISAL, client)).toBeNull();
+      expect(await roleFor(FAISAL, plant)).toBeNull();
+
+      allowed(await as(db, FAISAL, "select public.switch_role('service_engineer')"));
+      expect(await roleFor(FAISAL, job)).toBeNull();
+      expect(await roleFor(FAISAL, client)).toBe("coordinator");
+      expect(await roleFor(FAISAL, plant)).toBeNull();
+
+      // A coordinator who is also a supervisor sees every ticket at the desk.
+      const deskToo = await person(db, ["coordinator", "supervisor"], "coordinator");
+      expect(await roleFor(deskToo, plant)).toBe("supervisor");
+      expect(await roleFor(deskToo, job)).toBe("supervisor");
+      // Someone with all three: their own job is the engineer's, before the desk.
+      const trio = await person(db, ["coordinator", "supervisor", "service_engineer"], "coordinator");
+      const theirs = await insertTicket(`MRE-${tag}`, "plant", trio);
+      expect(await roleFor(trio, theirs)).toBe("service_engineer");
+      expect(await roleFor(trio, plant)).toBe("supervisor");
+      // Out on a job, the desk shows a ticket that is not theirs; one their
+      // working role already shows needs no switch.
+      allowed(await as(db, trio, "select public.switch_role('service_engineer')"));
+      expect(await roleFor(trio, plant)).toBe("supervisor");
+      expect(await roleFor(trio, theirs)).toBeNull();
+      allowed(await as(db, trio, "select public.switch_role('supervisor')"));
+      expect(await roleFor(trio, theirs)).toBeNull();
+
+      // Someone with one role, a ticket that is not there, or nobody signed in: nothing.
+      for (const who of [RAHUL, ANIL, VINEETH, SUPERVISOR, ADMIN]) {
+        for (const ticket of [job, client, plant]) expect(await roleFor(who, ticket), who).toBeNull();
+      }
+      expect(await roleFor(FAISAL, randomUUID())).toBeNull();
+      expect(allowed(await as(db, null, "select public.ticket_switch_role($1) as role", [job])).rows[0].role).toBeNull();
+      const can = async (role: string) =>
+        (
+          await db.query("select has_function_privilege($1, 'public.ticket_switch_role(uuid)', 'execute') as ok", [
+            role,
+          ])
+        ).rows[0].ok as boolean;
+      expect(await can("authenticated")).toBe(true);
+      expect(await can("anon")).toBe(false);
+    });
+  });
+
   it("leaves a single-role engineer's tickets as they were", async () => {
     await rolledBack(async (db) => {
       const mine = allowed(

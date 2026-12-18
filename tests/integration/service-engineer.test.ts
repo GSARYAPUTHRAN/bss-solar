@@ -58,6 +58,8 @@ const ENGINEER_TICKET_COLUMNS = Object.keys({
   consumer_key: true,
   client_phone_digits: true,
   installer: true,
+  site_completed: true,
+  consumer_digits: true,
 } satisfies Record<keyof EngineerTicketRow, true>).sort();
 
 /** Marks every row this run creates, so a regressed guard cannot leak one. */

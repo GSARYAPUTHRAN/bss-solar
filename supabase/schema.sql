@@ -729,6 +729,10 @@ create table service_plants (
            or (location_url ~ '^https://[^[:space:]]+$' and char_length(location_url) <= 2000)),
   constraint service_plants_consumer_number_length
     check (consumer_number is null or char_length(consumer_number) <= 50),
+  -- One connection, one number: no list ("…941, …942") and no sheet's
+  -- trailing commas, so its key is the number itself.
+  constraint service_plants_one_consumer_number
+    check (consumer_number is null or consumer_number !~ '[,;&|\r\n]'),
   constraint service_plants_kseb_section_length
     check (kseb_section is null or char_length(kseb_section) <= 100),
   constraint service_plants_plant_capacity_length
@@ -2097,17 +2101,30 @@ create trigger t_proj_stamp_documents
     documents_handed_over_before_tracking on projects
   for each row execute function stamp_project_documents();
 
--- Who recorded a plant, and when, come from the session and never change; a
--- server context (the seed, a restore from the deletion log) keeps what it
--- brings while that member still exists, and the FK's ON DELETE SET NULL (a
--- profile deleted) passes untouched. In every context a consumer number of a
--- live BSS project (not cancelled or refunded) is refused when it is given or
--- changed: that plant's tickets are raised on its project.
+-- Only the service desk records a plant — checked first, before the consumer
+-- number is looked up: this BEFORE trigger runs ahead of the insert policy,
+-- so anyone else would otherwise learn from the error whether a number is a
+-- BSS client's. (An update reaches the trigger only for rows the update
+-- policy lets through; fill_site_equipment() updates a plant's brands for its
+-- engineer.) Who recorded a plant, and when, come from the session and never
+-- change — not to another member, not to nobody; a server context (the seed,
+-- a restore from the deletion log) keeps what it brings while that member
+-- still exists, and the FK's ON DELETE SET NULL (the member's profile is
+-- already gone) passes. In every context a consumer number of a live BSS
+-- project (not cancelled or refunded) is refused when it is given or
+-- changed: that plant's tickets are raised on its project. A sale's field
+-- may hold more than one number ("…941, …942") or trail a sheet's commas
+-- ("…941,,,,"): each number in it counts.
 create or replace function guard_service_plant()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
   v_key text := consumer_key(new.consumer_number);
 begin
+  if tg_op = 'INSERT' and auth.uid() is not null and not can_manage_tickets() then
+    raise exception 'Only the service desk can record a service-only plant'
+      using errcode = '42501';
+  end if;
+
   if tg_op = 'INSERT' then
     if auth.uid() is not null then
       new.created_by := auth.uid();
@@ -2118,7 +2135,9 @@ begin
       new.created_by := null;
     end if;
   else
-    if new.created_by is not null and new.created_by is distinct from old.created_by then
+    if new.created_by is distinct from old.created_by
+       and (new.created_by is not null
+            or exists (select 1 from profiles where id = old.created_by)) then
       new.created_by := old.created_by;
     end if;
     if auth.uid() is not null then
@@ -2132,8 +2151,9 @@ begin
        select 1
        from projects p
        join work_orders w on w.id = p.work_order_id
+       cross join lateral regexp_split_to_table(w.consumer_number, '[,;&|\r\n]+') as piece
        where p.cancellation is null
-         and consumer_key(w.consumer_number) = v_key
+         and consumer_key(piece) = v_key
      ) then
     raise exception 'This consumer number belongs to a BSS project: raise the ticket on that project'
       using errcode = '23505',
@@ -2359,7 +2379,8 @@ select
   -- compared) and the site's map pin.
   consumer_key(w.consumer_number) as consumer_key,
   digits_only(w.client_phone) as client_phone_digits,
-  w.location_url
+  w.location_url,
+  digits_only(w.consumer_number) as consumer_digits
 from work_orders w
 left join projects pr on pr.work_order_id = w.id
 left join lateral (
@@ -2474,7 +2495,8 @@ select
   -- compared) and the site's map pin.
   consumer_key(wo.consumer_number) as consumer_key,
   digits_only(wo.client_phone) as client_phone_digits,
-  wo.location_url
+  wo.location_url,
+  digits_only(wo.consumer_number) as consumer_digits
 from projects pr
 left join work_orders wo on wo.id = pr.work_order_id
 left join lateral (
@@ -2562,7 +2584,11 @@ select
   end as commissioned_on,
   coalesce(wo.location_url, sp.location_url) as location_url,
   consumer_key(coalesce(wo.consumer_number, sp.consumer_number)) as consumer_key,
-  digits_only(coalesce(wo.client_phone, sp.client_phone)) as client_phone_digits
+  digits_only(coalesce(wo.client_phone, sp.client_phone)) as client_phone_digits,
+  case when t.project_id is not null then pr.is_completed
+       when t.service_plant_id is not null then true
+  end as site_completed,
+  digits_only(coalesce(wo.consumer_number, sp.consumer_number)) as consumer_digits
 from service_tickets t
 left join projects pr on pr.id = t.project_id
 left join work_orders wo on wo.id = pr.work_order_id
@@ -2611,7 +2637,8 @@ select
   coalesce(tk.open_count, 0)::integer as open_tickets,
   tk.open_ticket_no,
   tk.last_visit_on,
-  tk.last_ticket_at
+  tk.last_ticket_at,
+  digits_only(sp.consumer_number) as consumer_digits
 from service_plants sp
 left join lateral (
   select
@@ -2652,7 +2679,8 @@ select
   pr.cancellation,
   pr.is_completed,
   coalesce(o.open_tickets, 0)::integer as open_tickets,
-  o.open_ticket_no
+  o.open_ticket_no,
+  digits_only(wo.consumer_number) as consumer_digits
 from projects pr
 join work_orders wo on wo.id = pr.work_order_id
 left join lateral (
@@ -2680,7 +2708,8 @@ select
   null::project_cancellation,
   true,
   coalesce(o.open_tickets, 0)::integer,
-  o.open_ticket_no
+  o.open_ticket_no,
+  digits_only(sp.consumer_number)
 from service_plants sp
 left join lateral (
   select
@@ -2826,7 +2855,9 @@ returns table (
   location_url text,
   consumer_key text,
   client_phone_digits text,
-  installer text
+  installer text,
+  site_completed boolean,
+  consumer_digits text
 )
 language sql stable security definer set search_path = public as $$
   select
@@ -2852,7 +2883,11 @@ language sql stable security definer set search_path = public as $$
     coalesce(wo.location_url, sp.location_url),
     consumer_key(coalesce(wo.consumer_number, sp.consumer_number)),
     digits_only(coalesce(wo.client_phone, sp.client_phone)),
-    case when t.project_id is not null then 'BSS' else sp.installer end
+    case when t.project_id is not null then 'BSS' else sp.installer end,
+    case when t.project_id is not null then p.is_completed
+         when t.service_plant_id is not null then true
+    end,
+    digits_only(coalesce(wo.consumer_number, sp.consumer_number))
   from service_tickets t
   left join projects p on p.id = t.project_id
   left join work_orders wo on wo.id = p.work_order_id
@@ -2916,6 +2951,44 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function ticket_site_history(uuid) from public, anon;
 grant execute on function ticket_site_history(uuid) to authenticated, service_role;
+
+-- A ticket the role the caller works in cannot see may be one another role
+-- they HOLD can: a ticket link from a notification (they go to every role a
+-- person holds) opened in the wrong role. Which role, so the ticket page can
+-- offer the switch: the engineer's when the ticket is assigned to them (their
+-- job), else the supervisor's (the whole desk), else the coordinator's when
+-- it is on one of their clients' projects — each as ticket_select shows it in
+-- that role. NULL when the role worked in already shows it, when no other
+-- role held would, and for anything else (no such ticket, signed out): the
+-- page then shows the ticket, or not found. Only a role comes back, never
+-- anything of the ticket.
+create or replace function ticket_switch_role(p_ticket_id uuid)
+returns user_role
+language sql stable security definer set search_path = public as $$
+  with seen_as as (
+    select r.pref, r.role, r.role = me.role as working
+    from profiles me
+    join service_tickets t on t.id = p_ticket_id
+    cross join lateral (values
+      (1, 'service_engineer'::user_role, t.assigned_to = me.id),
+      (2, 'supervisor'::user_role, true),
+      (2, 'admin'::user_role, true),
+      (2, 'superadmin'::user_role, true),
+      (3, 'coordinator'::user_role,
+         t.project_id is not null and t.project_id in (select my_project_ids()))
+    ) as r (pref, role, sees)
+    where me.id = auth.uid()
+      and r.sees
+      and r.role = any (me.roles)
+  )
+  select s.role
+  from seen_as s
+  where not exists (select 1 from seen_as w where w.working)
+  order by s.pref
+  limit 1;
+$$;
+revoke execute on function ticket_switch_role(uuid) from public, anon;
+grant execute on function ticket_switch_role(uuid) to authenticated;
 
 -- Live commissioned plants per panel and inverter brand: the ticket filters,
 -- the services report's "Complaints by brand" and the brand suggestions. One
