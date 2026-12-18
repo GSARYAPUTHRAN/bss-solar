@@ -209,6 +209,7 @@ export interface RecordedInstalment {
   coordinator_id: string;
   amount: number;
   paid_on: string;
+  note: string | null;
 }
 
 type Money = number | string;
@@ -778,7 +779,7 @@ export const projectsRepository = {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("coordinator_incentive_payments")
-      .select("id, work_order_id, coordinator_id, amount, paid_on")
+      .select("id, work_order_id, coordinator_id, amount, paid_on, note")
       .eq("request_id", requestId)
       .maybeSingle();
     if (error || !data) return null;

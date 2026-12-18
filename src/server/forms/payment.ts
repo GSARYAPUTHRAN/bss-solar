@@ -373,3 +373,37 @@ export function recordedMessage(entry: PaymentInput, balanceAfter: number): stri
         : `${amount} written off — the balance is settled.`;
   }
 }
+
+/**
+ * Whether a form sent again carries the entry its first send recorded: every
+ * field the person can change (amount, date, method, kind, who paid, reference
+ * and note or reason). Only then is it a repeat to answer with that entry.
+ */
+export function sameEntry(recorded: PaymentInput, sent: PaymentInput): boolean {
+  return (
+    Math.round(recorded.amount * 100) === Math.round(sent.amount * 100) &&
+    recorded.paid_on === sent.paid_on &&
+    recorded.method === sent.method &&
+    recorded.purpose === sent.purpose &&
+    recorded.paid_by_office === sent.paid_by_office &&
+    (recorded.reference ?? null) === (sent.reference ?? null) &&
+    (recorded.notes ?? null) === (sent.notes ?? null)
+  );
+}
+
+/** A recorded entry in a few words, for "already saved as …". */
+export function describeEntry(entry: PaymentInput): string {
+  const amount = formatCurrency(entry.amount);
+  switch (entry.purpose) {
+    case "contract":
+      return `a payment of ${amount}`;
+    case "kseb_fees":
+      return entry.paid_by_office
+        ? `a KSEB fee of ${amount} paid by the office`
+        : `a KSEB fee of ${amount}`;
+    case "refund":
+      return `a refund of ${amount}`;
+    case "write_off":
+      return `a write-off of ${amount}`;
+  }
+}

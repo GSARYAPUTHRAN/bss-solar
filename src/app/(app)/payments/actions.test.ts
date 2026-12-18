@@ -650,6 +650,56 @@ describe("once per submission (the form's request id)", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a corrected amount", { amount: "4500" }],
+    ["another kind (a refund)", { kind: "refund" }],
+    ["another kind (a KSEB fee the office paid)", { kind: "kseb_office" }],
+    ["a corrected date", { paid_on: "2026-09-30" }],
+    ["another method", { method: "cash" }],
+    ["a corrected reference", { reference: "UTR 2" }],
+  ])(
+    "a form sent again with %s is refused, naming what was saved, and records nothing",
+    async (_label, change) => {
+      payments.byRequestId.mockResolvedValue(RECORDED);
+      payments.listForWorkOrder.mockResolvedValue([STAGE_1, stored({ ...RECORDED })]);
+      const res = await recordPayment(null, form({ ...sent, ...change }));
+      expect(res).toEqual({
+        ok: false,
+        error:
+          "This form was already saved as a payment of ₹45,000.00 on 01 Oct 2026. " +
+          "Close it and edit that entry instead.",
+      });
+      expect(payments.create).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+      // The first send landed: the pages behind the dialog show it.
+      expect(vi.mocked(revalidatePath)).toHaveBeenCalledWith("/projects/proj-1");
+    },
+  );
+
+  it("a write-off sent again with another reason is refused, not reported as saved", async () => {
+    workOrders.byId.mockResolvedValue(commissioned(100800, 20000));
+    const writeOff = {
+      ...RECORDED,
+      amount: 800,
+      method: "other" as const,
+      purpose: "write_off" as const,
+      reference: null,
+      notes: WRITE_OFF.reason,
+    };
+    payments.byRequestId.mockResolvedValue(writeOff);
+    const res = await writeOffBalance(
+      null,
+      form({ ...WRITE_OFF, reason: "Waived", work_order_id: "wo-1", request_id: REQUEST_ID }),
+    );
+    expect(res).toEqual({
+      ok: false,
+      error:
+        "This form was already saved as a write-off of ₹800.00 on 01 Oct 2026. " +
+        "Close it and edit that entry instead.",
+    });
+    expect(payments.create).not.toHaveBeenCalled();
+  });
+
   it("an id already used on another sale is refused, not replayed", async () => {
     payments.byRequestId.mockResolvedValue({ ...RECORDED, work_order_id: "wo-9" });
     expect(await recordPayment(null, form(sent))).toEqual({ ok: false, error: REQUEST_ID_REUSED });

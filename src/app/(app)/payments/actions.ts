@@ -9,17 +9,20 @@ import { loadContract, type LoadedContract } from "@/server/data/contract";
 import { text } from "@/server/form";
 import {
   checkLedgerChange,
+  describeEntry,
   parsePaymentForm,
   parseWriteOffForm,
   recordedMessage,
+  sameEntry,
 } from "@/server/forms/payment";
 import { announceSettledContract } from "@/server/documents-ready";
 import { notify } from "@/server/notifications";
 import { fail, ok, type ActionResult } from "@/lib/result";
-import { todayISO } from "@/lib/format";
+import { formatDate, todayISO } from "@/lib/format";
 import { withFlash } from "@/lib/flash";
 import { collectibleBalance, paymentSummary, withLedger } from "@/lib/domain/payment";
 import {
+  alreadySavedAs,
   parseRequestId,
   REQUEST_ID_FIELD,
   REQUEST_ID_REUSED,
@@ -90,17 +93,26 @@ function announce(
  * The answer to a form sent again: the entry its first send recorded, as that
  * send would have reported it (no second notice — the first one went out). The
  * pages are revalidated again, since the first response may never have arrived.
- * An id already used on another sale is refused: that is not a repeat.
+ * An id already used on another sale is refused: that is not a repeat. Nor is
+ * a form sent again with different values (the person corrected the amount,
+ * kind or date after a lost answer): it is refused, naming what was saved, so
+ * the correction is never reported as saved while the ledger keeps the first.
  */
 function alreadyRecorded(
   recorded: RecordedEntry,
   workOrderId: string,
   contract: LoadedContract,
+  sent: PaymentInput,
 ): PaymentFormState {
   if (recorded.work_order_id.toLowerCase() !== workOrderId.toLowerCase()) {
     return fail(REQUEST_ID_REUSED);
   }
   if (!contract.ok) return contract;
+  if (!sameEntry(recorded, sent)) {
+    // The first send did land: show it on the pages behind the dialog.
+    revalidateLedger(contract.workOrder.id, contract.workOrder.project?.id ?? null);
+    return fail(alreadySavedAs(describeEntry(recorded), formatDate(recorded.paid_on)));
+  }
   const { workOrder, ledger } = contract;
   // The ledger was read before the twin landed when the two sends raced.
   const entries = ledger.some((entry) => entry.id === recorded.id)
@@ -130,7 +142,7 @@ async function addEntry(
   ]);
   // Sent before: answer with what the first send recorded, before any cap is
   // checked (the ledger now holds it, so the caps would refuse it as new).
-  if (earlier) return alreadyRecorded(earlier, workOrderId, contract);
+  if (earlier) return alreadyRecorded(earlier, workOrderId, contract, entry);
   if (!contract.ok) return contract;
   const { workOrder, ledger } = contract;
 
@@ -145,7 +157,7 @@ async function addEntry(
   if (error) {
     // Two sends at once: the database kept the one that landed first.
     const twin = requestId ? await paymentsRepository.byRequestId(requestId) : null;
-    return twin ? alreadyRecorded(twin, workOrderId, contract) : fail(error);
+    return twin ? alreadyRecorded(twin, workOrderId, contract, entry) : fail(error);
   }
 
   announce(actor, contract, entry);

@@ -1151,6 +1151,7 @@ describe("projectsRepository writes", () => {
           coordinator_id: ABHIJITH,
           amount: "2360.00",
           paid_on: "2026-10-01",
+          note: null,
         },
         error: null,
       };
@@ -1160,6 +1161,7 @@ describe("projectsRepository writes", () => {
         coordinator_id: ABHIJITH,
         amount: 2360,
         paid_on: "2026-10-01",
+        note: null,
       });
       expect(sent("select").table).toBe("coordinator_incentive_payments");
       expect(sent("select").calls).toContainEqual(["eq", "request_id", "req-1"]);
