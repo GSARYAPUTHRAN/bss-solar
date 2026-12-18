@@ -140,7 +140,8 @@ update public.project_milestones m
   from _split s
  where s.project_id = m.project_id
    and m.stage = 'kseb_inspection_meter'
-   and m.status = 'in_progress';
+   and m.status = 'in_progress'
+   and not exists (select 1 from public.projects p where p.id = m.project_id and p.is_completed);
 
 -- 2c. A project standing at a removed step (or at the combined step) moves to
 --     its next open step. Worked out BEFORE the rows go: the first open step
