@@ -10,6 +10,7 @@ import type { UserRole } from "@/lib/types";
 export type NavIcon =
   | "dashboard"
   | "reports"
+  | "collections"
   | "work-orders"
   | "projects"
   | "tickets"
@@ -43,6 +44,14 @@ export const MODULES: ModuleNav[] = [
     href: "/reports",
     label: "Reports",
     icon: "reports",
+    roles: ["admin"],
+  },
+  {
+    // The collection desk: every live sale that still owes money. Office only
+    // (requireAdmin on the page, is_admin() on the follow-ups).
+    href: "/collections",
+    label: "Collections",
+    icon: "collections",
     roles: ["admin"],
   },
   {

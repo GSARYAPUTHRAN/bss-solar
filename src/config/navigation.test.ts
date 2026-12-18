@@ -15,12 +15,20 @@ describe("navForRole", () => {
     expect(hrefsFor("admin")).toEqual([
       "/",
       "/reports",
+      "/collections",
       "/work-orders",
       "/projects",
       "/tickets",
       "/team",
       "/onboarding",
     ]);
+  });
+
+  it("keeps the collection desk to the office", () => {
+    for (const role of ALL_ROLES) {
+      const office = role === "admin" || role === "superadmin";
+      expect(hrefsFor(role).includes("/collections")).toBe(office);
+    }
   });
 
   it("puts Reports right after the Dashboard, for the office only", () => {
