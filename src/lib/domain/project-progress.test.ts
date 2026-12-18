@@ -2,10 +2,10 @@ import { describe, it, expect } from "vitest";
 import {
   commissionsProject,
   completionStamp,
-  FEASIBILITY_CAPTURE_STAGE,
+  COORDINATOR_STAGE,
+  METER_DUE_AFTER_STAGE,
   isNewlyCompleted,
   progressEvents,
-  shouldCaptureFeasibility,
 } from "./project-progress";
 
 const NOW = "2026-10-10T08:00:00.000Z";
@@ -63,29 +63,10 @@ describe("isNewlyCompleted", () => {
   });
 });
 
-describe("shouldCaptureFeasibility", () => {
-  const base = {
-    stage: FEASIBILITY_CAPTURE_STAGE,
-    newlyCompleted: true,
-    feasibilityDate: null,
-  };
-
-  it("captures when feasibility clearance is just completed and no date is set", () => {
-    expect(shouldCaptureFeasibility(base)).toBe(true);
-  });
-
-  it("never overwrites a date the office already entered", () => {
-    expect(shouldCaptureFeasibility({ ...base, feasibilityDate: "2026-09-20" })).toBe(false);
-  });
-
-  it("ignores re-saves of an already-completed clearance", () => {
-    expect(shouldCaptureFeasibility({ ...base, newlyCompleted: false })).toBe(false);
-  });
-
-  it("ignores every other milestone", () => {
-    expect(shouldCaptureFeasibility({ ...base, stage: "kseb_portal_registration" })).toBe(
-      false,
-    );
+describe("the meter step", () => {
+  it("is the step after WCR, and the only one a coordinator updates", () => {
+    expect(COORDINATOR_STAGE).toBe("meter_installation");
+    expect(METER_DUE_AFTER_STAGE).toBe("wcr_submitted");
   });
 });
 
@@ -150,6 +131,46 @@ describe("progressEvents", () => {
     for (const event of events) {
       expect(event).toMatchObject({ coordinatorIds: ["coord-1", "coord-2"] });
     }
+  });
+
+  it("WCR submitted says the meter is due, instead of the generic notice", () => {
+    expect(
+      progressEvents({ ...change, completedStage: "wcr_submitted", commissioned: false }),
+    ).toEqual([
+      {
+        type: "project.meter_due",
+        actorId: "admin-1",
+        coordinatorIds: ["coord-1"],
+        projectId: "p-1",
+        clientName: "Anand Kumar",
+      },
+    ]);
+  });
+
+  it("the meter installed says KSEB inspection is next, with the day it was done", () => {
+    expect(
+      progressEvents({
+        ...change,
+        completedStage: "meter_installation",
+        commissioned: false,
+        doneOn: "2026-12-12",
+      }),
+    ).toEqual([
+      {
+        type: "project.meter_installed",
+        actorId: "admin-1",
+        coordinatorIds: ["coord-1"],
+        projectId: "p-1",
+        clientName: "Anand Kumar",
+        doneOn: "2026-12-12",
+      },
+    ]);
+    const [noDay] = progressEvents({
+      ...change,
+      completedStage: "meter_installation",
+      commissioned: false,
+    });
+    expect(noDay).toMatchObject({ doneOn: null });
   });
 
   it("is silent when nothing was completed", () => {

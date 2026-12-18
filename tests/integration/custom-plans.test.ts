@@ -180,7 +180,7 @@ describe("a custom plan's project", () => {
       feasibility_date: null,
     });
     expect(await milestonesOf(project.id)).toEqual([
-      { stage: "plant_commissioning", sort_order: 9, status: "pending" },
+      { stage: "plant_commissioning", sort_order: 8, status: "pending" },
     ]);
     // The code and the database agree on the plan's stages.
     expect((await milestonesOf(project.id)).map((m) => m.stage)).toEqual(
@@ -188,9 +188,11 @@ describe("a custom plan's project", () => {
     );
   });
 
-  it("leaves a solar plant on its nine milestones", async () => {
+  it("leaves a solar plant on its eight milestones", async () => {
     const workOrderId = await fx.workOrder({
       client_name: `Solar Approval ${RUN}`,
+      site_survey_on: "2026-01-05",
+      feasibility_date: "2026-01-10",
       status: "pending",
     });
     await svc.from("work_orders").update({ status: "approved" }).eq("id", workOrderId);
@@ -202,7 +204,7 @@ describe("a custom plan's project", () => {
         .single(),
       "project",
     );
-    expect(project.current_stage).toBe("site_feasibility_survey");
+    expect(project.current_stage).toBe("kseb_portal_registration");
     expect((await milestonesOf(project.id)).map((m) => m.stage)).toEqual(
       stagesFor("solar"),
     );

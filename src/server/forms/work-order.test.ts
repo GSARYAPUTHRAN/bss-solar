@@ -64,6 +64,7 @@ describe("parseWorkOrderForm", () => {
         financing_type: "loan",
         loan_bank_name: "State Bank of India",
         feasibility_date: "2026-09-20",
+        site_survey_on: null,
       },
     });
   });

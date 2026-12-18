@@ -13,6 +13,7 @@ vi.mock("@/lib/auth", () => ({
   requireAdmin: vi.fn(),
   requireDeleter: vi.fn(),
   requireSuperAdmin: vi.fn(),
+  requireWorkOrderRole: vi.fn(),
 }));
 vi.mock("@/server/notifications", () => ({ notify: vi.fn() }));
 vi.mock("@/server/data/projects.repository", () => ({
@@ -21,6 +22,7 @@ vi.mock("@/server/data/projects.repository", () => ({
     milestones: vi.fn(),
     updateMilestone: vi.fn(),
     setProgress: vi.fn(),
+    setMeterInstallation: vi.fn(),
     captureFeasibilityDate: vi.fn(),
     setFeasibilityDate: vi.fn(),
     setCoordinatorIncentive: vi.fn(),
@@ -51,7 +53,7 @@ vi.mock("@/lib/format", async (importOriginal) => ({
 }));
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin, requireDeleter } from "@/lib/auth";
+import { requireAdmin, requireDeleter, requireWorkOrderRole } from "@/lib/auth";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { REQUEST_ID_INVALID, REQUEST_ID_REUSED } from "@/lib/domain/request-id";
 import { notify } from "@/server/notifications";
@@ -73,6 +75,7 @@ import {
   deleteProject,
   recordIncentivePayment,
   reinstateProject,
+  setMeterInstallation,
   setProjectCancellation,
   updateCoordinatorIncentive,
   updateIncentivePayment,
@@ -171,9 +174,9 @@ function form(fields: Record<string, string>): FormData {
 }
 
 const MILESTONES = [
-  { id: "m1", stage: "site_feasibility_survey", sort_order: 1, status: "completed", completed_at: "2026-08-02T05:00:00Z" },
-  { id: "m2", stage: "kseb_portal_registration", sort_order: 2, status: "in_progress", completed_at: null },
-  { id: "m3", stage: "kseb_feasibility_clearance", sort_order: 3, status: "pending", completed_at: null },
+  { id: "m1", stage: "kseb_portal_registration", sort_order: 1, status: "completed", completed_at: "2026-08-02T05:00:00Z" },
+  { id: "m2", stage: "material_dispatch", sort_order: 2, status: "in_progress", completed_at: null },
+  { id: "m3", stage: "structure_fabrication", sort_order: 3, status: "pending", completed_at: null },
 ] as const;
 
 beforeEach(() => {
@@ -239,7 +242,7 @@ describe("updateMilestone", () => {
         actorId: "admin-1",
         coordinatorIds: ["c1", "c2"],
         projectId: "p1",
-        stage: "kseb_portal_registration",
+        stage: "material_dispatch",
       }),
     );
   });
@@ -281,8 +284,8 @@ describe("updateMilestone", () => {
 
     /** Every milestone completed, none with a date: what an import without commissioned_on leaves. */
     const UNDATED_DONE = [
-      { id: "m1", stage: "site_feasibility_survey", sort_order: 1, status: "completed", completed_at: null },
-      { id: "m2", stage: "kseb_feasibility_clearance", sort_order: 2, status: "completed", completed_at: null },
+      { id: "m1", stage: "kseb_portal_registration", sort_order: 1, status: "completed", completed_at: null },
+      { id: "m2", stage: "material_dispatch", sort_order: 2, status: "completed", completed_at: null },
     ] as const;
 
     it("stamps now on a real completion, and the project when that commissions it", async () => {
@@ -299,9 +302,10 @@ describe("updateMilestone", () => {
         status: "completed",
         notes: null,
         completed_at: NOW,
+        completed_on: "2026-10-10",
       });
       expect(projects.setProgress).toHaveBeenCalledWith("p1", {
-        current_stage: "kseb_portal_registration",
+        current_stage: "material_dispatch",
         is_completed: true,
         completed_at: NOW,
       });
@@ -323,9 +327,10 @@ describe("updateMilestone", () => {
         status: "completed",
         notes: "Handed over",
         completed_at: null,
+        completed_on: null,
       });
       expect(projects.setProgress).toHaveBeenCalledWith("p1", {
-        current_stage: "kseb_feasibility_clearance",
+        current_stage: "material_dispatch",
         is_completed: true,
         completed_at: null,
       });
@@ -441,6 +446,134 @@ const NO_BRANDS = encodeURIComponent("Record the panel and inverter brands befor
 const LAST_STEP_OPEN = [MILESTONES[0], MILESTONES[1]];
 const LAST_STEP_DONE = [MILESTONES[0], { ...MILESTONES[1], status: "completed" as const }];
 
+describe("updateMilestone — the day a step was done", () => {
+  const body = { project_id: "p1", milestone_id: "m2", status: "completed", notes: "" };
+  const done = (fields: Record<string, string>) => updateMilestone(form({ ...body, ...fields }));
+
+  it("records the day typed", async () => {
+    await expect(done({ completed_on: "2026-10-03" })).rejects.toThrow("REDIRECT:/projects/p1");
+    expect(projects.updateMilestone).toHaveBeenCalledWith(
+      "m2",
+      expect.objectContaining({ status: "completed", completed_on: "2026-10-03" }),
+    );
+  });
+
+  it("a step completed now with no day typed was done today", async () => {
+    await expect(done({})).rejects.toThrow("REDIRECT:/projects/p1");
+    expect(projects.updateMilestone).toHaveBeenCalledWith(
+      "m2",
+      expect.objectContaining({ completed_on: "2026-10-10" }),
+    );
+  });
+
+  it("refuses a day in the future, or one that is not a date, and saves nothing", async () => {
+    for (const day of ["2026-10-11", "2999-01-01", "2026-02-30", "yesterday"]) {
+      await expect(done({ completed_on: day })).rejects.toThrow(
+        /^REDIRECT:\/projects\/p1\?error=Enter%20the%20day%20it%20was%20done/,
+      );
+    }
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+  });
+
+  it("a step that is not completed carries no day", async () => {
+    await expect(
+      done({ status: "in_progress", completed_on: "2026-10-03" }),
+    ).rejects.toThrow("REDIRECT:/projects/p1");
+    expect(projects.updateMilestone).toHaveBeenCalledWith(
+      "m2",
+      expect.objectContaining({ status: "in_progress", completed_on: null }),
+    );
+  });
+
+  it("correcting the day of an already-completed step keeps it completed and moves only the day", async () => {
+    projects.milestones.mockResolvedValue([
+      MILESTONES[0],
+      { ...MILESTONES[1], status: "completed", completed_at: "2026-10-05T05:00:00Z" },
+      MILESTONES[2],
+    ] as never);
+    await expect(done({ completed_on: "2026-10-04" })).rejects.toThrow("REDIRECT:/projects/p1");
+    expect(projects.updateMilestone).toHaveBeenCalledWith(
+      "m2",
+      expect.objectContaining({ completed_at: "2026-10-05T05:00:00Z", completed_on: "2026-10-04" }),
+    );
+  });
+});
+
+describe("setMeterInstallation — the coordinator's one write", () => {
+  const COORD = { id: "coord-1", role: "coordinator", full_name: "Rahul" } as Profile;
+  const mark = (fields: Record<string, string> = {}) =>
+    setMeterInstallation(
+      form({ project_id: "p1", status: "completed", completed_on: "2026-10-09", ...fields }),
+    );
+
+  beforeEach(() => {
+    vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+    projects.setMeterInstallation.mockResolvedValue({
+      error: null,
+      change: { previousStatus: "in_progress", status: "completed", doneOn: "2026-10-09" },
+    });
+  });
+
+  it("sends the status and day to the RPC (never a milestone id) and tells the office and the team", async () => {
+    await expect(mark()).rejects.toThrow(/^REDIRECT:\/projects\/p1/);
+    expect(projects.setMeterInstallation).toHaveBeenCalledWith("p1", "completed", "2026-10-09");
+    expect(projects.updateMilestone).not.toHaveBeenCalled();
+    expect(projects.setProgress).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "project.meter_installed",
+        actorId: "coord-1",
+        projectId: "p1",
+        doneOn: "2026-10-09",
+      }),
+    );
+  });
+
+  it("a reopened or in-progress meter notifies nobody and carries no day", async () => {
+    projects.setMeterInstallation.mockResolvedValue({
+      error: null,
+      change: { previousStatus: "completed", status: "in_progress", doneOn: null },
+    });
+    await expect(mark({ status: "in_progress" })).rejects.toThrow(/^REDIRECT:\/projects\/p1/);
+    expect(projects.setMeterInstallation).toHaveBeenCalledWith("p1", "in_progress", null);
+    expect(vi.mocked(notify).mock.calls.flat()).toEqual([]);
+  });
+
+  it("refuses a bad status, a future day and a non-date before touching the database", async () => {
+    await expect(mark({ status: "done" })).rejects.toThrow(/error=/);
+    await expect(mark({ completed_on: "2026-10-11" })).rejects.toThrow(/error=Enter%20the%20day/);
+    await expect(mark({ completed_on: "nope" })).rejects.toThrow(/error=Enter%20the%20day/);
+    expect(projects.setMeterInstallation).not.toHaveBeenCalled();
+  });
+
+  it("a project that cannot be read (not on your sales) is 'not found'", async () => {
+    projects.brief.mockResolvedValue(null);
+    await expect(mark()).rejects.toThrow(/^REDIRECT:\/projects\?error=Project%20not%20found/);
+    expect(projects.setMeterInstallation).not.toHaveBeenCalled();
+  });
+
+  it("the database's refusal comes back as the banner, with no event", async () => {
+    projects.setMeterInstallation.mockResolvedValue({
+      error: "Only a coordinator of this sale can update it.",
+      change: null,
+    });
+    await expect(mark()).rejects.toThrow(/error=Only%20a%20coordinator/);
+    expect(vi.mocked(notify).mock.calls.flat()).toEqual([]);
+  });
+
+  it("a cancelled project is locked", async () => {
+    projects.brief.mockResolvedValue(brief({ cancellation: "cancelled" }));
+    await expect(mark()).rejects.toThrow(/error=/);
+    expect(projects.setMeterInstallation).not.toHaveBeenCalled();
+  });
+
+  it("a role the page does not allow stops at the gate", async () => {
+    vi.mocked(requireWorkOrderRole).mockRejectedValue(new Error("REDIRECT:/"));
+    await expect(mark()).rejects.toThrow("REDIRECT:/");
+    expect(projects.setMeterInstallation).not.toHaveBeenCalled();
+  });
+});
+
 describe("commissioning needs the panel and inverter brands", () => {
   it("updateMilestone refuses the change that would commission a solar plant without them, before writing", async () => {
     projects.milestones.mockResolvedValue([...LAST_STEP_OPEN]);
@@ -465,7 +598,7 @@ describe("commissioning needs the panel and inverter brands", () => {
   it("an earlier step, a note on a commissioned plant or a custom plan needs none", async () => {
     // An earlier step: m3 is still open after m2.
     await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+      /^REDIRECT:\/projects\/p1\?wa=done\.material_dispatch$/,
     );
     expect(projects.updateMilestone).toHaveBeenCalledTimes(1);
 
@@ -662,11 +795,11 @@ describe("documents ready when a milestone commissions a fully-paid plant", () =
 describe("the WhatsApp update the redirect offers (?wa=)", () => {
   it("a step newly completed: that step's news", async () => {
     await expect(updateMilestone(form({ project_id: "p1", milestone_id: "m2", status: "completed" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+      /^REDIRECT:\/projects\/p1\?wa=done\.material_dispatch$/,
     );
     vi.mocked(notify).mockClear();
     await expect(advanceProject(form({ project_id: "p1" }))).rejects.toThrow(
-      /^REDIRECT:\/projects\/p1\?wa=done\.kseb_portal_registration$/,
+      /^REDIRECT:\/projects\/p1\?wa=done\.material_dispatch$/,
     );
   });
 

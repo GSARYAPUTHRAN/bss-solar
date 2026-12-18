@@ -18,7 +18,7 @@ import {
 
 const STARTED = "2026-11-01T06:00:00Z";
 
-/** The nine steps, the first `done` completed in order (a day apart after the start). */
+/** The eight steps, the first `done` completed in order (a day apart after the start). */
 function steps(done: number, at: (i: number) => string | null = (i) => `2026-11-${String(i + 2).padStart(2, "0")}T06:00:00Z`) {
   return STAGE_ORDER.map((stage, i) => ({
     stage,
@@ -28,7 +28,7 @@ function steps(done: number, at: (i: number) => string | null = (i) => `2026-11-
   }));
 }
 
-/** Anand's 3kW solar plant, live, with the first four steps done. */
+/** Anand's 3kW solar plant, live, with the first two steps done. */
 function facts(over: Partial<ClientUpdateFacts> = {}): ClientUpdateFacts {
   return {
     clientName: "Anand Kumar",
@@ -39,7 +39,7 @@ function facts(over: Partial<ClientUpdateFacts> = {}): ClientUpdateFacts {
     completedAt: null,
     cancellation: null,
     documentsHandedOverOn: null,
-    milestones: steps(4),
+    milestones: steps(2),
     ...over,
   };
 }
@@ -47,7 +47,7 @@ function facts(over: Partial<ClientUpdateFacts> = {}): ClientUpdateFacts {
 const COMMISSIONED = {
   isCompleted: true,
   completedAt: "2026-12-12T09:00:00Z",
-  milestones: steps(9),
+  milestones: steps(8),
 } satisfies Partial<ClientUpdateFacts>;
 
 const customPlan = (over: Partial<ClientUpdateFacts> = {}) =>
@@ -55,7 +55,7 @@ const customPlan = (over: Partial<ClientUpdateFacts> = {}) =>
     plan: "custom",
     capacity: "Inverter + panel",
     milestones: [
-      { stage: "plant_commissioning", sort_order: 9, status: "in_progress", completed_at: null },
+      { stage: "plant_commissioning", sort_order: 8, status: "in_progress", completed_at: null },
     ],
     ...over,
   });
@@ -91,7 +91,7 @@ describe("the messages", () => {
   });
 
   it("'next' is the project's current step, even after a step done out of order", () => {
-    const milestones = steps(4).map((m) =>
+    const milestones = steps(2).map((m) =>
       m.stage === "wcr_submitted" ? { ...m, status: "completed" as const, completed_at: "2026-11-20T06:00:00Z" } : m,
     );
     expect(stageDoneUpdate(facts({ milestones }), "wcr_submitted")?.text).toContain(
@@ -128,7 +128,7 @@ describe("the messages", () => {
         isCompleted: true,
         completedAt: "2026-12-12T09:00:00Z",
         milestones: [
-          { stage: "plant_commissioning", sort_order: 9, status: "completed", completed_at: "2026-12-12T09:00:00Z" },
+          { stage: "plant_commissioning", sort_order: 8, status: "completed", completed_at: "2026-12-12T09:00:00Z" },
         ],
       }),
     );
@@ -194,27 +194,24 @@ describe("clientUpdates — the menu, most relevant first", () => {
     expect(clientUpdates(facts()).map((u) => u.key)).toEqual(["done.material_dispatch", "started"]);
   });
 
-  it("steps done before the project started (the feasibility steps on approval) come after the start", () => {
-    // Approved with its feasibility date: three steps done on the feasibility day.
+  it("steps done before the project started come after the start", () => {
+    // Steps dated before the project began (a sheet, or a date entered back in time).
     const approved = facts({
-      milestones: steps(3, () => "2026-10-20T18:30:00Z"),
+      milestones: steps(2, () => "2026-10-20T18:30:00Z"),
     });
-    expect(clientUpdates(approved).map((u) => u.key)).toEqual([
-      "started",
-      "done.kseb_feasibility_clearance",
-    ]);
+    expect(clientUpdates(approved).map((u) => u.key)).toEqual(["started", "done.material_dispatch"]);
     // Imported: the steps done carry no day.
     expect(clientUpdates(facts({ milestones: steps(5, () => null) })).map((u) => u.key)).toEqual([
       "started",
-      "done.structure_fabrication",
+      "done.wcr_submitted",
     ]);
   });
 
   it("the step done last is the newest, not the furthest along", () => {
     const milestones = steps(4).map((m) =>
-      m.stage === "site_feasibility_survey" ? { ...m, completed_at: "2026-11-30T06:00:00Z" } : m,
+      m.stage === "kseb_portal_registration" ? { ...m, completed_at: "2026-11-30T06:00:00Z" } : m,
     );
-    expect(clientUpdates(facts({ milestones }))[0].key).toBe("done.site_feasibility_survey");
+    expect(clientUpdates(facts({ milestones }))[0].key).toBe("done.kseb_portal_registration");
   });
 
   it("nothing done yet: the start only", () => {

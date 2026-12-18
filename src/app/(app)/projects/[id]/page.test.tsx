@@ -28,6 +28,7 @@ vi.mock("../actions", () => ({
   advanceProject: vi.fn(),
   deleteProject: vi.fn(),
   updateMilestone: vi.fn(),
+  setMeterInstallation: vi.fn(),
   updateProjectSettings: vi.fn(),
   updateCoordinatorIncentive: vi.fn(),
   recordIncentivePayment: vi.fn(),
@@ -132,7 +133,7 @@ const MILESTONES: ProjectDetail["milestones"] = [
   {
     id: "m1",
     project_id: "p1",
-    stage: "site_feasibility_survey",
+    stage: "kseb_portal_registration",
     sort_order: 1,
     status: "completed",
     notes: null,
@@ -141,7 +142,7 @@ const MILESTONES: ProjectDetail["milestones"] = [
   {
     id: "m2",
     project_id: "p1",
-    stage: "kseb_portal_registration",
+    stage: "material_dispatch",
     sort_order: 2,
     status: "in_progress",
     notes: null,
@@ -153,7 +154,7 @@ function project(over: Partial<ProjectDetail> = {}): ProjectDetail {
   return {
     id: "p1",
     work_order_id: "wo1",
-    current_stage: "kseb_portal_registration",
+    current_stage: "material_dispatch",
     is_completed: false,
     started_at: "2026-08-01T05:00:00Z",
     completed_at: null,
@@ -771,7 +772,7 @@ describe("commissioning a solar plant", () => {
     {
       id: "m3",
       project_id: "p1",
-      stage: "kseb_feasibility_clearance",
+      stage: "structure_fabrication",
       sort_order: 3,
       status: "pending",
       notes: null,
@@ -787,7 +788,7 @@ describe("commissioning a solar plant", () => {
     expect(button).toHaveAttribute("type", "button");
     await user.click(button);
     const dialog = await screen.findByRole("dialog", { name: "Commission the plant" });
-    expect(dialog).toHaveTextContent("This completes KSEB Portal Registration / PM Surya Ghar");
+    expect(dialog).toHaveTextContent("This completes Material Dispatch (Panels & Structure)");
     expect(within(dialog).getByLabelText(/^panel brand/i)).toHaveValue("Demo Panels A");
     expect(within(dialog).getByLabelText(/^inverter brand/i)).toHaveValue("");
     expect(within(dialog).getByLabelText(/^inverter brand/i)).toBeRequired();
@@ -834,7 +835,7 @@ describe("commissioning a solar plant", () => {
       await user.click(button);
       const dialog = await screen.findByRole("dialog", { name: "Commission the plant" });
       expect(dialog).toHaveTextContent(
-        "KSEB Portal Registration / PM Surya Ghar, the last step, is marked done, but the plant is not commissioned yet.",
+        "Material Dispatch (Panels & Structure), the last step, is marked done, but the plant is not commissioned yet.",
       );
       expect(within(dialog).getByLabelText(/^inverter brand/i)).toBeRequired();
     });
@@ -1002,7 +1003,7 @@ describe("WhatsApp updates for the client", () => {
     const items = within(menu).getAllByRole("menuitem");
     // The survey was done after the project started: that news first.
     expect(items.map((item) => item.textContent)).toEqual([
-      "Site Feasibility Survey complete",
+      "KSEB Portal Registration / PM Surya Ghar complete",
       "Work started",
     ]);
     for (const item of items) {
@@ -1011,7 +1012,7 @@ describe("WhatsApp updates for the client", () => {
       expect(item.getAttribute("href")).toMatch(/^https:\/\/wa\.me\/919876543210\?text=Dear%20Anand%20Kumar/);
     }
     expect(decodeURIComponent(items[0].getAttribute("href")!.split("text=")[1])).toContain(
-      "Site Feasibility Survey is complete.\nNext: KSEB Portal Registration / PM Surya Ghar.",
+      "KSEB Portal Registration / PM Surya Ghar is complete.\nNext: Material Dispatch (Panels & Structure).",
     );
   });
 
@@ -1038,10 +1039,10 @@ describe("WhatsApp updates for the client", () => {
   });
 
   it("after the office records news (?wa=), a callout offers that message in one tap", async () => {
-    await renderPage(ADMIN, project(), { wa: "done.site_feasibility_survey" });
+    await renderPage(ADMIN, project(), { wa: "done.kseb_portal_registration" });
     const box = callout();
     expect(box).toHaveTextContent("Let Anand Kumar know on WhatsApp");
-    expect(box).toHaveTextContent("Site Feasibility Survey complete");
+    expect(box).toHaveTextContent("KSEB Portal Registration / PM Surya Ghar complete");
     const send = within(box!).getByRole("link", { name: /send on whatsapp/i });
     expect(send).toHaveAttribute("target", "_blank");
     expect(send).toHaveAttribute("rel", "noopener noreferrer");
@@ -1089,5 +1090,49 @@ describe("WhatsApp updates for the client", () => {
     cleanupRender();
     await renderPage(ADMIN, project(REFUNDED), { wa: "started" });
     expect(callout()).toBeNull();
+  });
+});
+
+describe("the Meter Installation step — the one a coordinator of the sale updates", () => {
+  const AT_METER = (over: Partial<ProjectDetail> = {}) =>
+    project({
+      current_stage: "meter_installation",
+      milestones: [
+        { id: "m5", project_id: "p1", stage: "wcr_submitted", sort_order: 5, status: "completed", notes: null, completed_at: "2026-12-10T05:00:00Z", completed_on: "2026-12-10" },
+        { id: "m6", project_id: "p1", stage: "meter_installation", sort_order: 6, status: "in_progress", notes: null, completed_at: null },
+        { id: "m7", project_id: "p1", stage: "kseb_inspection_meter", sort_order: 7, status: "pending", notes: null, completed_at: null },
+        { id: "m8", project_id: "p1", stage: "plant_commissioning", sort_order: 8, status: "pending", notes: null, completed_at: null },
+      ],
+      ...over,
+    });
+
+  it("the sale's coordinator can update the meter step and no other", async () => {
+    await renderPage(RAVI_PROFILE, asSeenByRavi(AT_METER()));
+    expect(screen.getByLabelText("Status for Meter Installation")).toBeInTheDocument();
+    expect(screen.getAllByLabelText(/^Status for/)).toHaveLength(1);
+    expect(screen.queryByLabelText(/^Notes for/)).not.toBeInTheDocument();
+  });
+
+  it("the office has every step", async () => {
+    await renderPage(ADMIN, AT_METER());
+    expect(screen.getAllByLabelText(/^Status for/)).toHaveLength(4);
+  });
+
+  it("a coordinator not on the sale has no control", async () => {
+    await renderPage({ ...RAVI_PROFILE, id: "stranger" } as Profile, asSeenByRavi(AT_METER()));
+    expect(screen.queryByLabelText(/^Status for/)).not.toBeInTheDocument();
+  });
+
+  it("not on a cancelled or commissioned project", async () => {
+    await renderPage(RAVI_PROFILE, asSeenByRavi(AT_METER(REFUNDED)));
+    expect(screen.queryByLabelText(/^Status for/)).not.toBeInTheDocument();
+    cleanupRender();
+    await renderPage(RAVI_PROFILE, asSeenByRavi(AT_METER({ is_completed: true })));
+    expect(screen.queryByLabelText(/^Status for/)).not.toBeInTheDocument();
+  });
+
+  it("not on a custom plan, which has no meter step", async () => {
+    await renderPage(RAVI_PROFILE, asSeenByRavi(customPlan()));
+    expect(screen.queryByLabelText(/^Status for/)).not.toBeInTheDocument();
   });
 });

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { formatDate } from "@/lib/format";
 import { addDays } from "./dates";
 import { feasibilityStatus } from "./kseb";
 import {
   FEASIBILITY_LOCKED_ERROR,
+  approvalBlockedMessage,
   approvalMessage,
+  approvalMissing,
+  siteSurveyLocked,
   feasibilityDateLocked,
   workOrderFeasibility,
   workOrderListFeasibility,
@@ -119,27 +121,50 @@ describe("workOrderListFeasibility", () => {
 });
 
 describe("approvalMessage", () => {
-  const BASE = "Work order approved — project created.";
+  it("says only what is certain: approval creates the project, and no step is auto-completed", () => {
+    expect(approvalMessage()).toBe("Work order approved — project created.");
+  });
+});
 
-  it("says the feasibility steps are done when the plant starts at material dispatch", () => {
-    const message = approvalMessage({
-      planType: "solar",
-      feasibilityDate: "2026-12-01",
-      stage: "material_dispatch",
-    });
-    expect(message).toBe(
-      `${BASE} The survey, KSEB registration and feasibility steps are marked done (${formatDate("2026-12-01")}); it starts at material dispatch.`,
+describe("approvalMissing — a solar sale needs both dates before approval", () => {
+  const solar = { plan_type: "solar", site_survey_on: "2026-12-01", feasibility_date: "2026-12-05" } as const;
+
+  it("nothing is missing when both are recorded", () => {
+    expect(approvalMissing(solar)).toEqual([]);
+    expect(approvalBlockedMessage(approvalMissing(solar))).toBeNull();
+  });
+
+  it("names exactly what is missing", () => {
+    expect(approvalMissing({ ...solar, site_survey_on: null })).toEqual(["site_survey"]);
+    expect(approvalMissing({ ...solar, feasibility_date: null })).toEqual(["feasibility"]);
+    expect(approvalMissing({ ...solar, site_survey_on: undefined, feasibility_date: null })).toEqual([
+      "site_survey",
+      "feasibility",
+    ]);
+  });
+
+  it("explains it in the office's words", () => {
+    expect(approvalBlockedMessage(["site_survey", "feasibility"])).toBe(
+      "Record the site survey date and the KSEB feasibility date before approving this work order.",
+    );
+    expect(approvalBlockedMessage(["feasibility"])).toBe(
+      "Record the KSEB feasibility date before approving this work order.",
     );
   });
 
-  it("claims nothing it cannot see happened", () => {
-    // No date; a custom plan; the project not at material dispatch (the app's
-    // fallback insert, or a repeated press).
-    expect(approvalMessage({ planType: "solar", feasibilityDate: null, stage: "site_feasibility_survey" })).toBe(BASE);
-    expect(approvalMessage({ planType: "custom", feasibilityDate: null, stage: "plant_commissioning" })).toBe(BASE);
-    expect(
-      approvalMessage({ planType: "solar", feasibilityDate: "2026-12-01", stage: "site_feasibility_survey" }),
-    ).toBe(BASE);
-    expect(approvalMessage({ planType: "solar", feasibilityDate: "2026-12-01", stage: null })).toBe(BASE);
+  it("a custom plan needs neither", () => {
+    expect(approvalMissing({ plan_type: "custom", site_survey_on: null, feasibility_date: null })).toEqual([]);
+  });
+});
+
+describe("siteSurveyLocked — after approval only the office may correct the survey date", () => {
+  it.each([
+    ["coordinator", "pending", false],
+    ["coordinator", "approved", true],
+    ["coordinator", "rejected", true],
+    ["admin", "approved", false],
+    ["superadmin", "approved", false],
+  ] as const)("%s on a %s order: locked is %s", (role, status, locked) => {
+    expect(siteSurveyLocked(role, { status })).toBe(locked);
   });
 });

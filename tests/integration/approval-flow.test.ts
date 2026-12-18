@@ -3,7 +3,7 @@ import { serviceClient, USERS } from "./helpers";
 
 /**
  * Approving a work order must atomically create exactly one project seeded with
- * the 9 KSEB/ANERT milestones — enforced by DB triggers so it cannot desync,
+ * the 8 KSEB/ANERT milestones — enforced by DB triggers so it cannot desync,
  * regardless of which path performs the approval. Idempotent under re-approval.
  */
 describe("approval -> project -> milestones", () => {
@@ -18,7 +18,7 @@ describe("approval -> project -> milestones", () => {
     }
   });
 
-  it("creates one project with 9 milestones when a work order is approved", async () => {
+  it("creates one project with 8 milestones when a work order is approved", async () => {
     const insert = await svc
       .from("work_orders")
       .insert({
@@ -26,6 +26,9 @@ describe("approval -> project -> milestones", () => {
         client_name: "Integration Test Client",
         plant_capacity: "5kW",
         total_cost: 300000,
+        // A solar order is approved with both dates (guard_work_order_update).
+        site_survey_on: "2026-01-05",
+        feasibility_date: "2026-01-10",
         status: "pending",
       })
       .select("id")
@@ -58,7 +61,7 @@ describe("approval -> project -> milestones", () => {
       .from("project_milestones")
       .select("id", { count: "exact", head: true })
       .eq("project_id", projectId);
-    expect(count).toBe(9);
+    expect(count).toBe(8);
   });
 
   it("is idempotent: re-approving does not create a second project", async () => {
@@ -69,6 +72,8 @@ describe("approval -> project -> milestones", () => {
         client_name: "Idempotency Test Client",
         plant_capacity: "3kW",
         total_cost: 180000,
+        site_survey_on: "2026-01-05",
+        feasibility_date: "2026-01-10",
         status: "pending",
       })
       .select("id")

@@ -294,6 +294,118 @@ describe("links", () => {
   });
 });
 
+describe("by stage", () => {
+  const row = (t: ReturnType<typeof stillToCollect>, key: string) =>
+    t.byStage.rows.find((r) => r.key === key);
+
+  it("has a row for each of the eight steps and Commissioned, in order, even when empty", () => {
+    const t = stillToCollect([], TODAY);
+    expect(t.byStage.rows.map((r) => r.key)).toEqual([
+      "kseb_portal_registration",
+      "material_dispatch",
+      "structure_fabrication",
+      "panel_installation",
+      "wcr_submitted",
+      "meter_installation",
+      "kseb_inspection_meter",
+      "plant_commissioning",
+      "commissioned",
+    ]);
+    expect(t.byStage.totals).toEqual({ projects: 0, contractValue: 0, received: 0, toCollect: 0 });
+  });
+
+  it("counts live projects per step with their value, received and what is still owed", () => {
+    const t = stillToCollect(
+      [
+        sale({ currentStage: "meter_installation", totalCost: 200000, receivedToDate: 150000, balanceDue: 50000 }),
+        sale({ currentStage: "meter_installation", totalCost: 100000, receivedToDate: 100000, balanceDue: 0 }),
+        sale({ currentStage: "panel_installation", totalCost: 300000, receivedToDate: 25000, balanceDue: 275000 }),
+        sale({ projectState: "commissioned", currentStage: "plant_commissioning", totalCost: 150000, receivedToDate: 100000, balanceDue: 50000 }),
+      ],
+      TODAY,
+    );
+    expect(row(t, "meter_installation")).toMatchObject({
+      projects: 2,
+      contractValue: 300000,
+      received: 250000,
+      toCollect: 50000,
+    });
+    expect(row(t, "panel_installation")).toMatchObject({ projects: 1, toCollect: 275000 });
+    expect(row(t, "commissioned")).toMatchObject({ projects: 1, toCollect: 50000 });
+    expect(row(t, "plant_commissioning")?.projects).toBe(0);
+  });
+
+  it("the footer's to-collect equals the Still-to-collect total", () => {
+    const t = stillToCollect(
+      [
+        sale({ currentStage: "wcr_submitted", balanceDue: 1234.56 }),
+        sale({ currentStage: "kseb_portal_registration", balanceDue: 0.1 }),
+        sale({ projectState: "commissioned", balanceDue: 99.99 }),
+        sale({ projectState: "commissioned", balanceDue: 0 }),
+      ],
+      TODAY,
+    );
+    expect(t.byStage.totals.toCollect).toBe(t.total.amount);
+    expect(t.byStage.rows.reduce((n, r) => n + r.projects, 0)).toBe(t.byStage.totals.projects);
+    expect(t.byStage.totals.projects).toBe(4);
+  });
+
+  it("leaves out cancelled, refunded, pending and project-less sales", () => {
+    const t = stillToCollect(
+      [
+        sale({ projectState: "cancelled", balanceDue: 500 }),
+        sale({ projectState: "refunded", balanceDue: 500 }),
+        sale({ projectState: "none", projectId: null, status: "pending", balanceDue: 300 }),
+        sale({ currentStage: "wcr_submitted", balanceDue: 10 }),
+      ],
+      TODAY,
+    );
+    expect(t.byStage.totals.projects).toBe(1);
+    expect(t.byStage.totals.toCollect).toBe(10);
+  });
+
+  it("an overpayment never lowers what is still to collect", () => {
+    const t = stillToCollect([sale({ currentStage: "wcr_submitted", receivedToDate: 310000, balanceDue: -10000 })], TODAY);
+    expect(row(t, "wcr_submitted")).toMatchObject({ projects: 1, toCollect: 0, received: 310000 });
+  });
+
+  it("a custom plan's Handover folds into Plant Commissioning while open, Commissioned once handed over", () => {
+    const t = stillToCollect(
+      [
+        sale({ planType: "custom", currentStage: "plant_commissioning", balanceDue: 70 }),
+        sale({ planType: "custom", projectState: "commissioned", currentStage: "plant_commissioning", balanceDue: 30 }),
+      ],
+      TODAY,
+    );
+    expect(row(t, "plant_commissioning")).toMatchObject({ projects: 1, toCollect: 70 });
+    expect(row(t, "commissioned")).toMatchObject({ projects: 1, toCollect: 30 });
+  });
+
+  it("a project still on a retired stage counts at the first step", () => {
+    const t = stillToCollect([sale({ currentStage: "site_feasibility_survey", balanceDue: 5 })], TODAY);
+    expect(row(t, "kseb_portal_registration")?.projects).toBe(1);
+  });
+
+  it("each sale once, even if handed over twice", () => {
+    const s = sale({ currentStage: "wcr_submitted", balanceDue: 5 });
+    expect(stillToCollect([s, s], TODAY).byStage.totals.projects).toBe(1);
+  });
+
+  it("the CSV carries the rows and the footer, equal to the total, with no phone", () => {
+    const t = stillToCollect([sale({ currentStage: "meter_installation", totalCost: 200000, receivedToDate: 150000, balanceDue: 50000 })], TODAY);
+    const rows = toCollectCsvRows(t);
+    const idx = (c: string) => TO_COLLECT_CSV_HEADER.indexOf(c as never);
+    const meter = rows.find((r) => r[1] === "by_stage" && r[2] === "Meter Installation");
+    expect(meter?.[idx("projects")]).toBe("1");
+    expect(meter?.[idx("contract_value")]).toBe("200000.00");
+    expect(meter?.[idx("received")]).toBe("150000.00");
+    expect(meter?.[idx("total")]).toBe("50000.00");
+    const foot = rows.find((r) => r[1] === "by_stage_total");
+    expect(foot?.[idx("total")]).toBe("50000.00");
+    expect(rows.filter((r) => r[1] === "by_stage")).toHaveLength(9);
+  });
+});
+
 describe("the CSV", () => {
   it("has the summary, the coordinators and the largest balances, and no phone", () => {
     const t = stillToCollect(
@@ -316,6 +428,8 @@ describe("the CSV", () => {
       "2000.00",
       "3500.50",
       "",
+      "",
+      "",
     ]);
     expect(rows.find((r) => r[2] === "Awaiting approval")).toEqual([
       TODAY,
@@ -327,6 +441,8 @@ describe("the CSV", () => {
       "",
       "300.00",
       "",
+      "",
+      "",
     ]);
     expect(rows.find((r) => r[1] === "by_coordinator_total")?.slice(4)).toEqual([
       "2",
@@ -334,10 +450,12 @@ describe("the CSV", () => {
       "2000.00",
       "3500.50",
       "",
+      "",
+      "",
     ]);
     const largest = rows.filter((r) => r[1] === "largest_commissioned");
     expect(largest).toHaveLength(1);
-    expect(largest[0].at(-1)).toBe("2026-11-02");
+    expect(largest[0][TO_COLLECT_CSV_HEADER.indexOf("last_payment_on")]).toBe("2026-11-02");
     expect(rows.every((r) => r.length === TO_COLLECT_CSV_HEADER.length)).toBe(true);
     expect(JSON.stringify(rows)).not.toContain("9876543210");
   });

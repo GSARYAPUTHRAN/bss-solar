@@ -98,7 +98,7 @@ describe("importProjects — Check file", () => {
     expect(state.mode).toBe("check");
     expect(state.counts).toEqual({ ready: 1, duplicate: 0, imported: 0, skipped: 0, failed: 2 });
     expect(state.results.map((r) => r.status)).toEqual(["ready", "failed", "failed"]);
-    expect(state.results[0].message).toBe("Ready · At Site Feasibility Survey · Rahul Menon");
+    expect(state.results[0].message).toBe("Ready · At KSEB Portal Registration / PM Surya Ghar · Rahul Menon");
     expect(state.results[2].message).toMatch(
       /did you mean Rahul Menon \(coord@bsssolar.test\)\?/,
     );
@@ -163,7 +163,7 @@ describe("importProjects — Import projects", () => {
     expect(state.mode).toBe("import");
     expect(state.counts).toEqual({ ready: 0, duplicate: 0, imported: 1, skipped: 0, failed: 1 });
     expect(state.results[0].message).toBe(
-      "Imported at Site Feasibility Survey · Rahul Menon & Priya Suresh",
+      "Imported at KSEB Portal Registration / PM Surya Ghar · Rahul Menon & Priya Suresh",
     );
     expect(revalidatePath).toHaveBeenCalledWith("/projects");
     expect(revalidatePath).toHaveBeenCalledWith("/work-orders");
@@ -276,7 +276,7 @@ describe("importProjects — the default coordinator", () => {
     expect(repo.run.mock.calls[0][0][0].coordinator_ids).toEqual([PRIYA.id]);
     expect(repo.run.mock.calls[0][1]).toBe(PRIYA.id);
     expect(state.results[0].message).toBe(
-      "Imported at Site Feasibility Survey · Priya Suresh (default coordinator)",
+      "Imported at KSEB Portal Registration / PM Surya Ghar · Priya Suresh (default coordinator)",
     );
   });
 
