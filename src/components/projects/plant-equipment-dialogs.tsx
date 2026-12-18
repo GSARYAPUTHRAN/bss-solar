@@ -17,6 +17,8 @@ import {
 } from "@/components/ui/dialog";
 import { useClientUpdateNudge } from "@/components/whatsapp/use-client-update-nudge";
 import type { PlantEquipment } from "@/lib/domain/equipment";
+import { NO_PLANT_DETAILS, type PlantDetails } from "@/lib/domain/plant-details";
+import { PlantDetailFields } from "@/components/service-plants/plant-detail-fields";
 import { BrandFields, type BrandOptions } from "./brand-fields";
 import { useProjectAction, type ProjectActionSaved } from "./use-project-action";
 
@@ -45,16 +47,20 @@ function Footer({ pending, label, loading }: { pending: boolean; label: string; 
 }
 
 /**
- * Office: record or correct the plant's panel and inverter brands, any time.
- * A commissioned solar plant keeps a brand once recorded (the action says so).
+ * Office: record or correct the plant's equipment any time — the panel and
+ * inverter brands, and the rest (system type, panel model and count, inverter
+ * model, battery). A commissioned solar plant keeps a brand once recorded (the
+ * action says so).
  */
 export function EquipmentDialog({
   projectId,
   equipment,
+  details = NO_PLANT_DETAILS,
   suggestions,
 }: {
   projectId: string;
   equipment: PlantEquipment;
+  details?: PlantDetails;
   suggestions: BrandOptions;
 }) {
   const [open, setOpen] = useState(false);
@@ -72,13 +78,14 @@ export function EquipmentDialog({
         <DialogHeader>
           <DialogTitle>Plant equipment</DialogTitle>
           <DialogDescription>
-            The panel and inverter brands installed. Service tickets are filtered by them, and
-            the service report counts complaints per brand.
+            What is installed. Service tickets are filtered by the brands, the service report
+            counts complaints per brand, and the engineer sees all of it before a visit.
           </DialogDescription>
         </DialogHeader>
         <EquipmentForm
           projectId={projectId}
           equipment={equipment}
+          details={details}
           suggestions={suggestions}
           onSaved={() => setOpen(false)}
         />
@@ -90,11 +97,13 @@ export function EquipmentDialog({
 function EquipmentForm({
   projectId,
   equipment,
+  details,
   suggestions,
   onSaved,
 }: {
   projectId: string;
   equipment: PlantEquipment;
+  details: PlantDetails;
   suggestions: BrandOptions;
   onSaved: () => void;
 }) {
@@ -104,6 +113,7 @@ function EquipmentForm({
       <FormError message={error} />
       <input type="hidden" name="project_id" value={projectId} />
       <BrandFields equipment={equipment} suggestions={suggestions} required={false} />
+      <PlantDetailFields defaults={details} />
       <Footer pending={pending} label="Save brands" loading="Saving…" />
     </form>
   );

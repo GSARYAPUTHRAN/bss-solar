@@ -1,3 +1,4 @@
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { describe, expect, it } from "vitest";
 import {
   PLANT_INSTALLED_ON_FUTURE,
@@ -63,8 +64,30 @@ describe("parseServicePlant", () => {
         installer: "SunTech Installers",
         installed_on: "2024-03-01",
         notes: "Gate code 1234",
+        ...NO_PLANT_DETAILS,
       },
     });
+  });
+
+  it("reads the plant's full details, battery included", () => {
+    const parsed = parseServicePlant(
+      form({
+        client_name: "Babu Raj",
+        client_phone: "9847098765",
+        system_type: "off_grid",
+        panel_count: "6",
+        has_battery: "yes",
+        battery_capacity: "5 kWh",
+      }),
+      OPTIONS,
+    );
+    expect(parsed.ok && parsed.data).toMatchObject({
+      system_type: "off_grid",
+      panel_count: 6,
+      has_battery: true,
+      battery_capacity: "5 kWh",
+    });
+    expect(parseServicePlant(form({ client_name: "Babu Raj", client_phone: "9847098765", panel_count: "-1" }), OPTIONS).ok).toBe(false);
   });
 
   it("stores empty fields as nothing", () => {

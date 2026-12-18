@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { parsePlantDetails } from "@/lib/domain/plant-details";
 import { redirect } from "next/navigation";
 import { requireAdmin, requireDeleter, requireWorkOrderRole } from "@/lib/auth";
 import {
@@ -600,8 +601,11 @@ export async function updateEquipment(
     },
   );
   if (!parsed.ok) return parsed;
+  // The rest of the plant (system type, models, counts, battery): optional, any time.
+  const details = parsePlantDetails((name) => formData.get(name));
+  if (!details.ok) return details;
 
-  const { error } = await projectsRepository.setEquipment(project.id, parsed.data);
+  const { error } = await projectsRepository.setEquipment(project.id, parsed.data, details.data);
   if (error) return fail(error);
 
   revalidateProject(project.id);

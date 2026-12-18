@@ -1,3 +1,4 @@
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // redirect() throws in Next; emulate that so the target can be asserted.
@@ -25,6 +26,7 @@ const ADMIN = { id: "admin-1", role: "admin", full_name: "BSS Office" } as Profi
 
 function plant(overrides: Partial<ServicePlantListRow> = {}): ServicePlantListRow {
   return {
+    ...NO_PLANT_DETAILS,
     id: "sp1",
     client_name: "Babu Raj",
     client_phone: "9847098765",

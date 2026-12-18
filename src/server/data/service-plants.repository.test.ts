@@ -1,3 +1,4 @@
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -60,6 +61,7 @@ import type { ServicePlantInput } from "@/server/forms/service-plant";
 const PARAMS: PageParams = { page: 1, pageSize: 25, q: "", sort: null, dir: "desc", filters: {} };
 
 const INPUT: ServicePlantInput = {
+  ...NO_PLANT_DETAILS,
   client_name: "Babu Raj",
   client_phone: "9847098765",
   address: null,

@@ -24,6 +24,7 @@ import { MilestoneTimeline } from "@/components/projects/milestone-timeline";
 import { OwnIncentiveSection } from "@/components/projects/own-incentive-section";
 import { CommissionDialog } from "@/components/projects/plant-equipment-dialogs";
 import { PlantEquipmentSection } from "@/components/projects/plant-equipment-section";
+import { plantDetailsOf } from "@/lib/domain/plant-details";
 import { ProjectClientDetails } from "@/components/projects/project-client-details";
 import { ProjectSettingsForm } from "@/components/projects/project-settings-form";
 import {
@@ -349,6 +350,7 @@ export default async function ProjectDetailPage({
           <PlantEquipmentSection
             projectId={project.id}
             equipment={equipment}
+            details={plantDetailsOf(project)}
             plan={plan}
             isCompleted={project.is_completed}
             canEdit={isOffice}

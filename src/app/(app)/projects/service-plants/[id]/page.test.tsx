@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
@@ -25,6 +26,7 @@ import ServicePlantPage from "./page";
 
 function plant(overrides: Partial<ServicePlantListRow> = {}): ServicePlantListRow {
   return {
+    ...NO_PLANT_DETAILS,
     id: "sp1",
     client_name: "Babu Raj",
     client_phone: "98470 98765",
