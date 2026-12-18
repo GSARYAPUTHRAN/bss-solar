@@ -335,7 +335,9 @@ export default async function ProjectDetailPage({
             milestones={milestones}
             plan={plan}
             canEdit={isOffice && !cancelled}
-            feasibilityCaptured={Boolean(project.feasibility_date)}
+            // A coordinator of the sale updates the meter step of a live solar plant.
+            meterEditable={isMember && !isOffice && !cancelled && !project.is_completed && !custom}
+            today={today}
             stageDays={stageDays}
             brandsMissing={brandsMissing && !project.is_completed}
           />

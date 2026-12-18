@@ -94,7 +94,9 @@ const SELECT_DETAIL = `${PROJECT_COLUMNS},
     ${coordinatorsEmbed(true)}),
   cancelled_by_profile:profiles!projects_cancelled_by_fkey(full_name),
   documents_by_profile:profiles!projects_documents_handed_over_by_fkey(full_name),
-  milestones:project_milestones(id, project_id, stage, sort_order, status, notes, completed_at)`;
+  milestones:project_milestones(id, project_id, stage, sort_order, status, notes, completed_at,
+    completed_on, updated_at, updated_by,
+    updated_by_profile:profiles!project_milestones_updated_by_fkey(full_name))`;
 
 const SELECT_BRIEF = `id, work_order_id, is_completed, completed_at, feasibility_date,
   cancellation, cancelled_on, cancellation_remarks,
@@ -174,8 +176,16 @@ export interface ProjectBrief
 
 export type MilestoneSlice = Pick<
   ProjectMilestone,
-  "id" | "stage" | "sort_order" | "status" | "completed_at"
+  "id" | "stage" | "sort_order" | "status" | "completed_at" | "completed_on"
 >;
+
+/** What `set_meter_installation` reports: the step as it was and as it is now. */
+export interface MeterChange {
+  previousStatus: MilestoneStatus;
+  status: MilestoneStatus;
+  /** The day it was installed (YYYY-MM-DD); null unless completed. */
+  doneOn: string | null;
+}
 
 /**
  * Coordinator incentive totals (rupees) over projects with an incentive set:
@@ -306,6 +316,11 @@ type DetailRow = Omit<
   work_order: (ProjectWorkOrder & { coordinators: MemberRow[] | null }) | null;
   cancelled_by_profile: { full_name: string } | { full_name: string }[] | null;
   documents_by_profile?: { full_name: string } | { full_name: string }[] | null;
+};
+
+/** A milestone as the detail select returns it (who changed it is an embed). */
+type MilestoneRow = ProjectMilestone & {
+  updated_by_profile?: { full_name: string } | { full_name: string }[] | null;
 };
 
 type BriefRow = Omit<
@@ -584,6 +599,12 @@ export const projectsRepository = {
     const { coordinators, ...workOrder } = work_order ?? { coordinators: null };
     return {
       ...project,
+      milestones: ((project.milestones ?? []) as MilestoneRow[]).map(
+        ({ updated_by_profile, ...milestone }): ProjectMilestone => ({
+          ...milestone,
+          updated_by_name: oneToOne(updated_by_profile)?.full_name ?? null,
+        }),
+      ),
       work_order: work_order ? (workOrder as ProjectWorkOrder) : null,
       coordinators: mapCoordinators(coordinators),
       cancelled_by_name: oneToOne(cancelled_by_profile)?.full_name ?? null,
@@ -980,7 +1001,7 @@ export const projectsRepository = {
     const supabase = await createClient();
     const { data } = await supabase
       .from("project_milestones")
-      .select("id, stage, sort_order, status, completed_at")
+      .select("id, stage, sort_order, status, completed_at, completed_on")
       .eq("project_id", projectId)
       .order("sort_order", { ascending: true });
     return data ?? [];
@@ -992,6 +1013,8 @@ export const projectsRepository = {
       status: MilestoneStatus;
       notes?: string | null;
       completed_at: string | null;
+      /** The day it was done: set with a completed step, null otherwise (the database clears it anyway). */
+      completed_on?: string | null;
     },
   ): Promise<WriteResult> {
     const supabase = await createClient();
@@ -1005,5 +1028,36 @@ export const projectsRepository = {
       return { error: "Milestone not found, or you cannot edit it." };
     }
     return { error: null };
+  },
+
+  /**
+   * The coordinator's one milestone write (`set_meter_installation`): the
+   * Meter Installation step of a live solar project of their own sale, or the
+   * office's. The database decides who may and what is refused; its sentence
+   * comes back as `error`.
+   */
+  async setMeterInstallation(
+    projectId: string,
+    status: MilestoneStatus,
+    completedOn: string | null,
+  ): Promise<{ error: string | null; change: MeterChange | null }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .rpc("set_meter_installation", {
+        p_project: projectId,
+        p_status: status,
+        ...(completedOn ? { p_completed_on: completedOn } : {}),
+      })
+      .maybeSingle();
+    if (error) return { error: error.message, change: null };
+    if (!data) return { error: "The meter installation was not saved.", change: null };
+    return {
+      error: null,
+      change: {
+        previousStatus: data.previous_status,
+        status: data.new_status,
+        doneOn: data.done_on ?? null,
+      },
+    };
   },
 };

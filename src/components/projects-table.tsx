@@ -19,7 +19,7 @@ import {
   StageDaysCell,
   StageDaysSuffix,
 } from "@/components/projects/stage-days";
-import { PROJECT_STAGES } from "@/lib/constants";
+import { PROJECT_STAGES, currentStageOf } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import { FINANCING, statusOptions } from "@/lib/domain/status";
 import { amount } from "@/lib/domain/payment";
@@ -303,7 +303,7 @@ export function ProjectsTable({
         { value: "all", label: "All stages" },
         ...PROJECT_STAGES.map((s) => ({ value: s.value, label: s.label })),
       ],
-      predicate: (p, v) => p.current_stage === v,
+      predicate: (p, v) => currentStageOf(p.current_stage) === v,
     },
     {
       id: "plan",
