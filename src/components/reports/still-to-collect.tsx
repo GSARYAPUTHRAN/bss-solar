@@ -125,6 +125,8 @@ export function StillToCollectSection({
         </p>
       )}
 
+      <ByStage toCollect={t} />
+
       {t.total.count === 0 ? (
         <p className="rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">
           Nothing to collect: every live project is paid up.
@@ -136,6 +138,54 @@ export function StillToCollectSection({
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * Every live project in the step it stands at, as of today — where the
+ * money is. Its last column adds up to the "Still to collect" tile above.
+ */
+function ByStage({ toCollect: t }: { toCollect: ToCollect }) {
+  const { rows, totals } = t.byStage;
+  if (totals.projects === 0) return null;
+  return (
+    <Section
+      title={`Live projects by stage · as of ${formatDate(t.asOf)}`}
+      description="Cancelled and refunded projects are left out. A custom plan's Handover counts under Plant Commissioning while open and under Commissioned once handed over."
+      contentClassName="px-0"
+    >
+      <Table aria-label="Live projects by stage" className={EDGE} data-testid="to-collect-by-stage">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Stage</TableHead>
+            <TableHead className="text-right">Projects</TableHead>
+            <TableHead className="text-right">Contract value</TableHead>
+            <TableHead className="text-right">Received</TableHead>
+            <TableHead className="text-right">Still to collect</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((r) => (
+            <TableRow key={r.key} data-testid={`by-stage-${r.key}`}>
+              <TableCell className="whitespace-normal">{r.label}</TableCell>
+              <TableCell className={NUM}>{r.projects}</TableCell>
+              <TableCell className={NUM}>{formatCurrency(r.contractValue)}</TableCell>
+              <TableCell className={NUM}>{formatCurrency(r.received)}</TableCell>
+              <TableCell className={cn(NUM, "font-medium")}>{formatCurrency(r.toCollect)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+        <TableFooter>
+          <TableRow data-testid="by-stage-total">
+            <TableCell>Total</TableCell>
+            <TableCell className={NUM}>{totals.projects}</TableCell>
+            <TableCell className={NUM}>{formatCurrency(totals.contractValue)}</TableCell>
+            <TableCell className={NUM}>{formatCurrency(totals.received)}</TableCell>
+            <TableCell className={NUM}>{formatCurrency(totals.toCollect)}</TableCell>
+          </TableRow>
+        </TableFooter>
+      </Table>
+    </Section>
   );
 }
 

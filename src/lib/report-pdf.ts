@@ -337,8 +337,8 @@ export function buildReportDoc(report: MonthlyReport): jsPDF {
 type TableFn = (title: string, options: UserOptions, startY: number) => number;
 
 /**
- * What clients still owe, as of the day the PDF was made: the summary, by
- * coordinator, and the largest commissioned balances. No phone numbers: a
+ * What clients still owe, as of the day the PDF was made: the summary, live
+ * projects by stage, by coordinator, and the largest commissioned balances. No phone numbers: a
  * file gets forwarded.
  */
 function toCollectTables(report: MonthlyReport, table: TableFn, startY: number): number {
@@ -381,6 +381,33 @@ function toCollectTables(report: MonthlyReport, table: TableFn, startY: number):
       columnStyles: rightAligned([1, 2]),
     },
     startY,
+  );
+
+  // Where the money is: every live project in the step it stands at.
+  const stages = t.byStage;
+  y = table(
+    `Live projects by stage - as of ${pdfDate(t.asOf)}`,
+    {
+      head: [["Stage", "Projects", "Contract value", "Received", "Still to collect"]],
+      body: stages.rows.map((r) => [
+        r.label,
+        String(r.projects),
+        pdfMoney(r.contractValue),
+        pdfMoney(r.received),
+        pdfMoney(r.toCollect),
+      ]),
+      foot: [
+        [
+          "Total",
+          String(stages.totals.projects),
+          pdfMoney(stages.totals.contractValue),
+          pdfMoney(stages.totals.received),
+          pdfMoney(stages.totals.toCollect),
+        ],
+      ],
+      columnStyles: rightAligned([1, 2, 3, 4]),
+    },
+    y,
   );
 
   if (t.total.count === 0) return y;
