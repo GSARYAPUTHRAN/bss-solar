@@ -16,6 +16,8 @@ import {
   INCENTIVE_STATE,
   PLAN_FILTERS,
   PROJECT_LIST_FILTER_KEYS,
+  PROJECT_PAYMENT_FILTERS,
+  PROJECT_PAYMENT_FILTER_LABELS,
   PROJECT_SORT_COLUMNS,
   PROJECT_STATUS_FILTERS,
   PROJECT_STATUS_FILTER_LABELS,
@@ -26,6 +28,7 @@ import {
   isFeasibilityFilter,
   isIncentiveFilter,
   isPlanFilter,
+  isProjectPaymentFilter,
   isProjectSortColumn,
   isProjectStatusFilter,
   laneCards,
@@ -34,6 +37,7 @@ import {
   matchesCoordinator,
   matchesDocumentsFilter,
   matchesFeasibilityFilter,
+  matchesProjectPayment,
   matchesProjectStatus,
   matchesSaleIncentiveFilter,
   saleIncentiveState,
@@ -336,7 +340,7 @@ describe("filter guards", () => {
     expect([...PLAN_FILTERS]).toEqual([...PLAN_TYPES]);
   });
 
-  it("read `plan` and `documents` from the URL with the other list filters", () => {
+  it("read `plan`, `documents` and `payment` from the URL with the other list filters", () => {
     expect(PROJECT_LIST_FILTER_KEYS).toEqual([
       "status",
       "stage",
@@ -346,7 +350,21 @@ describe("filter guards", () => {
       "incentive",
       "plan",
       "documents",
+      "payment",
     ]);
+  });
+
+  it("know the payment filter, worded as on the work-orders list", () => {
+    expect([...PROJECT_PAYMENT_FILTERS]).toEqual(["pending", "settled"]);
+    expect(PROJECT_PAYMENT_FILTER_LABELS).toEqual({
+      pending: "Balance outstanding",
+      settled: "Paid in full",
+    });
+    expect(isProjectPaymentFilter("pending")).toBe(true);
+    expect(isProjectPaymentFilter("settled")).toBe(true);
+    for (const value of ["all", "overdue", "", null, undefined]) {
+      expect(isProjectPaymentFilter(value)).toBe(false);
+    }
   });
 
   it("know the documents filter (the dashboard's ?documents=pending)", () => {
@@ -356,6 +374,40 @@ describe("filter guards", () => {
     for (const value of ["all", "handed_over", "", null, undefined]) {
       expect(isDocumentsFilter(value)).toBe(false);
     }
+  });
+});
+
+describe("matchesProjectPayment", () => {
+  const sale = { total_cost: 300000, advance_amount: 25000, payments_total: 100000 };
+
+  it("outstanding: a live balance above zero, at any stage", () => {
+    expect(matchesProjectPayment({ ...sale, cancellation: null }, "pending")).toBe(true);
+    expect(matchesProjectPayment({ ...sale, cancellation: null }, "settled")).toBe(false);
+  });
+
+  it("a cancelled or refunded project owes nothing", () => {
+    expect(matchesProjectPayment({ ...sale, cancellation: "cancelled" }, "pending")).toBe(false);
+    expect(matchesProjectPayment({ ...sale, cancellation: "refunded" }, "pending")).toBe(false);
+  });
+
+  it("uses the app's balance: refunds raise it, write-offs lower it, KSEB fees never count", () => {
+    const paid = { total_cost: 100000, advance_amount: 20000, payments_total: 80000 };
+    expect(matchesProjectPayment({ ...paid, cancellation: null }, "settled")).toBe(true);
+    expect(
+      matchesProjectPayment({ ...paid, refunded_total: 1, cancellation: null }, "pending"),
+    ).toBe(true);
+    expect(
+      matchesProjectPayment(
+        { ...sale, written_off_total: 175000, cancellation: null },
+        "settled",
+      ),
+    ).toBe(true);
+  });
+
+  it("an overpaid project is settled, never outstanding", () => {
+    const over = { total_cost: 100000, advance_amount: 20000, payments_total: 90000 };
+    expect(matchesProjectPayment({ ...over, cancellation: null }, "pending")).toBe(false);
+    expect(matchesProjectPayment({ ...over, cancellation: null }, "settled")).toBe(true);
   });
 });
 
