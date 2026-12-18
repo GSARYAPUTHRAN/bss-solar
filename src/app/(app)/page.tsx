@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -23,11 +24,14 @@ import {
   workOrdersRepository,
 } from "@/server/data";
 import { Page, PageHeader, StatCard } from "@/components/layout";
+import { SectionError } from "@/components/layout/section-error";
+import { Skeleton } from "@/components/ui/skeleton";
 import { WorkOrdersTable } from "@/components/work-orders-table";
 import { ProjectsTable } from "@/components/projects-table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatCurrency } from "@/lib/format";
 import { DASHBOARD_RECENT } from "@/lib/constants";
+import type { DashboardMetrics } from "@/server/data";
 import { FEASIBILITY_WARNING_DAYS } from "@/lib/domain/kseb";
 
 /** Icon tints for the KPI tiles (light + dark variants). */
@@ -40,22 +44,24 @@ const ACCENT = {
   gray: "bg-gray-100 text-gray-700 dark:bg-gray-500/15 dark:text-gray-300",
 } as const;
 
+type RecentReads = [
+  Awaited<ReturnType<typeof workOrdersRepository.recent>>,
+  Awaited<ReturnType<typeof projectsRepository.recent>>,
+  Awaited<ReturnType<typeof profilesRepository.coordinators>>,
+];
+
 export default async function DashboardPage() {
   const profile = await requireAdmin();
 
-  // KPIs come from a single aggregate query; the tables show a bounded,
-  // most-recent slice (full data lives on the dedicated list pages).
-  const [metrics, recentWorkOrders, recentProjects, coordinators] =
-    await Promise.all([
-      metricsRepository.dashboard(),
-      workOrdersRepository.recent(DASHBOARD_RECENT),
-      projectsRepository.recent(DASHBOARD_RECENT),
-      profilesRepository.coordinators(),
-    ]);
-
-  // Every project is in exactly one of these four.
-  const closedProjects = metrics.cancelledProjects + metrics.refundedProjects;
-  const totalProjects = metrics.activeProjects + metrics.commissioned + closedProjects;
+  // Every read starts now, once the office is known; each section waits only
+  // for its own. KPIs come from a single aggregate query; the tables show a
+  // bounded, most-recent slice (full data lives on the dedicated list pages).
+  const metrics = metricsRepository.dashboard();
+  const recent: Promise<RecentReads> = Promise.all([
+    workOrdersRepository.recent(DASHBOARD_RECENT),
+    projectsRepository.recent(DASHBOARD_RECENT),
+    profilesRepository.coordinators(),
+  ]);
 
   return (
     <Page>
@@ -64,6 +70,33 @@ export default async function DashboardPage() {
         description="Office overview across all coordinators."
       />
 
+      <SectionError what="The figures">
+        <Suspense fallback={<KpiSkeleton />}>
+          <DashboardKpis metrics={metrics} />
+        </Suspense>
+      </SectionError>
+
+      <SectionError what="The latest work orders and projects">
+        <Suspense fallback={<RecentSkeleton />}>
+          <RecentTables recent={recent} metrics={metrics} viewerId={profile.id} />
+        </Suspense>
+      </SectionError>
+    </Page>
+  );
+}
+
+/** Every project is in exactly one of active, commissioned, cancelled, refunded. */
+function projectCounts(metrics: DashboardMetrics) {
+  const closed = metrics.cancelledProjects + metrics.refundedProjects;
+  return { closed, total: metrics.activeProjects + metrics.commissioned + closed };
+}
+
+async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardMetrics> }) {
+  const metrics = await reading;
+  const closedProjects = projectCounts(metrics).closed;
+
+  return (
+    <>
       <KpiGroup title="Pipeline">
         <StatCard
           label="Total Work Orders"
@@ -169,41 +202,93 @@ export default async function DashboardPage() {
           href="/projects?view=list&incentive=pending"
         />
       </KpiGroup>
+    </>
+  );
+}
 
-      <Tabs defaultValue="work-orders">
-        <TabsList>
-          <TabsTrigger value="work-orders">Recent Work Orders</TabsTrigger>
-          <TabsTrigger value="projects">Recent Projects</TabsTrigger>
-        </TabsList>
-        <TabsContent value="work-orders" className="mt-4 space-y-2">
-          <WorkOrdersTable
-            workOrders={recentWorkOrders}
-            coordinators={coordinators}
-            isAdmin
-            viewerId={profile.id}
-            noun="latest work orders"
-            // Only the latest few are here: Enter searches every work order.
-            searchAllHref="/work-orders"
-          />
-          <ViewAllLink
-            href="/work-orders"
-            label={`View all ${metrics.totalWorkOrders} work orders`}
-          />
-        </TabsContent>
-        <TabsContent value="projects" className="mt-4 space-y-2">
-          {/* The table pages through the latest few; it must not read as the total. */}
-          <ProjectsTable
-            projects={recentProjects}
-            coordinators={coordinators}
-            isAdmin
-            viewerId={profile.id}
-            noun="latest projects"
-            searchAllHref="/projects?view=list"
-          />
-          <ViewAllLink href="/projects" label={`View all ${totalProjects} projects`} />
-        </TabsContent>
-      </Tabs>
-    </Page>
+async function RecentTables({
+  recent,
+  metrics: reading,
+  viewerId,
+}: {
+  recent: Promise<RecentReads>;
+  metrics: Promise<DashboardMetrics>;
+  viewerId: string;
+}) {
+  const [[recentWorkOrders, recentProjects, coordinators], metrics] = await Promise.all([
+    recent,
+    reading,
+  ]);
+  const totalProjects = projectCounts(metrics).total;
+
+  return (
+    <Tabs defaultValue="work-orders">
+      <TabsList>
+        <TabsTrigger value="work-orders">Recent Work Orders</TabsTrigger>
+        <TabsTrigger value="projects">Recent Projects</TabsTrigger>
+      </TabsList>
+      <TabsContent value="work-orders" className="mt-4 space-y-2">
+        <WorkOrdersTable
+          workOrders={recentWorkOrders}
+          coordinators={coordinators}
+          isAdmin
+          viewerId={viewerId}
+          noun="latest work orders"
+          // Only the latest few are here: Enter searches every work order.
+          searchAllHref="/work-orders"
+        />
+        <ViewAllLink
+          href="/work-orders"
+          label={`View all ${metrics.totalWorkOrders} work orders`}
+        />
+      </TabsContent>
+      <TabsContent value="projects" className="mt-4 space-y-2">
+        {/* The table pages through the latest few; it must not read as the total. */}
+        <ProjectsTable
+          projects={recentProjects}
+          coordinators={coordinators}
+          isAdmin
+          viewerId={viewerId}
+          noun="latest projects"
+          searchAllHref="/projects?view=list"
+        />
+        <ViewAllLink href="/projects" label={`View all ${totalProjects} projects`} />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+/** The tiles in outline while the figures are read: two groups, as drawn. */
+function KpiSkeleton() {
+  return (
+    <div role="status" aria-busy="true" className="space-y-6">
+      <span className="sr-only">Loading the figures…</span>
+      {[7, 6].map((count, group) => (
+        <div key={group} aria-hidden className="space-y-3">
+          <Skeleton className="h-3 w-32" />
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: count }, (_, i) => (
+              <Skeleton key={i} className="h-[88px] rounded-xl" />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The recent tables in outline: the tabs, then rows. */
+function RecentSkeleton() {
+  return (
+    <div role="status" aria-busy="true" className="space-y-4">
+      <span className="sr-only">Loading the latest work orders and projects…</span>
+      <Skeleton aria-hidden className="h-9 w-80 max-w-full rounded-lg" />
+      <div aria-hidden className="space-y-2 rounded-xl border bg-card p-4">
+        {Array.from({ length: 6 }, (_, i) => (
+          <Skeleton key={i} className="h-10 w-full" />
+        ))}
+      </div>
+    </div>
   );
 }
 

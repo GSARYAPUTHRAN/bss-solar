@@ -28,8 +28,9 @@ const METRICS: DashboardMetrics = {
   refundedProjects: 2,
 };
 
-const { dashboard, projectsTable, workOrdersTable } = vi.hoisted(() => ({
+const { dashboard, recentWorkOrders, projectsTable, workOrdersTable } = vi.hoisted(() => ({
   dashboard: vi.fn(),
+  recentWorkOrders: vi.fn(),
   projectsTable: vi.fn(),
   workOrdersTable: vi.fn(),
 }));
@@ -41,7 +42,7 @@ vi.mock("@/server/data", () => ({
   metricsRepository: { dashboard },
   profilesRepository: { coordinators: async () => [] },
   projectsRepository: { recent: async () => [{ id: "p1" }, { id: "p2" }] },
-  workOrdersRepository: { recent: async () => [{ id: "w1" }] },
+  workOrdersRepository: { recent: recentWorkOrders },
 }));
 vi.mock("@/components/work-orders-table", () => ({
   WorkOrdersTable: (props: { noun?: string }) => {
@@ -56,11 +57,12 @@ vi.mock("@/components/projects-table", () => ({
   },
 }));
 
+import { resolveServerTree } from "@/lib/testing/server-tree";
 import DashboardPage from "./page";
 
 async function renderDashboard(metrics: Partial<DashboardMetrics> = {}) {
   dashboard.mockResolvedValue({ ...METRICS, ...metrics });
-  render(await DashboardPage());
+  render(await resolveServerTree(await DashboardPage()));
 }
 
 /** A KPI tile: its link (when it has one) or its card. */
@@ -71,6 +73,7 @@ function tile(label: RegExp): HTMLElement {
 
 beforeEach(() => {
   dashboard.mockReset();
+  recentWorkOrders.mockReset().mockResolvedValue([{ id: "w1" }]);
   projectsTable.mockClear();
   workOrdersTable.mockClear();
 });
@@ -201,5 +204,34 @@ describe("Dashboard — recent tables", () => {
       "href",
       "/projects",
     );
+  });
+});
+
+describe("Dashboard — sections stream on their own", () => {
+  it("keeps the tiles when the recent tables cannot be read, and says only that section failed", async () => {
+    // As a server error reaches the browser: a generic message and a reference.
+    const failure = Object.assign(new Error("relation work_orders: permission denied"), {
+      digest: "2417781013",
+    });
+    recentWorkOrders.mockRejectedValue(failure);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await renderDashboard();
+
+    expect(tile(/^active projects$/i)).toHaveTextContent("14");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("The latest work orders and projects could not be loaded.");
+    expect(alert).toHaveTextContent("Reference: 2417781013");
+    expect(alert).not.toHaveTextContent(/permission denied/);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(workOrdersTable).not.toHaveBeenCalled();
+    vi.mocked(console.error).mockRestore();
+  });
+});
+
+describe("Dashboard — nothing waits for the slowest read", () => {
+  it("is ready to stream before the figures or the tables are read", async () => {
+    dashboard.mockReturnValue(new Promise(() => {}));
+    recentWorkOrders.mockReturnValue(new Promise(() => {}));
+    await expect(DashboardPage()).resolves.toBeTruthy();
   });
 });
