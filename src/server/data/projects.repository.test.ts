@@ -933,14 +933,65 @@ describe("projectsRepository writes", () => {
 
     it("recordIncentivePayment inserts the five writable columns — who recorded it is the database's", async () => {
       response = { data: [{ id: "pay-1" }], error: null };
-      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT);
+      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, null);
       expect(res).toEqual({ error: null });
       expect(sent("insert").table).toBe("coordinator_incentive_payments");
+      // Without a request id the insert is exactly what the previous build sent.
       expect(sent("insert").calls[0]).toEqual([
         "insert",
         { work_order_id: "wo1", coordinator_id: ABHIJITH, ...PAYMENT },
       ]);
       expect(JSON.stringify(sent("insert").calls[0])).not.toContain("recorded_by");
+    });
+
+    it("recordIncentivePayment stores the submission's request id with the instalment", async () => {
+      response = { data: [{ id: "pay-1" }], error: null };
+      const requestId = "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f";
+      await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, requestId);
+      expect(sent("insert").calls[0]).toEqual([
+        "insert",
+        { work_order_id: "wo1", coordinator_id: ABHIJITH, ...PAYMENT, request_id: requestId },
+      ]);
+    });
+
+    it("recordIncentivePayment says a second insert of the same submission was already recorded", async () => {
+      response = {
+        data: null,
+        error: { message: "duplicate key value violates unique constraint", code: "23505" },
+      };
+      const res = await projectsRepository.recordIncentivePayment(
+        "wo1",
+        ABHIJITH,
+        PAYMENT,
+        "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f",
+      );
+      expect(res.error).toBe("This payment was already recorded — refresh the page to see it.");
+    });
+
+    it("incentivePaymentByRequestId finds the instalment a submission recorded, or nothing", async () => {
+      response = {
+        data: {
+          id: "pay-1",
+          work_order_id: "wo1",
+          coordinator_id: ABHIJITH,
+          amount: "2360.00",
+          paid_on: "2026-10-01",
+        },
+        error: null,
+      };
+      expect(await projectsRepository.incentivePaymentByRequestId("req-1")).toEqual({
+        id: "pay-1",
+        work_order_id: "wo1",
+        coordinator_id: ABHIJITH,
+        amount: 2360,
+        paid_on: "2026-10-01",
+      });
+      expect(sent("select").table).toBe("coordinator_incentive_payments");
+      expect(sent("select").calls).toContainEqual(["eq", "request_id", "req-1"]);
+
+      // A failed look-up is no instalment: the unique index still refuses a twin.
+      response = { data: null, error: { message: "connection reset" } };
+      expect(await projectsRepository.incentivePaymentByRequestId("req-1")).toBeNull();
     });
 
     it.each([
@@ -951,7 +1002,7 @@ describe("projectsRepository writes", () => {
       ],
     ])("recordIncentivePayment words the database's refusal %j", async (message, worded) => {
       response = { data: null, error: { message } };
-      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT);
+      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, null);
       expect(res).toEqual({ error: worded });
     });
 
@@ -960,13 +1011,13 @@ describe("projectsRepository writes", () => {
         data: null,
         error: { message: "violates foreign key constraint", code: "23503" },
       } as unknown as Response;
-      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT);
+      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, null);
       expect(res.error).toBe("That person no longer has an incentive on this sale.");
     });
 
     it("recordIncentivePayment does not claim a write nothing stored", async () => {
       response = { data: [], error: null };
-      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT);
+      const res = await projectsRepository.recordIncentivePayment("wo1", ABHIJITH, PAYMENT, null);
       expect(res.error).toMatch(/not saved/);
     });
 

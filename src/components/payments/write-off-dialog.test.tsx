@@ -79,6 +79,8 @@ describe("WriteOffDialog — writing a balance off", () => {
     expect(formData.get("paid_on")).toBe(TODAY);
     expect(formData.get("reason")).toBe(REASON);
     expect(formData.has("id")).toBe(false);
+    // One id per opening, so a double tap or a retry writes off once.
+    expect(formData.get("request_id")).toMatch(/^[0-9a-f-]{36}$/);
     expect(actions.updatePayment).not.toHaveBeenCalled();
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -145,6 +147,15 @@ describe("WriteOffDialog — writing a balance off", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't reach the server/i);
     expect(screen.getByLabelText(/reason/i)).toHaveValue(REASON);
+
+    // The retry carries the first send's id: if that one landed, it is not repeated.
+    await user.click(within(dialog).getByRole("button", { name: /^write off ₹/i }));
+    await waitFor(() => expect(actions.writeOffBalance).toHaveBeenCalledTimes(2));
+    const [first, second] = actions.writeOffBalance.mock.calls.map(([, fd]) =>
+      (fd as FormData).get("request_id"),
+    );
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).toBe(first);
   });
 });
 
@@ -177,6 +188,7 @@ describe("WriteOffDialog — correcting a write-off", () => {
     expect(formData.get("id")).toBe("pay-w");
     expect(formData.get("reason")).toBe("Waived");
     expect(formData.has("work_order_id")).toBe(false);
+    expect(formData.has("request_id")).toBe(false);
     expect(actions.writeOffBalance).not.toHaveBeenCalled();
   });
 });

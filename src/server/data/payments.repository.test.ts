@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 type Call = [string, ...unknown[]];
 
 let recorded: Call[];
-let result: { data: unknown; error: { message: string } | null };
+let result: { data: unknown; error: { message: string; code?: string } | null };
 
 /** A thenable builder: every method is recorded and chains; awaiting resolves. */
 function builder(first: Call) {
@@ -97,13 +97,71 @@ describe("paymentsRepository — reading the ledger", () => {
 describe("paymentsRepository — writing the ledger", () => {
   it("records an entry with its purpose, who paid it and who recorded it", async () => {
     result = { data: { id: "pay-9" }, error: null };
-    const created = await paymentsRepository.create("wo-1", REFUND, "admin-1");
+    const created = await paymentsRepository.create("wo-1", REFUND, "admin-1", null);
     expect(created).toEqual({ id: "pay-9", error: null });
+    // Without a request id the insert is exactly what the previous build sent.
     expect(recorded).toContainEqual([
       "insert",
       "payments",
       { ...REFUND, work_order_id: "wo-1", recorded_by: "admin-1" },
     ]);
+  });
+
+  it("stores the submission's request id with the entry", async () => {
+    result = { data: { id: "pay-9" }, error: null };
+    const requestId = "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f";
+    await paymentsRepository.create("wo-1", REFUND, "admin-1", requestId);
+    expect(recorded).toContainEqual([
+      "insert",
+      "payments",
+      { ...REFUND, work_order_id: "wo-1", recorded_by: "admin-1", request_id: requestId },
+    ]);
+  });
+
+  it("says a second insert of the same submission was already recorded", async () => {
+    result = {
+      data: null,
+      error: {
+        code: "23505",
+        message: 'duplicate key value violates unique constraint "uniq_payments_request_id"',
+      },
+    };
+    expect(
+      await paymentsRepository.create("wo-1", REFUND, "admin-1", "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f"),
+    ).toEqual({
+      id: null,
+      error: "This entry was already recorded — refresh the page to see it.",
+    });
+  });
+
+  it("finds an entry by the request id it was recorded with", async () => {
+    result = {
+      data: {
+        id: "pay-9",
+        work_order_id: "wo-1",
+        amount: "10000.00",
+        paid_on: "2026-09-25",
+        method: "bank_transfer",
+        purpose: "refund",
+        paid_by_office: false,
+        reference: "UTR 9021",
+        notes: null,
+      },
+      error: null,
+    };
+    expect(await paymentsRepository.byRequestId("req-1")).toMatchObject({
+      id: "pay-9",
+      work_order_id: "wo-1",
+      amount: 10000,
+      purpose: "refund",
+    });
+    expect(recorded[0][1]).toBe("payments");
+    expect(recorded).toContainEqual(["eq", "request_id", "req-1"]);
+  });
+
+  it("answers no entry when the look-up by request id fails (the unique index still holds)", async () => {
+    result = { data: null, error: { message: "connection reset" } };
+    expect(await paymentsRepository.byRequestId("req-1")).toBeNull();
   });
 
   it("sends a KSEB fee the office paid as such", async () => {
@@ -112,6 +170,7 @@ describe("paymentsRepository — writing the ledger", () => {
       "wo-1",
       { ...REFUND, purpose: "kseb_fees", paid_by_office: true },
       "admin-1",
+      null,
     );
     expect(recorded.find(([name]) => name === "insert")?.[2]).toMatchObject({
       purpose: "kseb_fees",
@@ -133,6 +192,7 @@ describe("paymentsRepository — writing the ledger", () => {
         notes: "Customer was short at handover",
       },
       "admin-1",
+      null,
     );
     expect(recorded.find(([name]) => name === "insert")?.[2]).toMatchObject({
       purpose: "write_off",
@@ -142,7 +202,7 @@ describe("paymentsRepository — writing the ledger", () => {
 
   it("explains a write refused by row-level security instead of claiming success", async () => {
     result = { data: null, error: null };
-    expect(await paymentsRepository.create("wo-1", REFUND, "coord-1")).toEqual({
+    expect(await paymentsRepository.create("wo-1", REFUND, "coord-1", null)).toEqual({
       id: null,
       error: "Payment was not recorded — office staff only.",
     });
@@ -153,7 +213,7 @@ describe("paymentsRepository — writing the ledger", () => {
       data: null,
       error: { message: 'new row violates check constraint "payments_write_off_needs_reason"' },
     };
-    const created = await paymentsRepository.create("wo-1", REFUND, "admin-1");
+    const created = await paymentsRepository.create("wo-1", REFUND, "admin-1", null);
     expect(created.id).toBeNull();
     expect(created.error).toContain("payments_write_off_needs_reason");
   });

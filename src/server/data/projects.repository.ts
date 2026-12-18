@@ -199,6 +199,15 @@ export interface IncentivePaymentInput {
   note: string | null;
 }
 
+/** An instalment as found by the request id it was recorded with. */
+export interface RecordedInstalment {
+  id: string;
+  work_order_id: string;
+  coordinator_id: string;
+  amount: number;
+  paid_on: string;
+}
+
 type Money = number | string;
 type Embedded<T> = T | T[] | null | undefined;
 
@@ -716,20 +725,43 @@ export const projectsRepository = {
   },
 
   /**
+   * The instalment recorded with `requestId` (see `@/lib/domain/request-id`),
+   * or null when there is none — or when it cannot be read: the unique index on
+   * `request_id` still refuses a second row.
+   */
+  async incentivePaymentByRequestId(requestId: string): Promise<RecordedInstalment | null> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("coordinator_incentive_payments")
+      .select("id, work_order_id, coordinator_id, amount, paid_on")
+      .eq("request_id", requestId)
+      .maybeSingle();
+    if (error || !data) return null;
+    return { ...data, amount: Number(data.amount) };
+  },
+
+  /**
    * Record one instalment against a person's incentive. Who recorded it is
    * stamped by the database from the session. The database refuses one that
    * would take the instalments past the agreed amount, or one on an incentive
-   * with no amount.
+   * with no amount, and a second one with the same `requestId` (the
+   * submission's; null from a form without one, sent exactly as before).
    */
   async recordIncentivePayment(
     workOrderId: string,
     coordinatorId: string,
     payment: IncentivePaymentInput,
+    requestId: string | null,
   ): Promise<WriteResult> {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("coordinator_incentive_payments")
-      .insert({ work_order_id: workOrderId, coordinator_id: coordinatorId, ...payment })
+      .insert({
+        work_order_id: workOrderId,
+        coordinator_id: coordinatorId,
+        ...payment,
+        ...(requestId ? { request_id: requestId } : {}),
+      })
       .select("id");
     if (error) {
       return {
@@ -737,7 +769,9 @@ export const projectsRepository = {
           // The incentive row went with the person when they left the sale.
           error.code === "23503"
             ? "That person no longer has an incentive on this sale."
-            : incentiveWriteMessage(error.message),
+            : error.code === "23505"
+              ? "This payment was already recorded — refresh the page to see it."
+              : incentiveWriteMessage(error.message),
       };
     }
     if (!data || data.length === 0) {
