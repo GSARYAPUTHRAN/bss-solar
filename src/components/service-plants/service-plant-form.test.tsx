@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -16,6 +17,7 @@ import type { ServicePlant } from "@/lib/types";
 import { ServicePlantForm } from "./service-plant-form";
 
 const PLANT: ServicePlant = {
+  ...NO_PLANT_DETAILS,
   id: "sp1",
   client_name: "Babu Raj",
   client_phone: "9847098765",

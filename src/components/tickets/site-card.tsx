@@ -12,6 +12,7 @@ import {
   undatedStartLabel,
   type TicketSiteFacts,
 } from "@/lib/domain/ticket-site";
+import { batteryLine, plantDetailsOf, systemTypeLabel } from "@/lib/domain/plant-details";
 import { formatDate } from "@/lib/format";
 import { PhoneLink, SiteAddressLink, WhatsAppChatLink } from "./contact-links";
 import { SiteBrandsForm } from "./site-brands-form";
@@ -56,6 +57,14 @@ export function SiteCard({
   className?: string;
 }) {
   const installed = installedByLabel(site);
+  const details = plantDetailsOf(site);
+  const panels = [
+    details.panel_model,
+    details.panel_count ? `${details.panel_count} panel${details.panel_count === 1 ? "" : "s"}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const battery = batteryLine(details);
   const missing = missingSiteBrands(site);
   const age = plantAge(site.commissioned_on, today);
   const started = site.commissioned_on
@@ -101,6 +110,17 @@ export function SiteCard({
         <Field label={startedOnLabel(site)} value={started} />
         <Field label={EQUIPMENT_BRAND_LABELS.panel} value={brandValue(site.panel_brand)} />
         <Field label={EQUIPMENT_BRAND_LABELS.inverter} value={brandValue(site.inverter_brand)} />
+        {details.system_type && <Field label="System type" value={systemTypeLabel(details.system_type)} />}
+        {panels && <Field label="Panels" value={panels} />}
+        {details.inverter_model && <Field label="Inverter model" value={details.inverter_model} />}
+        {battery && <Field label="Battery" value={battery} />}
+        {site.notes?.trim() && (
+          <Field
+            label="Notes and directions"
+            value={<span className="whitespace-pre-line">{site.notes}</span>}
+            className="sm:col-span-2"
+          />
+        )}
       </FieldGrid>
       {recordBrands && missing.length > 0 && (
         <SiteBrandsForm

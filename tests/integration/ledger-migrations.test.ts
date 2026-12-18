@@ -39,6 +39,12 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * seed_project_milestones and import_projects, so every chain that replays an
  * older definition of one of them ends with it (its data steps are
  * idempotent: see tests/integration/milestone-dates-and-steps.test.ts).
+ *
+ * 20261221120100 (a plant's full details) appends columns to
+ * service_tickets_list and service_plants_list and redefines
+ * engineer_tickets(), so every chain through 20261218120200 ends with it — and
+ * the two views are dropped before 20261218120200 replays (its narrower
+ * CREATE OR REPLACE VIEW would be refused).
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -143,7 +149,7 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
  * and of the ones before.
  */
 const AFTER_TEAM_FEEDBACK_VIEWS =
-  "20261217130000+20261218120000+20261218120100+20261218120200+20261219120100+20261220120100";
+  "20261217130000+20261218120000+20261218120100+20261218120200+20261219120100+20261220120100+20261221120100";
 
 describe.each([
   ["20261104120000", "the purposes migration"],
@@ -161,16 +167,21 @@ describe.each([
     "the team-feedback views migration, then the documents-before-tracking, multi-role, service and single-pass KPIs ones",
   ],
   [
-    "20261218120000+20261218120100+20261218120200+20261220120100",
-    "the multi-role migration, then the two service ones and the milestone dates and steps one",
+    "20261218120000+20261218120100+20261218120200+20261220120100+20261221120100",
+    "the multi-role migration, then the two service ones, the milestone dates and steps one and the plant details one",
   ],
   ["20261218120100", "the service-only plants migration"],
-  ["20261218120200", "the service views migration"],
-  ["20261218120100+20261218120200", "the two service migrations"],
+  ["20261218120200+20261221120100", "the service views migration, then the plant details one"],
+  [
+    "20261218120100+20261218120200+20261221120100",
+    "the two service migrations, then the plant details one",
+  ],
   ["20261219120000", "the ledger request ids migration"],
   ["20261219120100", "the single-pass KPIs migration"],
   ["20261220120000", "the meter installation stage migration"],
   ["20261220120100", "the milestone dates and steps migration"],
+  ["20261221120000", "the collection follow-ups migration"],
+  ["20261221120100", "the plant details migration"],
 ])("re-running %s", (prefixes, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({
@@ -179,7 +190,17 @@ describe.each([
     await rolledBack(async (db) => {
       // The migration, then the later ones that redefine what it defines.
       const replay = async () => {
-        for (const prefix of prefixes.split("+")) await db.query(body(prefix));
+        for (const prefix of prefixes.split("+")) {
+          // The 2026-12-18 service views are narrower than today's (the plant
+          // details, 20261221120100, appended columns), which CREATE OR REPLACE
+          // VIEW refuses: drop them first; the chain ends with the migration
+          // that puts today's back.
+          if (prefix === "20261218120200") {
+            await db.query("drop view if exists public.service_plants_list");
+            await db.query("drop view if exists public.service_tickets_list");
+          }
+          await db.query(body(prefix));
+        }
       };
       const before = await fingerprint(db);
       await replay();

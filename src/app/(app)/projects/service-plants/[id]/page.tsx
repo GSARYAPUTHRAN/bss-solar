@@ -1,3 +1,4 @@
+import { batteryLine, panelsLine, plantDetailsOf, systemTypeLabel } from "@/lib/domain/plant-details";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ExternalLink, Pencil, Plus, SunMedium } from "lucide-react";
@@ -46,6 +47,7 @@ export default async function ServicePlantPage({
 
   // Only a link as the database allows it is offered to open.
   const mapLink = isMapLink(plant.location_url) ? plant.location_url : null;
+  const details = plantDetailsOf(plant);
 
   return (
     <Page size="wide">
@@ -93,6 +95,10 @@ export default async function ServicePlantPage({
           <Field label="Capacity" value={plant.plant_capacity} />
           <Field label="Panel brand" value={plant.panel_brand} />
           <Field label="Inverter brand" value={plant.inverter_brand} />
+          <Field label="System type" value={systemTypeLabel(details.system_type)} />
+          <Field label="Panels" value={panelsLine(null, details)} />
+          <Field label="Inverter model" value={details.inverter_model} />
+          <Field label="Battery" value={batteryLine(details)} />
           <Field label="Installed by" value={installerLabel(plant.installer)} />
           <Field label="Installed on" value={plant.installed_on && formatDate(plant.installed_on)} />
           <Field label="Recorded" value={formatDateTime(plant.created_at)} />

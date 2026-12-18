@@ -6,6 +6,12 @@ import {
   missingBrands,
   type PlantEquipment,
 } from "@/lib/domain/equipment";
+import {
+  NO_PLANT_DETAILS,
+  batteryLine,
+  systemTypeLabel,
+  type PlantDetails,
+} from "@/lib/domain/plant-details";
 import type { PlanType } from "@/lib/types";
 import { EquipmentDialog, type BrandOptions } from "./plant-equipment-dialogs";
 
@@ -22,6 +28,7 @@ function brandValue(brand: string | null) {
 export function PlantEquipmentSection({
   projectId,
   equipment,
+  details = NO_PLANT_DETAILS,
   plan,
   isCompleted,
   canEdit,
@@ -30,6 +37,8 @@ export function PlantEquipmentSection({
 }: {
   projectId: string;
   equipment: PlantEquipment;
+  /** The rest of the plant (all optional). */
+  details?: PlantDetails;
   plan: PlanType;
   isCompleted: boolean;
   canEdit: boolean;
@@ -56,6 +65,7 @@ export function PlantEquipmentSection({
           <EquipmentDialog
             projectId={projectId}
             equipment={equipment}
+            details={details}
             suggestions={suggestions ?? { panel: [], inverter: [] }}
           />
         ) : undefined
@@ -67,6 +77,17 @@ export function PlantEquipmentSection({
           label={EQUIPMENT_BRAND_LABELS.inverter}
           value={brandValue(equipment.inverter_brand)}
         />
+        {details.system_type && <Field label="System type" value={systemTypeLabel(details.system_type)} />}
+        {(details.panel_model || details.panel_count) && (
+          <Field
+            label="Panels"
+            value={[details.panel_model, details.panel_count && `${details.panel_count} panels`]
+              .filter(Boolean)
+              .join(" · ")}
+          />
+        )}
+        {details.inverter_model && <Field label="Inverter model" value={details.inverter_model} />}
+        {batteryLine(details) && <Field label="Battery" value={batteryLine(details)} />}
       </FieldGrid>
       {note && <p className="text-xs text-muted-foreground">{note}</p>}
     </Section>

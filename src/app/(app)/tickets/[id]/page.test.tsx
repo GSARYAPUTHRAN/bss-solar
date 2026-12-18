@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The engineer's job page. The service desk — the office and supervisors —
 // keeps the sheet and reopens closed work, so that is who the copy names.
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -71,6 +72,7 @@ async function resolveServer(node: ReactElement): Promise<ReactElement> {
 
 function job(status: TicketStatus): EngineerTicketRow {
   return {
+    ...NO_PLANT_DETAILS,
     id: "t1",
     ticket_no: "BSS-2612-1001",
     ticket_type: "adhoc",

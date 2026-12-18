@@ -44,6 +44,10 @@ vi.mock("@/server/data", () => ({
   projectsRepository: { recent: async () => [{ id: "p1" }, { id: "p2" }] },
   workOrdersRepository: { recent: recentWorkOrders },
 }));
+const dueCounts = vi.fn();
+vi.mock("@/server/data/collections.repository", () => ({
+  collectionsRepository: { dueCounts: () => dueCounts() },
+}));
 vi.mock("@/components/work-orders-table", () => ({
   WorkOrdersTable: (props: { noun?: string }) => {
     workOrdersTable(props);
@@ -73,6 +77,7 @@ function tile(label: RegExp): HTMLElement {
 
 beforeEach(() => {
   dashboard.mockReset();
+  dueCounts.mockReset().mockResolvedValue({ dueToday: 0, overdue: 0 });
   recentWorkOrders.mockReset().mockResolvedValue([{ id: "w1" }]);
   projectsTable.mockClear();
   workOrdersTable.mockClear();
@@ -204,6 +209,21 @@ describe("Dashboard — recent tables", () => {
       "href",
       "/projects",
     );
+  });
+});
+
+describe("Dashboard — the collection desk", () => {
+  it("links the office to Collections with the balance due now and the follow-ups due", async () => {
+    dueCounts.mockResolvedValue({ dueToday: 2, overdue: 1 });
+    await renderDashboard();
+    const desk = tile(/^collection desk · due now$/i);
+    expect(desk).toHaveAttribute("href", "/collections?followup=due");
+    expect(desk).toHaveTextContent("2 follow-ups due today · 1 overdue");
+  });
+
+  it("links to the whole desk when no follow-up is due", async () => {
+    await renderDashboard();
+    expect(tile(/^collection desk · due now$/i)).toHaveAttribute("href", "/collections");
   });
 });
 

@@ -34,6 +34,65 @@ export type Database = {
   };
   public: {
     Tables: {
+      collection_followups: {
+        Row: {
+          created_at: string;
+          created_by: string | null;
+          id: string;
+          next_followup_on: string | null;
+          note: string | null;
+          outcome: string;
+          promised_on: string | null;
+          request_id: string | null;
+          work_order_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          next_followup_on?: string | null;
+          note?: string | null;
+          outcome: string;
+          promised_on?: string | null;
+          request_id?: string | null;
+          work_order_id: string;
+        };
+        Update: {
+          created_at?: string;
+          created_by?: string | null;
+          id?: string;
+          next_followup_on?: string | null;
+          note?: string | null;
+          outcome?: string;
+          promised_on?: string | null;
+          request_id?: string | null;
+          work_order_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "collection_followups_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "collection_followups_work_order_id_fkey";
+            columns: ["work_order_id"];
+            isOneToOne: false;
+            referencedRelation: "work_orders";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "collection_followups_work_order_id_fkey";
+            columns: ["work_order_id"];
+            isOneToOne: false;
+            referencedRelation: "work_orders_list";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       coordinator_incentive_payments: {
         Row: {
           amount: number;
@@ -429,6 +488,10 @@ export type Database = {
       };
       projects: {
         Row: {
+          battery_brand: string | null;
+          battery_capacity: string | null;
+          battery_count: number | null;
+          battery_model: string | null;
           cancellation:
             | Database["public"]["Enums"]["project_cancellation"]
             | null;
@@ -445,18 +508,27 @@ export type Database = {
           documents_handed_over_on: string | null;
           documents_note: string | null;
           feasibility_date: string | null;
+          has_battery: boolean | null;
           id: string;
           incentive_paid_on: string | null;
           inverter_brand: string | null;
+          inverter_model: string | null;
           is_completed: boolean;
           panel_brand: string | null;
+          panel_count: number | null;
+          panel_model: string | null;
           stage_entered_at: string;
           started_at: string;
+          system_type: string | null;
           updated_at: string;
           work_order_id: string;
         };
         ComputedFields: never;
         Insert: {
+          battery_brand?: string | null;
+          battery_capacity?: string | null;
+          battery_count?: number | null;
+          battery_model?: string | null;
           cancellation?:
             | Database["public"]["Enums"]["project_cancellation"]
             | null;
@@ -473,17 +545,26 @@ export type Database = {
           documents_handed_over_on?: string | null;
           documents_note?: string | null;
           feasibility_date?: string | null;
+          has_battery?: boolean | null;
           id?: string;
           incentive_paid_on?: string | null;
           inverter_brand?: string | null;
+          inverter_model?: string | null;
           is_completed?: boolean;
           panel_brand?: string | null;
+          panel_count?: number | null;
+          panel_model?: string | null;
           stage_entered_at?: string;
           started_at?: string;
+          system_type?: string | null;
           updated_at?: string;
           work_order_id: string;
         };
         Update: {
+          battery_brand?: string | null;
+          battery_capacity?: string | null;
+          battery_count?: number | null;
+          battery_model?: string | null;
           cancellation?:
             | Database["public"]["Enums"]["project_cancellation"]
             | null;
@@ -500,13 +581,18 @@ export type Database = {
           documents_handed_over_on?: string | null;
           documents_note?: string | null;
           feasibility_date?: string | null;
+          has_battery?: boolean | null;
           id?: string;
           incentive_paid_on?: string | null;
           inverter_brand?: string | null;
+          inverter_model?: string | null;
           is_completed?: boolean;
           panel_brand?: string | null;
+          panel_count?: number | null;
+          panel_model?: string | null;
           stage_entered_at?: string;
           started_at?: string;
+          system_type?: string | null;
           updated_at?: string;
           work_order_id?: string;
         };
@@ -593,57 +679,84 @@ export type Database = {
       service_plants: {
         Row: {
           address: string | null;
+          battery_brand: string | null;
+          battery_capacity: string | null;
+          battery_count: number | null;
+          battery_model: string | null;
           client_name: string;
           client_phone: string | null;
           consumer_number: string | null;
           created_at: string;
           created_by: string | null;
+          has_battery: boolean | null;
           id: string;
           installed_on: string | null;
           installer: string | null;
           inverter_brand: string | null;
+          inverter_model: string | null;
           kseb_section: string | null;
           location_url: string | null;
           notes: string | null;
           panel_brand: string | null;
+          panel_count: number | null;
+          panel_model: string | null;
           plant_capacity: string | null;
+          system_type: string | null;
           updated_at: string;
         };
         ComputedFields: never;
         Insert: {
           address?: string | null;
+          battery_brand?: string | null;
+          battery_capacity?: string | null;
+          battery_count?: number | null;
+          battery_model?: string | null;
           client_name: string;
           client_phone?: string | null;
           consumer_number?: string | null;
           created_at?: string;
           created_by?: string | null;
+          has_battery?: boolean | null;
           id?: string;
           installed_on?: string | null;
           installer?: string | null;
           inverter_brand?: string | null;
+          inverter_model?: string | null;
           kseb_section?: string | null;
           location_url?: string | null;
           notes?: string | null;
           panel_brand?: string | null;
+          panel_count?: number | null;
+          panel_model?: string | null;
           plant_capacity?: string | null;
+          system_type?: string | null;
           updated_at?: string;
         };
         Update: {
           address?: string | null;
+          battery_brand?: string | null;
+          battery_capacity?: string | null;
+          battery_count?: number | null;
+          battery_model?: string | null;
           client_name?: string;
           client_phone?: string | null;
           consumer_number?: string | null;
           created_at?: string;
           created_by?: string | null;
+          has_battery?: boolean | null;
           id?: string;
           installed_on?: string | null;
           installer?: string | null;
           inverter_brand?: string | null;
+          inverter_model?: string | null;
           kseb_section?: string | null;
           location_url?: string | null;
           notes?: string | null;
           panel_brand?: string | null;
+          panel_count?: number | null;
+          panel_model?: string | null;
           plant_capacity?: string | null;
+          system_type?: string | null;
           updated_at?: string;
         };
         Relationships: [
@@ -995,6 +1108,44 @@ export type Database = {
       };
     };
     Views: {
+      collection_followups_latest: {
+        Row: {
+          created_at: string | null;
+          created_by: string | null;
+          created_by_name: string | null;
+          followups: number | null;
+          id: string | null;
+          next_followup_on: string | null;
+          note: string | null;
+          outcome: string | null;
+          promised_on: string | null;
+          work_order_id: string | null;
+        };
+        ComputedFields: never;
+        Relationships: [
+          {
+            foreignKeyName: "collection_followups_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "collection_followups_work_order_id_fkey";
+            columns: ["work_order_id"];
+            isOneToOne: false;
+            referencedRelation: "work_orders";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "collection_followups_work_order_id_fkey";
+            columns: ["work_order_id"];
+            isOneToOne: false;
+            referencedRelation: "work_orders_list";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       projects_list: {
         Row: {
           address: string | null;
@@ -1093,6 +1244,10 @@ export type Database = {
       service_plants_list: {
         Row: {
           address: string | null;
+          battery_brand: string | null;
+          battery_capacity: string | null;
+          battery_count: number | null;
+          battery_model: string | null;
           client_name: string | null;
           client_phone: string | null;
           client_phone_digits: string | null;
@@ -1101,10 +1256,12 @@ export type Database = {
           consumer_number: string | null;
           created_at: string | null;
           created_by: string | null;
+          has_battery: boolean | null;
           id: string | null;
           installed_on: string | null;
           installer: string | null;
           inverter_brand: string | null;
+          inverter_model: string | null;
           kseb_section: string | null;
           last_ticket_at: string | null;
           last_visit_on: string | null;
@@ -1113,7 +1270,10 @@ export type Database = {
           open_ticket_no: string | null;
           open_tickets: number | null;
           panel_brand: string | null;
+          panel_count: number | null;
+          panel_model: string | null;
           plant_capacity: string | null;
+          system_type: string | null;
           tickets_total: number | null;
           updated_at: string | null;
         };
@@ -1133,6 +1293,10 @@ export type Database = {
           address: string | null;
           assigned_to: string | null;
           assignee_name: string | null;
+          battery_brand: string | null;
+          battery_capacity: string | null;
+          battery_count: number | null;
+          battery_model: string | null;
           client_name: string | null;
           client_phone: string | null;
           client_phone_digits: string | null;
@@ -1144,12 +1308,16 @@ export type Database = {
           created_at: string | null;
           created_by: string | null;
           created_by_name: string | null;
+          has_battery: boolean | null;
           id: string | null;
           installer: string | null;
           inverter_brand: string | null;
+          inverter_model: string | null;
           kseb_section: string | null;
           location_url: string | null;
           panel_brand: string | null;
+          panel_count: number | null;
+          panel_model: string | null;
           plan_type: Database["public"]["Enums"]["plan_type"] | null;
           plant_capacity: string | null;
           project_id: string | null;
@@ -1159,6 +1327,7 @@ export type Database = {
           site_completed: boolean | null;
           site_kind: string | null;
           status: Database["public"]["Enums"]["ticket_status"] | null;
+          system_type: string | null;
           ticket_no: string | null;
           ticket_type: Database["public"]["Enums"]["ticket_type"] | null;
           total: number | null;
@@ -1340,6 +1509,13 @@ export type Database = {
         Args: { p_roles: Database["public"]["Enums"]["user_role"][] };
         Returns: Database["public"]["Enums"]["user_role"][];
       };
+      collection_followups_due: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          due_today: number;
+          overdue: number;
+        }[];
+      };
       consumer_key: { Args: { p_number: string }; Returns: string };
       coordinator_directory: {
         Args: Record<PropertyKey, never>;
@@ -1383,6 +1559,10 @@ export type Database = {
         Args: Record<PropertyKey, never>;
         Returns: {
           address: string;
+          battery_brand: string;
+          battery_capacity: string;
+          battery_count: number;
+          battery_model: string;
           client_name: string;
           client_phone: string;
           client_phone_digits: string;
@@ -1391,13 +1571,17 @@ export type Database = {
           consumer_key: string;
           consumer_number: string;
           created_at: string;
+          has_battery: boolean;
           id: string;
           installer: string;
           inverter_brand: string;
+          inverter_model: string;
           kseb_section: string;
           location_url: string;
           nature_of_complaint: string;
           panel_brand: string;
+          panel_count: number;
+          panel_model: string;
           plan_type: Database["public"]["Enums"]["plan_type"];
           plant_capacity: string;
           project_id: string;
@@ -1407,6 +1591,7 @@ export type Database = {
           site_completed: boolean;
           site_kind: string;
           status: Database["public"]["Enums"]["ticket_status"];
+          system_type: string;
           ticket_no: string;
           ticket_type: Database["public"]["Enums"]["ticket_type"];
         }[];
@@ -1550,6 +1735,37 @@ export type Database = {
         Args: { p_role: Database["public"]["Enums"]["user_role"] };
         Returns: undefined;
       };
+      ticket_site_card: {
+        Args: { p_id: string; p_kind: string };
+        Returns: {
+          address: string;
+          battery_brand: string;
+          battery_capacity: string;
+          battery_count: number;
+          battery_model: string;
+          cancellation: Database["public"]["Enums"]["project_cancellation"];
+          client_name: string;
+          client_phone: string;
+          commissioned_on: string;
+          consumer_number: string;
+          has_battery: boolean;
+          id: string;
+          installer: string;
+          inverter_brand: string;
+          inverter_model: string;
+          kind: string;
+          kseb_section: string;
+          location_url: string;
+          notes: string;
+          panel_brand: string;
+          panel_count: number;
+          panel_model: string;
+          plan_type: Database["public"]["Enums"]["plan_type"];
+          plant_capacity: string;
+          site_completed: boolean;
+          system_type: string;
+        }[];
+      };
       ticket_site_history: {
         Args: { p_ticket_id: string };
         Returns: {
@@ -1567,6 +1783,19 @@ export type Database = {
           sys_make: string;
           sys_model: string;
           sys_serial_no: string;
+          ticket_no: string;
+          ticket_type: Database["public"]["Enums"]["ticket_type"];
+        }[];
+      };
+      ticket_site_tickets: {
+        Args: { p_id: string; p_kind: string };
+        Returns: {
+          created_at: string;
+          id: string;
+          nature_of_complaint: string;
+          scheduled_date: string;
+          service_date: string;
+          status: Database["public"]["Enums"]["ticket_status"];
           ticket_no: string;
           ticket_type: Database["public"]["Enums"]["ticket_type"];
         }[];

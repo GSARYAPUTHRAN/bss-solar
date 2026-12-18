@@ -9,6 +9,7 @@ import {
   Wrench,
   Users,
   UploadCloud,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import type { NavIcon } from "@/config/navigation";
@@ -16,6 +17,7 @@ import type { NavIcon } from "@/config/navigation";
 export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   dashboard: LayoutDashboard,
   reports: BarChart3,
+  collections: Wallet,
   "work-orders": ClipboardList,
   projects: KanbanSquare,
   tickets: Wrench,

@@ -1,3 +1,4 @@
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { randomInt } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { serviceClient, signedInAs, USERS, type SeedUser } from "./helpers";
@@ -49,6 +50,7 @@ const ANAND_PROJECT = "20000000-0000-0000-0000-000000000001";
 
 function input(over: Partial<ServicePlantInput> = {}): ServicePlantInput {
   return {
+    ...NO_PLANT_DETAILS,
     client_name: `App Plant ${RUN}`,
     client_phone: `+91 ${PLANT_MOBILE}`,
     address: `House ${RUN}, Pattom`,

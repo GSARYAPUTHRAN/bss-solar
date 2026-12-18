@@ -22,6 +22,7 @@ import { ScheduleHint } from "@/components/tickets/schedule-hint";
 import { ServiceReportButton } from "@/components/tickets/service-report-button";
 import { ServiceSheetView } from "@/components/tickets/service-sheet-view";
 import { SiteCard, type SiteDetails } from "@/components/tickets/site-card";
+import { plantDetailsOf } from "@/lib/domain/plant-details";
 import { TicketAge } from "@/components/tickets/ticket-age";
 import { TicketStatusActions } from "@/components/tickets/ticket-status-actions";
 import {
@@ -124,6 +125,7 @@ function siteFacts(site: TicketSite | null | undefined): SiteDetails {
     commissioned_on: site?.commissioned_on ?? null,
     site_completed: site?.site_completed ?? null,
     plan_type: site?.plan_type ?? null,
+    ...plantDetailsOf(site),
   };
 }
 

@@ -11,13 +11,21 @@ vi.mock("@/server/cron/meter", () => ({
   loadMeterWaiting: vi.fn(),
 }));
 
+vi.mock("@/server/cron/collections", () => ({
+  runCollectionAlerts: vi.fn(),
+  loadCollectionWatches: vi.fn(),
+}));
+
 import { NextRequest } from "next/server";
 import { GET } from "./route";
 import { runFeasibilityAlerts } from "@/server/cron/feasibility";
 import { runMeterReminders } from "@/server/cron/meter";
+import { runCollectionAlerts } from "@/server/cron/collections";
 
 const run = vi.mocked(runFeasibilityAlerts);
 const runMeter = vi.mocked(runMeterReminders);
+const runCollections = vi.mocked(runCollectionAlerts);
+const COLLECTIONS = { date: "2026-10-10", watched: 2, events: 1, delivered: 1, failed: 0, inserted: 2, pushed: 0 };
 const METER = { date: "2026-10-10", waiting: 1, events: 1, delivered: 1, failed: 0, inserted: 2, pushed: 1 };
 const SECRET = "cron-test-secret";
 
@@ -61,10 +69,16 @@ describe("GET /api/cron/daily", () => {
   it("runs the feasibility alerts and returns the report", async () => {
     run.mockResolvedValue(REPORT);
     runMeter.mockResolvedValue(METER);
+    runCollections.mockResolvedValue(COLLECTIONS);
     const res = await call(`Bearer ${SECRET}`);
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.json()).toEqual({ ok: true, feasibility: REPORT, meter: METER });
+    expect(await res.json()).toEqual({
+      ok: true,
+      feasibility: REPORT,
+      meter: METER,
+      collections: COLLECTIONS,
+    });
     expect(run).toHaveBeenCalledWith(
       expect.objectContaining({ today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }),
     );

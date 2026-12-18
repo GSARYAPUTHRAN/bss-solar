@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Amounts are compared through formatCurrency so the assertions do not depend on
 // the ICU build's rupee formatting.
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { paymentSummary } from "@/lib/domain/payment";
@@ -16,6 +17,7 @@ const TEAM: SaleCoordinator[] = [
 
 function project(over: Partial<ProjectDetail> = {}): ProjectDetail {
   return {
+    ...NO_PLANT_DETAILS,
     id: "p1",
     work_order_id: "wo1",
     current_stage: "material_dispatch",

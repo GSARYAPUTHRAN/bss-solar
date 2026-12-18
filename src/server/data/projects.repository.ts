@@ -1,3 +1,4 @@
+import type { PlantDetails } from "@/lib/domain/plant-details";
 import { createClient } from "@/lib/supabase/server";
 import { BOARD_LIMIT, STAGE_LABELS } from "@/lib/constants";
 import {
@@ -58,6 +59,8 @@ const PROJECT_COLUMNS = `id, work_order_id, current_stage, is_completed,
   started_at, completed_at, created_at, updated_at, feasibility_date,
   cancellation, cancelled_on, cancelled_by, cancellation_remarks,
   stage_entered_at, panel_brand, inverter_brand,
+  system_type, panel_model, panel_count, inverter_model, has_battery,
+  battery_brand, battery_model, battery_capacity, battery_count,
   documents_handed_over_on, documents_handed_over_by, documents_note,
   documents_handed_over_before_tracking`;
 
@@ -708,11 +711,19 @@ export const projectsRepository = {
    * refuses padded, blank or over-long names, and commissioning a solar plant
    * without both.
    */
-  async setEquipment(id: string, equipment: PlantEquipment): Promise<WriteResult> {
+  async setEquipment(
+    id: string,
+    equipment: PlantEquipment,
+    details?: PlantDetails,
+  ): Promise<WriteResult> {
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("projects")
-      .update({ panel_brand: equipment.panel_brand, inverter_brand: equipment.inverter_brand })
+      .update({
+        panel_brand: equipment.panel_brand,
+        inverter_brand: equipment.inverter_brand,
+        ...(details ?? {}),
+      })
       .eq("id", id)
       .select("id");
     if (error) return { error: error.message };

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { describe, it, expect } from "vitest";
 import { buildServiceDoc } from "./pdf";
 import type { ServiceTicket, TicketSite } from "./types";
@@ -81,6 +82,7 @@ describe("buildServiceDoc", () => {
 /** A ticket's site as the list view gives it: here a service-only plant. */
 function site(overrides: Partial<TicketSite> = {}): TicketSite {
   return {
+    ...NO_PLANT_DETAILS,
     client_name: "Babu Raj",
     client_phone: "98470 98765",
     address: "Pattom",

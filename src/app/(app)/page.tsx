@@ -32,6 +32,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatCurrency } from "@/lib/format";
 import { DASHBOARD_RECENT } from "@/lib/constants";
 import type { DashboardMetrics } from "@/server/data";
+import { collectionsRepository } from "@/server/data/collections.repository";
 import { FEASIBILITY_WARNING_DAYS } from "@/lib/domain/kseb";
 
 /** Icon tints for the KPI tiles (light + dark variants). */
@@ -57,6 +58,8 @@ export default async function DashboardPage() {
   // for its own. KPIs come from a single aggregate query; the tables show a
   // bounded, most-recent slice (full data lives on the dedicated list pages).
   const metrics = metricsRepository.dashboard();
+  // The collection desk's tile: one small query of its own, streamed apart.
+  const followupsDue = collectionsRepository.dueCounts();
   const recent: Promise<RecentReads> = Promise.all([
     workOrdersRepository.recent(DASHBOARD_RECENT),
     projectsRepository.recent(DASHBOARD_RECENT),
@@ -73,6 +76,12 @@ export default async function DashboardPage() {
       <SectionError what="The figures">
         <Suspense fallback={<KpiSkeleton />}>
           <DashboardKpis metrics={metrics} />
+        </Suspense>
+      </SectionError>
+
+      <SectionError what="The collection desk">
+        <Suspense fallback={<Skeleton className="h-[88px] rounded-xl sm:max-w-md" />}>
+          <CollectionsTile metrics={metrics} due={followupsDue} />
         </Suspense>
       </SectionError>
 
@@ -203,6 +212,43 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
         />
       </KpiGroup>
     </>
+  );
+}
+
+/**
+ * The collection desk at a glance: the balance due on commissioned plants (the
+ * Outstanding Collections figure) and the follow-ups due today or overdue.
+ */
+async function CollectionsTile({
+  metrics: reading,
+  due: counting,
+}: {
+  metrics: Promise<DashboardMetrics>;
+  due: Promise<{ dueToday: number; overdue: number }>;
+}) {
+  const [metrics, due] = await Promise.all([reading, counting]);
+  const followups = `${due.dueToday} follow-up${due.dueToday === 1 ? "" : "s"} due today${
+    due.overdue > 0 ? ` · ${due.overdue} overdue` : ""
+  }`;
+  return (
+    <section aria-labelledby="kpi-collections" className="space-y-3">
+      <h2
+        id="kpi-collections"
+        className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+      >
+        Collections
+      </h2>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <StatCard
+          label="Collection desk · due now"
+          value={formatCurrency(metrics.outstandingAmount)}
+          icon={Wallet}
+          accent={ACCENT.red}
+          hint={followups}
+          href={due.dueToday + due.overdue > 0 ? "/collections?followup=due" : "/collections"}
+        />
+      </div>
+    </section>
   );
 }
 

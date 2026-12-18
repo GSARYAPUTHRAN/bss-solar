@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
@@ -11,6 +12,7 @@ import { ServiceTicketForm } from "./service-ticket-form";
 import type { ServiceTicket, TicketSite } from "@/lib/types";
 
 const SITE: TicketSite = {
+  ...NO_PLANT_DETAILS,
   client_name: "Babu Raj",
   client_phone: null,
   address: null,

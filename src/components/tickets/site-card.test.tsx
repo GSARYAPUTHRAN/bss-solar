@@ -224,4 +224,35 @@ describe("SiteCard", () => {
     expect(value("Consumer no.")).toHaveTextContent("—");
     expect(screen.queryByRole("link")).toBeNull();
   });
+
+  it("shows the plant's full details when they are on record, and nothing for those that are not", () => {
+    render(
+      <SiteCard
+        site={{
+          ...SITE,
+          system_type: "off_grid",
+          panel_model: "540 Wp",
+          panel_count: 6,
+          inverter_model: "3 kW",
+          has_battery: true,
+          battery_brand: "Exide",
+          battery_capacity: "150Ah",
+          battery_count: 4,
+          notes: "Gate behind the temple",
+        }}
+        today={TODAY}
+      />,
+    );
+    expect(value("System type")).toHaveTextContent("Off-grid");
+    expect(value("Panels")).toHaveTextContent("540 Wp · 6 panels");
+    expect(value("Inverter model")).toHaveTextContent("3 kW");
+    expect(value("Battery")).toHaveTextContent("Exide · 150Ah · 4 batteries");
+    expect(value("Notes and directions")).toHaveTextContent("Gate behind the temple");
+  });
+
+  it("leaves the details out when nothing is known", () => {
+    render(<SiteCard site={SITE} today={TODAY} />);
+    expect(screen.queryByText("System type")).toBeNull();
+    expect(screen.queryByText("Battery")).toBeNull();
+  });
 });

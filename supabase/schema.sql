@@ -420,6 +420,40 @@ create table projects (
     check (inverter_brand is null
            or (inverter_brand = btrim(inverter_brand) and char_length(inverter_brand) between 1 and 80)),
 
+  -- The equipment in detail (2026-12-21), all optional: the system type,
+  -- the panel model or wattage and count, the inverter model or capacity, and
+  -- the battery (whether there is one, and its brand, model, capacity, count).
+  system_type text
+    constraint projects_system_type_valid
+    check (system_type is null or system_type in ('on_grid', 'off_grid', 'hybrid')),
+  panel_model text
+    constraint projects_panel_model_valid
+    check (panel_model is null
+           or (panel_model = btrim(panel_model) and char_length(panel_model) between 1 and 100)),
+  panel_count integer
+    constraint projects_panel_count_valid
+    check (panel_count is null or panel_count between 1 and 10000),
+  inverter_model text
+    constraint projects_inverter_model_valid
+    check (inverter_model is null
+           or (inverter_model = btrim(inverter_model) and char_length(inverter_model) between 1 and 100)),
+  has_battery boolean,
+  battery_brand text
+    constraint projects_battery_brand_valid
+    check (battery_brand is null
+           or (battery_brand = btrim(battery_brand) and char_length(battery_brand) between 1 and 80)),
+  battery_model text
+    constraint projects_battery_model_valid
+    check (battery_model is null
+           or (battery_model = btrim(battery_model) and char_length(battery_model) between 1 and 100)),
+  battery_capacity text
+    constraint projects_battery_capacity_valid
+    check (battery_capacity is null
+           or (battery_capacity = btrim(battery_capacity) and char_length(battery_capacity) between 1 and 50)),
+  battery_count integer
+    constraint projects_battery_count_valid
+    check (battery_count is null or battery_count between 1 and 1000),
+
   -- Invoices & certificates handed to the customer (after commissioning and
   -- full payment). Who marked it is stamped from the session.
   documents_handed_over_on date,
@@ -457,7 +491,12 @@ create table projects (
   constraint projects_cancellation_stops_clock
     check (cancellation is null or cancelled_on is not null or feasibility_date is null),
   constraint projects_cancellation_remarks_length
-    check (cancellation_remarks is null or char_length(cancellation_remarks) <= 2000)
+    check (cancellation_remarks is null or char_length(cancellation_remarks) <= 2000),
+  -- No battery: none of its details.
+  constraint projects_battery_details
+    check (has_battery is distinct from false
+           or (battery_brand is null and battery_model is null
+               and battery_capacity is null and battery_count is null))
 );
 create index idx_projects_coordinator on projects(coordinator_id);
 create index idx_projects_stage on projects(current_stage);
@@ -740,6 +779,39 @@ create table service_plants (
   installer text,
   installed_on date,
   notes text,
+  -- The equipment in detail (2026-12-21), all optional: the system type,
+  -- the panel model or wattage and count, the inverter model or capacity, and
+  -- the battery (whether there is one, and its brand, model, capacity, count).
+  system_type text
+    constraint service_plants_system_type_valid
+    check (system_type is null or system_type in ('on_grid', 'off_grid', 'hybrid')),
+  panel_model text
+    constraint service_plants_panel_model_valid
+    check (panel_model is null
+           or (panel_model = btrim(panel_model) and char_length(panel_model) between 1 and 100)),
+  panel_count integer
+    constraint service_plants_panel_count_valid
+    check (panel_count is null or panel_count between 1 and 10000),
+  inverter_model text
+    constraint service_plants_inverter_model_valid
+    check (inverter_model is null
+           or (inverter_model = btrim(inverter_model) and char_length(inverter_model) between 1 and 100)),
+  has_battery boolean,
+  battery_brand text
+    constraint service_plants_battery_brand_valid
+    check (battery_brand is null
+           or (battery_brand = btrim(battery_brand) and char_length(battery_brand) between 1 and 80)),
+  battery_model text
+    constraint service_plants_battery_model_valid
+    check (battery_model is null
+           or (battery_model = btrim(battery_model) and char_length(battery_model) between 1 and 100)),
+  battery_capacity text
+    constraint service_plants_battery_capacity_valid
+    check (battery_capacity is null
+           or (battery_capacity = btrim(battery_capacity) and char_length(battery_capacity) between 1 and 50)),
+  battery_count integer
+    constraint service_plants_battery_count_valid
+    check (battery_count is null or battery_count between 1 and 1000),
   created_by uuid references profiles(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -776,7 +848,11 @@ create table service_plants (
     check (installer is null
            or (installer = btrim(installer) and char_length(installer) between 1 and 200)),
   constraint service_plants_notes_length
-    check (notes is null or char_length(notes) <= 1000)
+    check (notes is null or char_length(notes) <= 1000),
+  constraint service_plants_battery_details
+    check (has_battery is distinct from false
+           or (battery_brand is null and battery_model is null
+               and battery_capacity is null and battery_count is null))
 );
 comment on table service_plants is
   'Plants BSS services but did not install (or installed before the app): the site of their service tickets. The office and supervisors record and edit them; can_delete() deletes one with no tickets.';
@@ -2812,7 +2888,17 @@ select
   case when t.project_id is not null then pr.is_completed
        when t.service_plant_id is not null then true
   end as site_completed,
-  digits_only(coalesce(wo.consumer_number, sp.consumer_number)) as consumer_digits
+  digits_only(coalesce(wo.consumer_number, sp.consumer_number)) as consumer_digits,
+  -- 2026-12-21
+  coalesce(pr.system_type, sp.system_type) as system_type,
+  coalesce(pr.panel_model, sp.panel_model) as panel_model,
+  coalesce(pr.panel_count, sp.panel_count) as panel_count,
+  coalesce(pr.inverter_model, sp.inverter_model) as inverter_model,
+  coalesce(pr.has_battery, sp.has_battery) as has_battery,
+  coalesce(pr.battery_brand, sp.battery_brand) as battery_brand,
+  coalesce(pr.battery_model, sp.battery_model) as battery_model,
+  coalesce(pr.battery_capacity, sp.battery_capacity) as battery_capacity,
+  coalesce(pr.battery_count, sp.battery_count) as battery_count
 from service_tickets t
 left join projects pr on pr.id = t.project_id
 left join work_orders wo on wo.id = pr.work_order_id
@@ -2862,7 +2948,17 @@ select
   tk.open_ticket_no,
   tk.last_visit_on,
   tk.last_ticket_at,
-  digits_only(sp.consumer_number) as consumer_digits
+  digits_only(sp.consumer_number) as consumer_digits,
+  -- 2026-12-21
+  sp.system_type,
+  sp.panel_model,
+  sp.panel_count,
+  sp.inverter_model,
+  sp.has_battery,
+  sp.battery_brand,
+  sp.battery_model,
+  sp.battery_capacity,
+  sp.battery_count
 from service_plants sp
 left join lateral (
   select
@@ -2947,6 +3043,132 @@ where (select can_manage_tickets());
 
 revoke all on ticket_site_options from anon, authenticated, service_role;
 grant select on ticket_site_options to authenticated;
+
+-- ============ COLLECTION FOLLOW-UPS (2026-12-21) ============
+-- The office's collection desk (/collections): what was done to collect a
+-- sale's balance — a call and its outcome, a note, a promised payment day and
+-- the next follow-up day. Office only (is_admin()), read and written; never
+-- edited or deleted by a user (the history is the record): a follow-up goes
+-- with its sale, and that cascade is logged like every delete. Who logged it
+-- and when are stamped from the session.
+create table collection_followups (
+  id uuid primary key default gen_random_uuid(),
+  work_order_id uuid not null references work_orders(id) on delete cascade,
+  -- called | no_answer | promised | disputed | other
+  outcome text not null,
+  note text,
+  -- The day the client promised to pay (a promise needs one).
+  promised_on date,
+  -- The day the office means to follow up again.
+  next_followup_on date,
+  created_by uuid references profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  -- The submission that logged it (the browser makes the id when the form
+  -- opens): one row per submission. NULL when logged without one.
+  request_id uuid,
+  constraint collection_followups_outcome_valid
+    check (outcome in ('called', 'no_answer', 'promised', 'disputed', 'other')),
+  constraint collection_followups_note_valid
+    check (note is null or (note = btrim(note) and char_length(note) between 1 and 1000)),
+  constraint collection_followups_promise_dated
+    check (outcome <> 'promised' or promised_on is not null),
+  constraint collection_followups_other_noted
+    check (outcome <> 'other' or note is not null)
+);
+comment on table collection_followups is
+  'The office''s collection follow-ups on a sale''s balance: the outcome of a call, a note, a promised payment day and the next follow-up day. Office only; never edited or deleted (it goes with its sale, logged).';
+
+create index idx_collection_followups_work_order
+  on collection_followups (work_order_id, created_at desc);
+create index idx_collection_followups_next
+  on collection_followups (next_followup_on)
+  where next_followup_on is not null;
+create unique index uniq_collection_followups_request_id
+  on collection_followups (request_id)
+  where request_id is not null;
+comment on column collection_followups.request_id is
+  'The submission that logged the follow-up (made by the browser when the form opens): one row per submission. NULL for follow-ups logged without one (the build before 2026-12-21).';
+
+-- Who logged it and when come from the session (a server context may give
+-- its own, kept only when that person exists).
+create or replace function stamp_collection_followup()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null then
+    new.created_by := auth.uid();
+    new.created_at := now();
+  elsif new.created_by is not null
+        and not exists (select 1 from profiles where id = new.created_by) then
+    new.created_by := null;
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function stamp_collection_followup() from public, anon, authenticated;
+
+create trigger t_collection_followups_stamp before insert on collection_followups
+  for each row execute function stamp_collection_followup();
+
+-- Only with its sale (users have no delete): logged like every delete.
+create trigger t_collection_followups_log_delete after delete on collection_followups
+  for each row execute function log_deletion();
+
+alter table collection_followups enable row level security;
+
+create policy collection_followups_select on collection_followups for select
+  using ((select is_admin()));
+create policy collection_followups_insert on collection_followups for insert
+  with check ((select is_admin()));
+
+revoke all on collection_followups from anon;
+revoke update, delete, truncate on collection_followups from authenticated;
+grant select, insert on collection_followups to authenticated;
+grant select, insert, update, delete on collection_followups to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 2. Each sale's latest follow-up
+-- ---------------------------------------------------------------------------
+create or replace view collection_followups_latest
+with (security_invoker = true) as
+select distinct on (f.work_order_id)
+  f.id,
+  f.work_order_id,
+  f.outcome,
+  f.note,
+  f.promised_on,
+  f.next_followup_on,
+  f.created_by,
+  p.full_name as created_by_name,
+  f.created_at,
+  count(*) over (partition by f.work_order_id) as followups
+from collection_followups f
+left join profiles p on p.id = f.created_by
+order by f.work_order_id, f.created_at desc, f.id desc;
+
+revoke all on collection_followups_latest from anon;
+grant select on collection_followups_latest to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 3. Follow-ups due (the dashboard tile)
+-- ---------------------------------------------------------------------------
+-- Live sales (a project, not cancelled or refunded) with a balance whose
+-- latest follow-up names a next day: due today, or overdue.
+create or replace function collection_followups_due()
+returns table (due_today bigint, overdue bigint)
+language sql stable security invoker set search_path = public as $$
+  select
+    count(*) filter (where l.next_followup_on = ist_today()),
+    count(*) filter (where l.next_followup_on < ist_today())
+  from collection_followups_latest l
+  join work_orders_list w on w.id = l.work_order_id
+  where l.next_followup_on <= ist_today()
+    and w.project_id is not null
+    and w.cancellation is null
+    and w.balance_due > 0;
+$$;
+revoke execute on function collection_followups_due() from public, anon;
+grant execute on function collection_followups_due() to authenticated, service_role;
+
 
 -- ============ AGGREGATES (scalability) ============
 -- Single aggregate queries instead of loading every row to count in the app.
@@ -3111,7 +3333,17 @@ returns table (
   client_phone_digits text,
   installer text,
   site_completed boolean,
-  consumer_digits text
+  consumer_digits text,
+  -- 2026-12-21
+  system_type text,
+  panel_model text,
+  panel_count integer,
+  inverter_model text,
+  has_battery boolean,
+  battery_brand text,
+  battery_model text,
+  battery_capacity text,
+  battery_count integer
 )
 language sql stable security definer set search_path = public as $$
   select
@@ -3141,7 +3373,16 @@ language sql stable security definer set search_path = public as $$
     case when t.project_id is not null then p.is_completed
          when t.service_plant_id is not null then true
     end,
-    digits_only(coalesce(wo.consumer_number, sp.consumer_number))
+    digits_only(coalesce(wo.consumer_number, sp.consumer_number)),
+    coalesce(p.system_type, sp.system_type),
+    coalesce(p.panel_model, sp.panel_model),
+    coalesce(p.panel_count, sp.panel_count),
+    coalesce(p.inverter_model, sp.inverter_model),
+    coalesce(p.has_battery, sp.has_battery),
+    coalesce(p.battery_brand, sp.battery_brand),
+    coalesce(p.battery_model, sp.battery_model),
+    coalesce(p.battery_capacity, sp.battery_capacity),
+    coalesce(p.battery_count, sp.battery_count)
   from service_tickets t
   left join projects p on p.id = t.project_id
   left join work_orders wo on wo.id = p.work_order_id
@@ -3205,6 +3446,103 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function ticket_site_history(uuid) from public, anon;
 grant execute on function ticket_site_history(uuid) to authenticated, service_role;
+
+-- One site's card and its latest tickets, for the new-ticket form (2026-12-21).
+-- Whoever may raise a ticket for the site (ticket_site_options' rule): the
+-- office and supervisors any project or plant, a coordinator the projects of
+-- their own sales. Anything else — or a site that is gone — is no row.
+create or replace function ticket_site_card(p_kind text, p_id uuid)
+returns table (
+  kind text,
+  id uuid,
+  client_name text,
+  client_phone text,
+  address text,
+  location_url text,
+  consumer_number text,
+  kseb_section text,
+  plant_capacity text,
+  plan_type plan_type,
+  panel_brand text,
+  inverter_brand text,
+  installer text,
+  commissioned_on date,
+  site_completed boolean,
+  cancellation project_cancellation,
+  system_type text,
+  panel_model text,
+  panel_count integer,
+  inverter_model text,
+  has_battery boolean,
+  battery_brand text,
+  battery_model text,
+  battery_capacity text,
+  battery_count integer,
+  notes text
+)
+language sql stable security definer set search_path = public as $$
+  select
+    'project'::text, pr.id, wo.client_name, wo.client_phone, wo.address,
+    wo.location_url, wo.consumer_number, wo.kseb_section, wo.plant_capacity,
+    wo.plan_type, pr.panel_brand, pr.inverter_brand, 'BSS'::text,
+    case when pr.is_completed then (pr.completed_at at time zone 'Asia/Kolkata')::date end,
+    pr.is_completed, pr.cancellation,
+    pr.system_type, pr.panel_model, pr.panel_count, pr.inverter_model,
+    pr.has_battery, pr.battery_brand, pr.battery_model, pr.battery_capacity,
+    pr.battery_count, null::text
+  from projects pr
+  join work_orders wo on wo.id = pr.work_order_id
+  where p_kind = 'project'
+    and pr.id = p_id
+    and ((select can_manage_tickets()) or pr.id in (select my_project_ids()))
+  union all
+  select
+    'service_plant'::text, sp.id, sp.client_name, sp.client_phone, sp.address,
+    sp.location_url, sp.consumer_number, sp.kseb_section, sp.plant_capacity,
+    null::plan_type, sp.panel_brand, sp.inverter_brand, sp.installer,
+    sp.installed_on, true, null::project_cancellation,
+    sp.system_type, sp.panel_model, sp.panel_count, sp.inverter_model,
+    sp.has_battery, sp.battery_brand, sp.battery_model, sp.battery_capacity,
+    sp.battery_count, sp.notes
+  from service_plants sp
+  where p_kind = 'service_plant'
+    and sp.id = p_id
+    and (select can_manage_tickets());
+$$;
+revoke execute on function ticket_site_card(text, uuid) from public, anon;
+grant execute on function ticket_site_card(text, uuid) to authenticated, service_role;
+
+-- The site's latest 10 tickets, newest first: when, what for and how it
+-- stands (never the sheet's charges). Same rule as ticket_site_card().
+create or replace function ticket_site_tickets(p_kind text, p_id uuid)
+returns table (
+  id uuid,
+  ticket_no text,
+  ticket_type ticket_type,
+  status ticket_status,
+  created_at timestamptz,
+  scheduled_date date,
+  service_date date,
+  nature_of_complaint text
+)
+language sql stable security definer set search_path = public as $$
+  select
+    t.id, t.ticket_no, t.ticket_type, t.status, t.created_at,
+    t.scheduled_date, t.service_date, t.nature_of_complaint
+  from service_tickets t
+  where (p_kind = 'project'
+         and t.project_id = p_id
+         and ((select can_manage_tickets()) or p_id in (select my_project_ids())))
+     or (p_kind = 'service_plant'
+         and t.service_plant_id = p_id
+         and (select can_manage_tickets()))
+  order by coalesce(t.service_date, (t.created_at at time zone 'Asia/Kolkata')::date) desc,
+           t.created_at desc,
+           t.id
+  limit 10;
+$$;
+revoke execute on function ticket_site_tickets(text, uuid) from public, anon;
+grant execute on function ticket_site_tickets(text, uuid) to authenticated, service_role;
 
 -- A ticket the role the caller works in cannot see may be one another role
 -- they HOLD can: a ticket link from a notification (they go to every role a

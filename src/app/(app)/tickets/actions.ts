@@ -24,7 +24,12 @@ import {
 import { ticketTotal } from "@/lib/domain/ticket";
 import { canManageTickets, holdsRole, isServiceEngineerRole } from "@/lib/domain/role";
 import { SERVICE_PLANTS_PATH, servicePlantPath } from "@/lib/domain/service-plant";
-import { BRANDS_NOT_YOURS, BRANDS_REQUIRED, keptBrand } from "@/lib/domain/ticket-site";
+import {
+  BRANDS_NOT_YOURS,
+  BRANDS_REQUIRED,
+  keptBrand,
+  type PickedSite,
+} from "@/lib/domain/ticket-site";
 import {
   assignmentEvents,
   initialTicketStatus,
@@ -682,4 +687,29 @@ export async function deleteTicket(formData: FormData) {
   revalidateSite({ projectId, servicePlantId });
   revalidatePath("/");
   redirect(withFlash("/tickets", "Ticket deleted."));
+}
+
+const SITE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The picked site's full card and its latest tickets, for the ticket form —
+ * read on demand so the picker's list stays small. Whoever may raise a ticket
+ * (requireTicketRaiser); the database answers only for a site they may raise
+ * one for (the desk: any; a coordinator: their own projects).
+ */
+export async function loadPickedSite(
+  kind: string,
+  id: string,
+): Promise<{ ok: true; data: PickedSite } | { ok: false; error: string }> {
+  await requireTicketRaiser();
+  if ((kind !== "project" && kind !== "service_plant") || typeof id !== "string" || !SITE_ID.test(id)) {
+    return { ok: false, error: "This site could not be found." };
+  }
+  try {
+    const picked = await ticketsRepository.siteCard({ kind, id });
+    return picked ? { ok: true, data: picked } : { ok: false, error: "This site could not be found." };
+  } catch (error) {
+    console.error("[tickets] picked site unavailable:", error);
+    return { ok: false, error: "Could not load the site's details — the ticket can still be raised." };
+  }
 }

@@ -1,3 +1,5 @@
+import type { SystemType } from "@/lib/domain/plant-details";
+
 /**
  * Roles — see lib/domain/role.ts for the hierarchy and the predicates every
  * guard must use.
@@ -216,6 +218,16 @@ export interface Project extends ProjectCancellationFields {
   /** The plant's panel brand; a solar plant is commissioned with both on record. */
   panel_brand: string | null;
   inverter_brand: string | null;
+  // 2026-12-21 — the plant's full details (all optional; see PlantDetails).
+  system_type: SystemType | null;
+  panel_model: string | null;
+  panel_count: number | null;
+  inverter_model: string | null;
+  has_battery: boolean | null;
+  battery_brand: string | null;
+  battery_model: string | null;
+  battery_capacity: string | null;
+  battery_count: number | null;
   /** The day every invoice and certificate was handed to the customer. */
   documents_handed_over_on: string | null;
   /** Who recorded it (stamped by the database from the session). */
@@ -380,6 +392,15 @@ export type TicketSite = Pick<
     | "commissioned_on"
     | "location_url"
     | "site_completed"
+    | "system_type"
+    | "panel_model"
+    | "panel_count"
+    | "inverter_model"
+    | "has_battery"
+    | "battery_brand"
+    | "battery_model"
+    | "battery_capacity"
+    | "battery_count"
   >;
 
 /**
@@ -456,6 +477,16 @@ export interface EngineerTicketRow {
   site_completed: boolean | null;
   /** Every digit of the consumer number field (`digits_only()`): what a number search reads. */
   consumer_digits: string | null;
+  // 2026-12-21 — the site's full details (the project's, else the plant's; all optional).
+  system_type: SystemType | null;
+  panel_model: string | null;
+  panel_count: number | null;
+  inverter_model: string | null;
+  has_battery: boolean | null;
+  battery_brand: string | null;
+  battery_model: string | null;
+  battery_capacity: string | null;
+  battery_count: number | null;
 }
 
 /** What a ticket's site is: a BSS project or a plant BSS services but did not install. */
@@ -487,6 +518,16 @@ export interface ServicePlant {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  // 2026-12-21 — the plant's full details (all optional).
+  system_type: SystemType | null;
+  panel_model: string | null;
+  panel_count: number | null;
+  inverter_model: string | null;
+  has_battery: boolean | null;
+  battery_brand: string | null;
+  battery_model: string | null;
+  battery_capacity: string | null;
+  battery_count: number | null;
 }
 
 /** A service-only plant as its list reads it (`service_plants_list`): with its tickets counted. */

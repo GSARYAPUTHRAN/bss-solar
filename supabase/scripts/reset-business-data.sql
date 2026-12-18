@@ -23,7 +23,7 @@ declare
   -- deletes are not logged.
   business_tables constant text[] := array[
     'notification_dedupe', 'notifications', 'coordinator_incentive_payments',
-    'coordinator_incentives', 'work_order_coordinators', 'payments',
+    'coordinator_incentives', 'work_order_coordinators', 'payments', 'collection_followups',
     'service_tickets', 'service_plants', 'project_milestones', 'projects',
     'work_orders', 'deleted_records'
   ];
@@ -89,7 +89,8 @@ begin
   lock table public.work_orders, public.work_order_coordinators,
     public.coordinator_incentives, public.coordinator_incentive_payments,
     public.projects, public.project_milestones,
-    public.service_tickets, public.service_plants, public.payments, public.notifications,
+    public.service_tickets, public.service_plants, public.payments, public.collection_followups,
+    public.notifications,
     public.notification_dedupe, public.push_subscriptions, public.profiles,
     public.deleted_records
     in exclusive mode;
@@ -149,6 +150,7 @@ left join public.profiles p on p.id = u.id
 union all
 select 'table', t.name, t.row_count::text
 from (values
+  ('collection_followups', (select count(*) from public.collection_followups)),
   ('coordinator_incentive_payments', (select count(*) from public.coordinator_incentive_payments)),
   ('coordinator_incentives', (select count(*) from public.coordinator_incentives)),
   ('deleted_records', (select count(*) from public.deleted_records)),
