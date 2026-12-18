@@ -148,6 +148,33 @@ beforeEach(() => {
   vi.mocked(profilesRepository.coordinatorDirectory).mockResolvedValue([]);
 });
 
+describe("the work order's page — reads", () => {
+  it("asks for the office's coordinator directory beside the order, not after it", async () => {
+    vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
+    let release!: (wo: WorkOrderDetail) => void;
+    vi.mocked(workOrdersRepository.byId).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    const page = WorkOrderDetailPage({
+      params: Promise.resolve({ id: "wo-1" }),
+      searchParams: Promise.resolve({}),
+    });
+    await vi.waitFor(() => expect(workOrdersRepository.byId).toHaveBeenCalled());
+    // The order has not answered yet, and the directory is already on its way.
+    expect(profilesRepository.coordinatorDirectory).toHaveBeenCalledTimes(1);
+    release(WORK_ORDER);
+    render(await page);
+    expect(profilesRepository.coordinatorDirectory).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the directory for a coordinator who cannot change the team", async () => {
+    await renderPage(RAHUL);
+    expect(profilesRepository.coordinatorDirectory).not.toHaveBeenCalled();
+  });
+});
+
 describe("the work order's page — payments", () => {
   it("heads the ledger with how and when the advance was paid", async () => {
     await renderPage(ADMIN);

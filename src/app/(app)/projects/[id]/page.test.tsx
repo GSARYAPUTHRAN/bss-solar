@@ -285,6 +285,35 @@ beforeEach(() => {
   ]);
 });
 
+describe("the project page's reads", () => {
+  it("asks for the office's brand suggestions beside the project, not after it", async () => {
+    vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
+    let release!: (p: ProjectDetail) => void;
+    projects.byId.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    const page = ProjectDetailPage({
+      params: Promise.resolve({ id: "p1" }),
+      searchParams: Promise.resolve({}),
+    });
+    await vi.waitFor(() => expect(projects.byId).toHaveBeenCalled());
+    expect(equipment.brands).toHaveBeenCalledTimes(1);
+    release(project());
+    render(await page);
+    expect(equipment.brands).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens without the brands when they cannot be read", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    equipment.brands.mockRejectedValue(new Error("boom"));
+    await renderPage(ADMIN, project());
+    expect(screen.getByText("Project status")).toBeInTheDocument();
+    error.mockRestore();
+  });
+});
+
 describe("the office's view of a live solar project", () => {
   beforeEach(async () => {
     await renderPage(ADMIN, project());
