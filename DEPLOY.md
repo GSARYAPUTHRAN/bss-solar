@@ -280,6 +280,36 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
 33. `20261219120100_dashboard_metrics_single_pass.sql` — `dashboard_metrics()` reads
     `projects_list` once instead of five times. Same signature, columns, grants and
     figures (an integration test compares it with the old body as every kind of user).
+34. `20261220120000_meter_installation_stage.sql` — adds the `meter_installation` value to
+    `project_stage` (its own file: a new enum value cannot be used in the transaction that
+    adds it). No value is renamed or dropped: `site_feasibility_survey`,
+    `kseb_feasibility_clearance` and `kseb_inspection_meter` stay, the last one now being
+    the **KSEB Inspection** step.
+35. `20261220120100_milestone_dates_and_steps.sql` — **milestone dates, the meter step and
+    the survey on the work order.**
+    - Nullable `project_milestones.completed_on` (the day a step was really done),
+      `updated_at` and `updated_by`, stamped by a trigger from the signed-in user (a forged
+      value is put back; a day in the future is refused); nullable `work_orders.site_survey_on`
+      (solar only, never in the future).
+    - **Data**: the survey day moves to the work order; the survey and clearance rows are
+      deleted (triggers off, so nothing floods `deleted_records`); each project that stood
+      at one of them moves to the next open step, keeping `stage_entered_at`; the combined
+      inspection+meter step is split in two; `sort_order` is renumbered 1–8 (a custom plan's
+      single step 8); `completed_on` is backfilled from the IST date of `completed_at`.
+      Idempotent: a second run changes nothing.
+    - `set_meter_installation(project, status, completed_on)` — the one write a coordinator
+      has on milestones: only a coordinator of that sale (or the office), only a live solar
+      project, a day not in the future and not before WCR.
+    - `guard_work_order_update()`: a solar work order is approved only with **both** its
+      site survey date and its KSEB feasibility date; a coordinator sets either while the
+      order is pending, only the office after. `create_project_on_approval()` no longer
+      completes steps; `seed_project_milestones()` seeds eight steps; `import_projects()`
+      reads `site_survey_on` and maps the removed stages to portal registration.
+
+    **Safe to apply on live data:** both are one transaction each, wait at most 10 seconds
+    for their locks, and add only nullable columns and one enum value. Run 34 before 35.
+    **Pending solar work orders without both dates can no longer be approved** (by the
+    previous build either: the database refuses, with a message): record the dates first.
 
     **Safe to apply on live data:** each of steps 32–33 is one transaction, idempotent, and
     waits at most 10 seconds for its table locks (32 adds a column and builds two small
@@ -295,7 +325,7 @@ Steps 25–27 are expand-only too; the one thing the previous build can no longe
 commission a solar plant without its brands (see *Behaviour changes* below). A later
 release drops the deprecated `feasibility_periods()` and `feasibility_renewal_fee()`.
 Step 28 is expand-only as well, and so are steps 29–31 (see *Behaviour changes* below)
-and 32–33.
+and 32–33 and 34–35 (see *Behaviour changes* below).
 
 Or, if the project is linked to the CLI, run `npx supabase db push` (the CLI applies
 each file in its own transaction, so the enum rule takes care of itself).
@@ -304,6 +334,14 @@ each file in its own transaction, so the enum rule takes care of itself).
 
 The schema is applied *before* the new code deploys, so for a while the currently-deployed
 build runs against it:
+
+- Migrations 34–35 (the eight steps and the meter): in the gap the previous build keeps
+  running. A project that has reached **Meter Installation** appears in **no lane of its
+  board** (the old board does not know that stage; the list and the project page still show
+  it); a step's progress reads "x of 8"; its milestone saves are dated and stamped by the
+  database; the old import still works (it maps the removed stages to portal registration).
+  **Approving a solar work order that lacks the survey date or the KSEB feasibility date is
+  refused** by the database with its message, from either build. Nothing crashes.
 
 - Migration 7 makes **DELETE SuperAdmin-only** on `work_orders`, `projects` and
   `profiles`. In the gap an admin using the currently-deployed build can still press

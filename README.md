@@ -78,7 +78,7 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   project reopened on an old date whose deadline has passed comes back expired, and the
   dialog says so).
   The dashboard has a *Cancelled / Refunded* tile, and the lists filter on both.
-- **Project Tracker** — Kanban board (default view) plus a filterable list. Approving a work order creates an active project that auto-seeds the 9 KSEB/ANERT milestones with per-milestone status and notes. A solar sale approved with its KSEB feasibility date starts at *Material Dispatch*: the survey, KSEB registration and feasibility clearance steps are marked done, dated the feasibility day.
+- **Project Tracker** — Kanban board (default view) plus a filterable list. Approving a work order creates an active project that auto-seeds the 8 KSEB/ANERT milestones (Portal Registration, Material Dispatch, Structure Fabrication, Panel Installation, WCR Submitted, Meter Installation, KSEB Inspection, Plant Commissioning) with per-milestone status, notes, the day each was **done** and who last updated it. A solar work order is approved only with its **site survey date** and its **KSEB feasibility date** (both on the work order; a coordinator of the sale may set them while it is pending, only the office after). The **Meter Installation** step is the one a coordinator of the sale updates themselves; the sale's coordinators and the office are told when WCR is submitted, when the meter is in, and every week it waits. Approval completes no step.
 - **Days in stage** — every live project shows how long it has been in its current stage
   (IST calendar days since the database last restamped `projects.stage_entered_at`): a chip
   on the board card, "· 12 days" after the stage in the list plus a sortable *In stage*
@@ -134,8 +134,7 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   filter, and a badge wherever the project is shown.
 - **KSEB feasibility & fees** — the feasibility date is entered when a solar work order is
   logged (required; a coordinator can no longer change it once the office has reviewed the
-  order, the office can always correct it). Older projects without one capture it when the
-  *KSEB Feasibility Clearance* milestone completes. KSEB's rule: a feasibility is valid for
+  order, the office can always correct it). The site survey date is recorded beside it. KSEB's rule: a feasibility is valid for
   **30 days** from its date and is **never renewed** — the plant must be commissioned by
   the deadline. Work orders, projects, the board and the list show the days left ("Expiring"
   in the last 10 days, "Expired N days ago" after), the lists filter on *expiring*,
@@ -221,7 +220,7 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   it), split into *Commissioned · due now* — exactly the dashboard's *Outstanding
   Collections* — and *In progress*; sales awaiting approval and overpaid projects are shown
   apart, cancelled and refunded projects owe nothing. A per-coordinator table (shared sales
-  split evenly) and the ten largest commissioned balances follow; each tile and name opens the
+  split evenly) and the ten largest commissioned balances follow; a **Live projects by stage** table (also in the PDF and CSV) lists the eight steps and Commissioned with projects, contract value, received and still to collect, as of today, its to-collect total equal to the Still-to-collect figure; each tile and name opens the
   projects list filtered to exactly those rows (*Payment: Balance outstanding*). The figure is
   only as good as the ledger: imported sales whose later payments were never entered show as
   owing. (The work-orders list's *Balance outstanding* is larger by design: it includes sales
