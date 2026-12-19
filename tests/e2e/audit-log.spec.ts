@@ -83,6 +83,18 @@ test.describe("the Super Admin's audit log", () => {
       // The payment's history: its seeded insert and this change.
       expect(csv).toMatch(/# Summary,2 entries,complete,SHA-256 [0-9a-f]{64}/);
 
+      // The evidence report of this view opens in a new tab from a posted form:
+      // nothing of the filters is in its URL, and it names the window searched.
+      const opening = page.waitForEvent("popup");
+      await page.getByTestId("audit-report").click();
+      const report = await opening;
+      await report.waitForLoadState();
+      expect(new URL(report.url()).pathname).toBe("/audit/report");
+      expect(new URL(report.url()).search).toBe("");
+      await expect(report.getByRole("heading", { name: /audit evidence report/i })).toBeVisible();
+      await expect(report.locator("table.meta")).toContainText("All time");
+      await report.close();
+
       // The download is itself in the log.
       await page.goto("/audit?area=system");
       await expect(
