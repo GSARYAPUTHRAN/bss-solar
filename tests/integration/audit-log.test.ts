@@ -550,8 +550,10 @@ describe("coverage", () => {
   it("creates the months ahead, and running it again changes nothing", async () => {
     await rolledBack(async (db) => {
       await db.query("select audit_ensure_partitions(3)");
-      const { rows } = await db.query<{ made: number }>("select audit_ensure_partitions(3) as made");
-      expect(rows[0].made).toBe(0);
+      const { rows } = await db.query<{ made: { created: number; skipped: unknown[] } }>(
+        "select audit_ensure_partitions(3) as made",
+      );
+      expect(rows[0].made).toEqual({ created: 0, skipped: [] });
     });
   });
 
@@ -564,6 +566,188 @@ describe("coverage", () => {
       await expect(
         db.query("select audit_drop_month($1::date, $2)", [month, `DROP AUDIT ${month.slice(0, 7)}`]),
       ).rejects.toThrow(/newer than the 24 months kept/);
+    });
+  });
+});
+
+describe("review fixes", () => {
+  it("deleting an approved sale labels every cascaded row with the sale, and the whole-sale view shows them", async () => {
+    await rolledBack(async (db) => {
+      await actAs(db, USERS.admin);
+      const wo = await one<{ id: string }>(
+        db,
+        `insert into work_orders (coordinator_id, client_name, plant_capacity, total_cost,
+                                  site_survey_on, feasibility_date, status)
+         values ($1, 'Audit Cascade Client', '5kW', 300000, '2026-01-05', '2026-01-10', 'pending') returning id`,
+        [USERS.rahul.id],
+      );
+      await db.query("update work_orders set status = 'approved' where id = $1", [wo.id]);
+      const project = await one<{ id: string }>(db, "select id from projects where work_order_id = $1", [wo.id]);
+      await db.query("insert into payments (work_order_id, amount, paid_on) values ($1, 25000, current_date)", [wo.id]);
+      await db.query("insert into collection_followups (work_order_id, outcome, note) values ($1, 'called', 'x')", [wo.id]);
+      await db.query("update coordinator_incentives set amount = 4000 where work_order_id = $1", [wo.id]);
+      // One step worked on; the other seven stay empty placeholders.
+      await db.query(
+        "update project_milestones set notes = 'Roof checked' where project_id = $1 and sort_order = 1",
+        [project.id],
+      );
+      const ticket = await one<{ id: string; ticket_no: string }>(
+        db,
+        "insert into service_tickets (project_id, ticket_type) values ($1, 'adhoc') returning id, ticket_no",
+        [project.id],
+      );
+
+      const { m: mark } = await one<{ m: string }>(db, "select max(id)::text as m from audit_log");
+      await actAs(db, USERS.superadmin);
+      await db.query("delete from work_orders where id = $1", [wo.id]);
+
+      const { rows } = await db.query<LogRow & { id: string }>(
+        `select id::text, table_name, record_id, record_label, sale_id, operation
+           from audit_log where txid = txid_current() and id > $1::bigint order by at, id`,
+        [mark],
+      );
+      expect(new Set(rows.map((r) => `${r.table_name} ${r.operation}`))).toEqual(
+        new Set([
+          "work_orders DELETE",
+          "projects DELETE",
+          "work_order_coordinators DELETE",
+          "coordinator_incentives DELETE",
+          "payments DELETE",
+          "collection_followups DELETE",
+          "project_milestones DELETE",
+          // ON DELETE SET NULL: the ticket loses its project, not its sale.
+          "service_tickets UPDATE",
+        ]),
+      );
+      for (const r of rows) {
+        expect(r.sale_id, `${r.table_name} ${r.operation}`).toBe(wo.id);
+        expect(r.record_label, `${r.table_name} ${r.operation}`).toBeTruthy();
+      }
+      // Only the step that was worked on; the empty placeholders go unlogged, as their insert did.
+      const steps = rows.filter((r) => r.table_name === "project_milestones");
+      expect(steps).toHaveLength(1);
+      expect(steps[0].record_label).toBe("Audit Cascade Client — kseb portal registration");
+      expect(rows.find((r) => r.table_name === "service_tickets")).toMatchObject({
+        record_id: ticket.id,
+        record_label: ticket.ticket_no,
+      });
+
+      // The whole-sale view, read as the Super Admin through the API's role.
+      await db.query("set local role authenticated");
+      const { rows: family } = await db.query<{ id: string }>(
+        "select id::text from audit_search(p_sale => $1, p_limit => 1000)",
+        [wo.id],
+      );
+      const seen = new Set(family.map((r) => r.id));
+      expect(rows.filter((r) => !seen.has(r.id))).toEqual([]);
+    });
+  });
+
+  it("keeps nulls inside a JSON column, and leaves out only the row's empty columns", async () => {
+    await rolledBack(async (db) => {
+      await actAs(db, USERS.admin);
+      const mppt = [{ voltage: 41.2, current: null }, { voltage: null, current: 7.5 }];
+      const strings = [{ string: 1, voc: null }];
+      const ticket = await one<{ id: string }>(
+        db,
+        `insert into service_tickets (project_id, ticket_type, mppt_readings, spv_string_readings)
+         values ($1, 'adhoc', $2::jsonb, $3::jsonb) returning id`,
+        [SEED_PROJECT, JSON.stringify(mppt), JSON.stringify(strings)],
+      );
+      await db.query("delete from service_tickets where id = $1", [ticket.id]);
+      const rows = await logged(db, "service_tickets");
+      expect(rows.map((r) => r.operation)).toEqual(["INSERT", "DELETE"]);
+      for (const r of rows) {
+        expect(r.changed!.mppt_readings).toEqual(mppt);
+        expect(r.changed!.spv_string_readings).toEqual(strings);
+        expect(Object.values(r.changed!).some((v) => v === null)).toBe(false);
+        expect(r.changed).not.toHaveProperty("defects_found");
+      }
+    });
+  });
+
+  it("fingerprints every field the CSV and the report print", async () => {
+    await withDb(async (db) => {
+      const { rows } = await db.query<{ field: string; same: boolean }>(
+        `select f.field,
+                audit_row_hash(a) = audit_row_hash(jsonb_populate_record(a, jsonb_build_object(f.field, f.other))) as same
+           from audit_log a
+           cross join (values ('actor_name', '"Someone else"'::jsonb), ('actor_role', '"admin2"'),
+                              ('record_label', '"Another client"'),
+                              ('sale_id', '"33333333-3333-4333-8333-333333333333"'),
+                              ('ip', '"192.0.2.77"'), ('user_agent', '"Forged/1.0"'),
+                              ('changed', '{"amount": 1}'), ('record_id', '"x"')) f(field, other)
+          where (a.at, a.id) = (select at, id from audit_log order by at desc, id desc limit 1)`,
+      );
+      expect(rows).toHaveLength(8);
+      expect(rows.filter((r) => r.same).map((r) => r.field)).toEqual([]);
+    });
+  });
+
+  /** The first day (UTC) of the month `n` months from now, as YYYY-MM-DD. */
+  async function monthAhead(db: pg.Client, n: number): Promise<string> {
+    return (
+      await one<{ m: string }>(
+        db,
+        "select to_char(date_trunc('month', now() at time zone 'UTC') + make_interval(months => $1), 'YYYY-MM-DD') as m",
+        [n],
+      )
+    ).m;
+  }
+
+  const partitionOf = (month: string) => `audit_partitions.audit_log_y${month.slice(0, 4)}m${month.slice(5, 7)}`;
+
+  it("never creates a month whose rows already sit in the default partition, and says so", async () => {
+    await rolledBack(async (db) => {
+      const m4 = await monthAhead(db, 4);
+      const m5 = await monthAhead(db, 5);
+      // The daily job makes three months ahead: these two do not exist yet.
+      for (const m of [m4, m5]) {
+        expect((await one<{ r: string | null }>(db, "select to_regclass($1)::text as r", [partitionOf(m)])).r).toBeNull();
+      }
+      // An entry for month +5 lands in the default partition.
+      await db.query(
+        `insert into audit_log (at, source, table_name, operation, action)
+         values (($1::date + interval '3 days')::timestamptz, 'sql', 'system', 'EVENT', 'test.default_row')`,
+        [m5],
+      );
+      const { rows } = await db.query<{ r: { created: number; skipped: { month: string; reason: string }[] } }>(
+        "select audit_ensure_partitions(5) as r",
+      );
+      expect(rows[0].r).toEqual({ created: 1, skipped: [{ month: m5.slice(0, 7), reason: "rows_in_default" }] });
+      expect((await one<{ r: string | null }>(db, "select to_regclass($1)::text as r", [partitionOf(m4)])).r).not.toBeNull();
+      expect((await one<{ r: string | null }>(db, "select to_regclass($1)::text as r", [partitionOf(m5)])).r).toBeNull();
+      // The entry is still there, read through audit_log.
+      const { rows: kept } = await db.query("select 1 from audit_log where action = 'test.default_row'");
+      expect(kept).toHaveLength(1);
+      // Running again is quiet about the made month and still refuses the other.
+      const again = await one<{ r: { created: number; skipped: unknown[] } }>(db, "select audit_ensure_partitions(5) as r");
+      expect(again.r).toEqual({ created: 0, skipped: [{ month: m5.slice(0, 7), reason: "rows_in_default" }] });
+    });
+  });
+
+  it("waits at most 2 seconds for the log's lock, skips a busy month and keeps the caller's lock timeout", async () => {
+    await withDb(async (holder) => {
+      await holder.query("begin");
+      try {
+        // Someone is reading or writing the log (an import, say).
+        await holder.query("lock table audit_log in access share mode");
+        await rolledBack(async (db) => {
+          const m4 = (await monthAhead(db, 4)).slice(0, 7);
+          await db.query("set local lock_timeout = '10s'");
+          const t0 = performance.now();
+          const { r } = await one<{ r: { created: number; skipped: { month: string; reason: string }[] } }>(
+            db,
+            "select audit_ensure_partitions(4) as r",
+          );
+          const ms = performance.now() - t0;
+          expect(r).toEqual({ created: 0, skipped: [{ month: m4, reason: "busy" }] });
+          expect(ms).toBeLessThan(6_000);
+          expect((await one<{ t: string }>(db, "select current_setting('lock_timeout') as t")).t).toBe("10s");
+        });
+      } finally {
+        await holder.query("rollback");
+      }
     });
   });
 });

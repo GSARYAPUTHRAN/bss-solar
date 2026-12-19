@@ -53,7 +53,7 @@ const REPORT = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(runAuditUpkeep).mockResolvedValue({ partitionsCreated: 0 });
+  vi.mocked(runAuditUpkeep).mockResolvedValue({ partitionsCreated: 0, partitionsSkipped: [] });
   vi.stubEnv("CRON_SECRET", SECRET);
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -84,7 +84,7 @@ describe("GET /api/cron/daily", () => {
       feasibility: REPORT,
       meter: METER,
       collections: COLLECTIONS,
-      audit: { partitionsCreated: 0 },
+      audit: { partitionsCreated: 0, partitionsSkipped: [] },
     });
     expect(run).toHaveBeenCalledWith(
       expect.objectContaining({ today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }),

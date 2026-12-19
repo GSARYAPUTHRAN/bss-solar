@@ -1617,7 +1617,7 @@ export type Database = {
       };
       audit_ensure_partitions: {
         Args: { p_months_ahead?: number };
-        Returns: number;
+        Returns: Json;
       };
       audit_exempt: {
         Args: { p_reason: string; p_table: string };
