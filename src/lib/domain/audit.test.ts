@@ -17,9 +17,11 @@ import {
   foldHashes,
   formatInstant,
   formatValue,
+  isAllTime,
   isDrillDown,
   parseAuditFilters,
   relativeTime,
+  searchWindow,
   tablesOfArea,
   utcIso,
   windowOf,
@@ -227,6 +229,30 @@ describe("filters", () => {
       "By Anu",
       "Only fields changed by more than one person",
     ]);
+  });
+
+  it("describes the window really searched: a drill-down with no range chosen is all time", () => {
+    const today = "2026-12-22";
+    const sale = parseAuditFilters({ sale: SALE });
+    const record = parseAuditFilters({ table: "payments", record: "p-1" });
+    for (const f of [sale, record]) {
+      expect(f.preset).toBe("7d");
+      expect(isAllTime(f)).toBe(true);
+      expect(searchWindow(f, today)).toEqual({ from: null, to: null });
+      expect(describeFilters(f)[0]).toBe("All time");
+      expect(describeFilters(f).join(" ")).not.toContain("7 days");
+      // Its conflicts view is bounded to 30 days (auditRepository.conflicts).
+      expect(describeFilters({ ...f, conflicts: true })[0]).toBe("30 days");
+    }
+    // A range chosen on a drill-down is honoured, and said.
+    const month = parseAuditFilters({ sale: SALE, range: "30d" });
+    expect(isAllTime(month)).toBe(false);
+    expect(searchWindow(month, today)).toEqual(windowOf(month, today));
+    expect(describeFilters(month)[0]).toBe("30 days");
+    // Without a drill-down the default really is the last 7 days.
+    const plain = parseAuditFilters({});
+    expect(searchWindow(plain, today)).toEqual(windowOf(plain, today));
+    expect(describeFilters(plain)[0]).toBe("7 days");
   });
 });
 

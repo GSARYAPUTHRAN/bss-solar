@@ -556,6 +556,19 @@ export function isDrillDown(f: AuditFilters): boolean {
   return f.record !== null || f.sale !== null;
 }
 
+/**
+ * Following one record or sale with the default range (no range chosen)
+ * searches all time: the listing, the CSV and the report then have no window.
+ */
+export function isAllTime(f: AuditFilters): boolean {
+  return isDrillDown(f) && f.preset === "7d";
+}
+
+/** The window the listing, the CSV and the report really search. */
+export function searchWindow(f: AuditFilters, todayIst: string): { from: string | null; to: string | null } {
+  return isAllTime(f) ? { from: null, to: null } : windowOf(f, todayIst);
+}
+
 /** Filters as URL parameters (the cursor excluded unless asked). */
 export function auditQuery(f: Partial<AuditFilters>, withCursor = false): string {
   const p = new URLSearchParams();
@@ -594,10 +607,15 @@ export function tablesOfArea(area: string | null): string[] | null {
   return found ? [...found.tables] : null;
 }
 
-/** A readable line of the active filters, for the file name and the report header. */
+/**
+ * A readable line of the active filters, for the page, the report header and
+ * the export's audit event. The window is the one really searched: a
+ * drill-down with no range chosen is all time (its conflicts view, 30 days).
+ */
 export function describeFilters(f: AuditFilters, names?: NameLookup): string[] {
   const out: string[] = [];
   if (f.preset === "custom") out.push(`From ${f.from ?? "the start"} to ${f.to ?? "today"} (IST)`);
+  else if (isAllTime(f)) out.push(f.conflicts ? "30 days" : "All time");
   else out.push(PRESETS.find((p) => p.value === f.preset)?.label ?? f.preset);
   if (f.actor) out.push(`By ${nameOf(names, f.actor) ?? f.actor}`);
   if (f.system) out.push("No signed-in person");
