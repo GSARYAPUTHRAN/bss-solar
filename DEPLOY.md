@@ -609,20 +609,29 @@ requirement:
 
 ### Automatic production migrations
 
-Vercel builds the Next.js app but does **not** run database migrations. The CI
-workflow includes a `migrate-production` job that runs **only after the whole
-pipeline passes on `master`** and applies pending migrations to the production
-Supabase project with `supabase db push`. The migrations are additive
-(columns/views/functions/triggers/grants), so the schema is made ready while the
-currently-deployed code keeps working; you then merge `master → production` to
-ship the code that uses it.
+Vercel builds the Next.js app but does **not** run database migrations, and it
+does **not** deploy `production` on its own (`vercel.json`:
+`git.deploymentEnabled.production = false`). Merging `master → production` runs
+`.github/workflows/deploy-production.yml`, which:
+
+1. applies pending migrations to the production Supabase project (`supabase db push`);
+2. only if that succeeded, calls the Vercel deploy hook, so the code goes live
+   after the database it needs (about 2 minutes later).
+
+Merging into `master` changes nothing live: it runs the tests only. Releases
+never run in parallel (the workflow queues them), and a failed migration means
+no deploy. Keep every migration backward compatible anyway (additive, or failing
+closed), because the code that is live while it runs is the previous build.
 
 > Where a migration also *tightens* a policy — as the SuperAdmin release does for
-> `DELETE` — the old code fails closed in the gap rather than misbehaving. See
-> [Behaviour changes to be aware of](#behaviour-changes-to-be-aware-of) and
-> keep the gap short by merging to `production` as soon as CI is green.
+> `DELETE` — the old code fails closed in the short gap rather than misbehaving.
 
-Enable it once by adding three **repo secrets**
+Branch protection (master and production): changes only through a pull
+request with the code owner's approval (`.github/CODEOWNERS`), the three CI
+checks must pass, no force-push or deletion. The repo admin can merge their own
+pull requests (GitHub shows "merge without waiting for requirements").
+
+Enable it once by adding four **repo secrets**
 (Settings → Secrets and variables → Actions):
 
 | Secret | Where to get it |
@@ -630,12 +639,12 @@ Enable it once by adding three **repo secrets**
 | `SUPABASE_ACCESS_TOKEN` | Supabase → Account → Access Tokens |
 | `SUPABASE_DB_PASSWORD` | The database password you set when creating the project |
 | `SUPABASE_PROJECT_REF` | Supabase project ref (e.g. from the project URL) |
+| `VERCEL_DEPLOY_HOOK_PRODUCTION` | Vercel → Settings → Git → Deploy Hooks, a hook for branch `production` |
 
 Recommended release flow once secrets are set:
 
-1. Merge work into `master` → CI runs; on green, `migrate-production` applies
-   migrations to the prod DB automatically.
-2. Merge `master → production` → Vercel builds and deploys the code.
+1. Merge work into `master` → CI runs the tests. Nothing live changes.
+2. Merge `master → production` → the database is migrated, then Vercel deploys the code.
 
 > Keep every migration **backward compatible** (additive, or safe against the
 > currently-deployed code), since the schema is applied before the new code.
