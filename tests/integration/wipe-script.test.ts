@@ -42,7 +42,8 @@ const BUSINESS_TABLES = [
   // Snapshots of deleted business rows; last, after every delete that could log.
   "deleted_records",
 ] as const;
-const KEPT_TABLES = ["profiles", "push_subscriptions"] as const;
+// The audit log is kept too: a wipe only adds the one event that records it.
+const KEPT_TABLES = ["profiles", "push_subscriptions", "audit_log", "audit_registry"] as const;
 
 // localDbUrl() refuses any non-local host: destructive SQL, even rolled back,
 // never runs against a hosted database.
@@ -257,7 +258,18 @@ describe("wipe-business-data.sql", () => {
         ...Object.fromEntries(BUSINESS_TABLES.map((t) => [t, "0"])),
         profiles: String(before.profiles),
         push_subscriptions: String(before.push_subscriptions),
+        audit_log: String(before.audit_log + 1),
+        audit_registry: String(before.audit_registry),
       });
+
+      // The audit log kept everything it had, muted the per-row noise of the
+      // wipe, and gained one event that says what went.
+      const { rows: events } = await client.query<{ action: string; source: string; changed: { deleted: Record<string, number> } }>(
+        `select action, source, changed from public.audit_log
+          where action = 'data.wiped' order by at desc, id desc limit 1`,
+      );
+      expect(events[0]).toMatchObject({ action: "data.wiped", source: "sql" });
+      expect(events[0].changed.deleted.work_orders).toBe(before.work_orders);
       const accounts = summary.filter((r) => r.kind === "account");
       expect(accounts.reduce((sum, r) => sum + Number(r.detail), 0)).toBe(
         before["auth.users"],

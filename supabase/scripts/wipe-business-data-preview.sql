@@ -16,7 +16,7 @@ with params as (
       'service_tickets', 'service_plants', 'project_milestones', 'projects',
       'work_orders', 'deleted_records'
     ]::text[] as business_tables,
-    array['profiles', 'push_subscriptions']::text[] as kept_tables
+    array['profiles', 'push_subscriptions', 'audit_log', 'audit_registry']::text[] as kept_tables
 ),
 -- Every table of the public schema, with its row count (any table added later
 -- shows up here by itself).

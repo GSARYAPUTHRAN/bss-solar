@@ -20,7 +20,9 @@ declare
   -- Wiped completely, children before parents so each count is exact (the
   -- foreign keys would cascade anyway). The deletion log (snapshots of business
   -- rows) goes last; the reset runs without a signed-in user, so its own
-  -- deletes are not logged.
+  -- deletes are not logged. The audit log is KEPT: its per-row entries are
+  -- muted for this transaction and one 'data.reset' event records what went
+  -- (and which accounts).
   business_tables constant text[] := array[
     'notification_dedupe', 'notifications', 'coordinator_incentive_payments',
     'coordinator_incentives', 'work_order_coordinators', 'payments', 'collection_followups',
@@ -34,6 +36,8 @@ declare
   tbl text;
   still_has_rows boolean;
   n bigint;
+  deleted jsonb := '{}';
+  removed jsonb;
 begin
   -- -------------------------------------------------------------------------
   -- 1. Validate. Every check runs before anything is touched, and any failure
@@ -96,11 +100,20 @@ begin
     in exclusive mode;
 
   -- -------------------------------------------------------------------------
-  -- 3. Delete.
+  -- 3. Delete (the audit log's row triggers muted; see the event below).
   -- -------------------------------------------------------------------------
+  select coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'name', p.full_name,
+                                               'role', p.role) order by p.full_name), '[]')
+    into removed
+  from auth.users u
+  left join public.profiles p on p.id = u.id
+  where u.id <> all (keep_ids);
+  perform set_config('bss.audit_mute', 'on', true);
+
   foreach tbl in array business_tables loop
     execute format('delete from public.%I', tbl);
     get diagnostics n = row_count;
+    deleted := deleted || jsonb_build_object(tbl, n);
     raise notice '%: % deleted', tbl, n;
   end loop;
 
@@ -129,7 +142,7 @@ begin
     from pg_class c
     where c.relnamespace = 'public'::regnamespace
       and c.relkind in ('r', 'p')
-      and c.relname not in ('profiles', 'push_subscriptions')
+      and c.relname not in ('profiles', 'push_subscriptions', 'audit_log', 'audit_registry')
   loop
     execute format('select exists (select 1 from public.%I)', tbl) into still_has_rows;
     if still_has_rows then
@@ -137,6 +150,13 @@ begin
         using hint = 'Add it to business_tables in this script (or exclude it on purpose). Everything was rolled back.';
     end if;
   end loop;
+
+  -- The reset itself, in the audit log (kept).
+  perform set_config('bss.audit_mute', 'off', true);
+  perform public.log_audit_event(null, 'data.reset', 'system', null, null,
+    jsonb_build_object('deleted', deleted, 'accounts_removed', removed,
+                       'accounts_kept', cardinality(keep_ids),
+                       'database_user', session_user::text), 'sql');
 
   raise notice 'Reset complete: % account(s) kept.', cardinality(keep_ids);
 end
