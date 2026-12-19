@@ -4,7 +4,9 @@ on:
   pull_request:
     branches: [master, production]
   push:
-    branches: [master, production]
+    # production is released by deploy-production.yml (migrate, then deploy);
+    # its code was already tested on master.
+    branches: [master]
 
 concurrency:
   group: ci-${{ github.ref }}
