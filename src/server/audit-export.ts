@@ -28,7 +28,7 @@ export interface CsvExportDone {
 }
 
 /**
- * The CSV of a filter set as a stream pulled one chunk of 1000 entries at a
+ * The CSV of a filter set as a stream pulled one chunk (999 entries) at a
  * time, so the table is never held in memory. After the last data row come
  * two summary lines: how many entries, whether the file was cut at the
  * limit, and the SHA-256 over the entries' fingerprints (the same figure the

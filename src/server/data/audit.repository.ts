@@ -3,6 +3,7 @@ import {
   EXPORT_LIMIT,
   PAGE_SIZE,
   isDrillDown,
+  searchWindow,
   tablesOfArea,
   windowOf,
   type AuditEntry,
@@ -72,10 +73,18 @@ export interface AuditPage {
   next: { at: string; id: number } | null;
 }
 
+/**
+ * Rows per `audit_search` call of a download: one more is asked for to see
+ * whether the listing goes on, and the function (like PostgREST's max_rows)
+ * returns at most 1000.
+ */
+export const EXPORT_CHUNK = 999;
+
 /** The `audit_search` arguments for a filter set. */
 function searchArgs(f: AuditFilters, todayIst: string) {
-  // Following one record or sale looks at all time unless a range was chosen.
-  const win = isDrillDown(f) && f.preset === "7d" ? { from: null, to: null } : windowOf(f, todayIst);
+  // Following one record or sale looks at all time unless a range was chosen
+  // (searchWindow; describeFilters says the same).
+  const win = searchWindow(f, todayIst);
   return {
     p_from: win.from ?? undefined,
     p_to: win.to ?? undefined,
@@ -115,10 +124,14 @@ export const auditRepository = {
 
   /**
    * Up to `limit` rows of a filter set for a download, newest first, as an
-   * async sequence of chunks of at most 1000 (PostgREST's cap) — the reader
-   * pulls the next only when it wants it, so nothing larger than a chunk is
-   * held. The sequence's return value says how many rows were read and
-   * whether more existed past the limit.
+   * async sequence of chunks of at most EXPORT_CHUNK — the reader pulls the
+   * next only when it wants it, so nothing larger than a chunk is held. The
+   * sequence's return value says how many rows were read and whether more
+   * existed past the limit.
+   *
+   * Each call asks for one row more than it keeps, to learn whether there is
+   * more; audit_search (and PostgREST's max_rows) return at most 1000, so a
+   * chunk is 999 — asking for 1001 would silently get 1000 and look like the end.
    */
   async *chunks(
     f: AuditFilters,
@@ -126,11 +139,12 @@ export const auditRepository = {
     limit = EXPORT_LIMIT,
   ): AsyncGenerator<AuditEntry[], { count: number; truncated: boolean }> {
     const db = await createClient();
+    const cap = Math.max(1, Math.floor(limit));
     let cursor: { at: string; id: number } | null =
       f.beforeAt && f.beforeId ? { at: f.beforeAt, id: f.beforeId } : null;
     let count = 0;
-    while (count < limit) {
-      const want = Math.min(1000, limit - count);
+    for (;;) {
+      const want = Math.min(EXPORT_CHUNK, cap - count);
       const { data, error } = await db.rpc("audit_search", {
         ...searchArgs(f, todayIst),
         p_before_at: cursor?.at,
@@ -144,10 +158,12 @@ export const auditRepository = {
       count += rows.length;
       if (rows.length > 0) yield rows;
       const last = rows.at(-1);
+      // Fewer than asked for: that was the end.
       if (all.length <= want || !last) return { count, truncated: false };
+      // More exist, but the file is full.
+      if (count >= cap) return { count, truncated: true };
       cursor = { at: last.at, id: last.id };
     }
-    return { count, truncated: true };
   },
 
   /**
