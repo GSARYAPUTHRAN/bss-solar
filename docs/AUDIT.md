@@ -21,7 +21,7 @@ Every **insert, update and delete** on these tables:
 | `work_orders` | Sale | client, plan, money terms, status, KSEB details |
 | `work_order_coordinators` | Sale coordinator | who is on a sale, in which order |
 | `projects` | Project | stage, completion, cancellation, equipment, documents |
-| `project_milestones` | Step | the empty steps created with a project are not logged on their own; their first change is |
+| `project_milestones` | Step | the empty steps created with a project are not logged on their own; their first change is (and one removed still empty, with its project, is not logged either) |
 | `payments` | Payment | every ledger entry: payments, refunds, write-offs, KSEB fees |
 | `coordinator_incentives` | Incentive | the empty placeholder opened with each coordinator is not logged; setting the amount is |
 | `coordinator_incentive_payments` | Incentive payment | instalments |
@@ -102,7 +102,9 @@ Also recorded, as **events** (`operation = 'EVENT'`):
 
 ## Using the page
 
-- **Date range:** Today / 7 days / 30 days / Custom (IST calendar days).
+- **Date range:** Today / 7 days / 30 days / Custom (IST calendar days). Following one
+  record or one sale with no range chosen searches **all time** (the scope line, the CSV's
+  log entry and the report then say *All time*).
 - **Person:** everything one account did in the window, with a summary by area; or
   *No signed-in person* for the server, jobs and direct SQL.
 - **Area** (Sale, Project, Step, Payment, Incentive, Ticket, Plant, Follow-up, Team
@@ -124,13 +126,18 @@ Also recorded, as **events** (`operation = 'EVENT'`):
 - **Evidence report:** a printable page (Print → Save as PDF) for the current filters —
   best for one record, one sale, or one person in a window: when and by whom it was made,
   the scope, the count, up to 500 entries oldest first, the SHA-256, and a disclaimer.
+  Like the CSV it is requested with a form, not a link, so the search text (a client's
+  name or phone) never sits in a URL, the browser history or a server log.
 
 Every download and report is itself logged.
 
 ### Checking a fingerprint
 
-Each entry has a fingerprint, `audit_row_hash(row)` (SHA-256 of its id, UTC time,
-actor id, source, table, record id, operation, action, changed JSON and txid). A CSV's or
+Each entry has a fingerprint, `audit_row_hash(row)`: the SHA-256 of its id, UTC time,
+actor id, source, table, record id, operation, action, changed JSON, txid, actor name,
+actor role, record label, sale id, IP address and browser, joined with `|` (an empty
+field as an empty string) — every field the CSV and the report print, so nothing shown
+is outside the fingerprint. A CSV's or
 report's SHA-256 is the SHA-256 of those fingerprints, newest first, joined with
 newlines. To recompute one record's from the SQL Editor:
 
@@ -194,6 +201,17 @@ from pg_inherits where inhparent = 'audit_log'::regclass;`) every few months.
 `audit_partitions.audit_log_yYYYYmMM` tables, kept out of the API. The daily job
 (`/api/cron/daily`) creates them three months ahead (`audit_ensure_partitions()`); if it
 ever stops, rows land in `audit_partitions.audit_log_default` and nothing is lost.
+
+Creating a partition locks the whole log for a moment, so the job waits at most 2 seconds
+for that lock: if the log is busy (a long import), the month is skipped and tried again
+the next day — the job reports it (`partitionsSkipped`, reason `busy`, also in its
+`cron.daily` log entry). A month that already has rows in the default partition is
+never created by the job (the create would fail on those rows); it is reported with
+reason `rows_in_default`, and its rows stay readable through `audit_log`. To give such a
+month its own partition, the owner moves the rows by hand in the SQL Editor, in one
+transaction (detach the default partition, create the month's partition, copy that
+month's rows into it, remove them from the detached default, attach it again) — a
+deliberate schema operation, never something the app or the job does.
 
 **Retention.** Keep **24 months** in the database. **Nothing is ever deleted
 automatically.** To remove an old month (only months older than 24 months are accepted):
