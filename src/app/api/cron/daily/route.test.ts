@@ -16,11 +16,16 @@ vi.mock("@/server/cron/collections", () => ({
   loadCollectionWatches: vi.fn(),
 }));
 
+vi.mock("@/server/cron/audit", () => ({
+  runAuditUpkeep: vi.fn(),
+}));
+
 import { NextRequest } from "next/server";
 import { GET } from "./route";
 import { runFeasibilityAlerts } from "@/server/cron/feasibility";
 import { runMeterReminders } from "@/server/cron/meter";
 import { runCollectionAlerts } from "@/server/cron/collections";
+import { runAuditUpkeep } from "@/server/cron/audit";
 
 const run = vi.mocked(runFeasibilityAlerts);
 const runMeter = vi.mocked(runMeterReminders);
@@ -48,6 +53,7 @@ const REPORT = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(runAuditUpkeep).mockResolvedValue({ partitionsCreated: 0 });
   vi.stubEnv("CRON_SECRET", SECRET);
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -78,6 +84,7 @@ describe("GET /api/cron/daily", () => {
       feasibility: REPORT,
       meter: METER,
       collections: COLLECTIONS,
+      audit: { partitionsCreated: 0 },
     });
     expect(run).toHaveBeenCalledWith(
       expect.objectContaining({ today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }),

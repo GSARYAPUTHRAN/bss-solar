@@ -22,6 +22,7 @@ import {
   type ImportOutcome,
   type ImportState,
 } from "@/lib/domain/import-results";
+import { logAuditEvent } from "@/server/audit-events";
 import { importsRepository, type RpcFailure } from "@/server/data/imports.repository";
 
 /**
@@ -193,6 +194,14 @@ export async function importProjects(
     choice === "skip"
       ? valid.filter((r) => !duplicates.has(r.row_no) && !repeats.has(r.row_no))
       : valid;
+  // For the audit log: the import's start, so a run that dies half-way (a
+  // timeout) still shows who started it and how many rows it carried.
+  await logAuditEvent({
+    actorId: me.id,
+    action: "import.started",
+    detail: { rows_in_file: plan.data.rows.length, rows_sent: toSend.length, skip_existing: skipExisting, duplicates: choice },
+  });
+
   // Every row carries its resolved coordinator_ids; the RPC's default only
   // serves the legacy coordinator_email shape, so with none chosen it is the
   // admin running the import.
@@ -213,6 +222,14 @@ export async function importProjects(
     skipExisting,
     ...(choice && duplicates.size > 0 ? { duplicates: { matches: duplicates, choice } } : {}),
     ...(stopped ? stoppedMessages(stopped, outcomes.size > 0) : {}),
+  });
+
+  // The rows themselves are in the audit log (the database records every
+  // insert); this is the one line that says the import ran, by whom, with what totals.
+  await logAuditEvent({
+    actorId: me.id,
+    action: "import.finished",
+    detail: { counts: state.counts, rows_sent: toSend.length, skip_existing: skipExisting },
   });
 
   if (state.counts.imported > 0) {
