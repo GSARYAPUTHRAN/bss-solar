@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { homeForRole } from "@/config/navigation";
@@ -8,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { clearRateLimit, rateLimit } from "@/lib/rate-limit";
 import { LOGIN_RATE_LIMIT } from "@/lib/constants";
 import type { UserRole } from "@/lib/types";
+import { currentClient, logAuditEvent } from "@/server/audit-events";
 
 export async function login(formData: FormData) {
   const supabase = await createClient();
@@ -63,6 +65,12 @@ export async function login(formData: FormData) {
       await supabase.auth.signOut({ scope: "local" });
       redirect(`/login?error=${encodeURIComponent(NO_PROFILE)}`);
     }
+  }
+
+  // For the audit log, after the response so a sign-in is never slower for it.
+  if (userId) {
+    const client = await currentClient();
+    after(() => logAuditEvent({ actorId: userId, action: "auth.login", client }));
   }
 
   revalidatePath("/", "layout");
