@@ -38,6 +38,7 @@ export function skeletonFor(pathname: string): { shape: SkeletonShape; size: Pag
   if (path === "/reports" || path.startsWith("/reports/")) return { shape: "report", size: "full" };
   if (path === "/notifications") return { shape: "list", size: "narrow" };
   if (path === "/onboarding") return { shape: "form", size: "wide" };
+  if (path === "/audit") return { shape: "list", size: "wide" };
   if (path === "/switch") return { shape: "form", size: "tight" };
   if (/^\/work-orders\/(new|[^/]+\/edit)$/.test(path)) return { shape: "form", size: "narrow" };
   if (/^\/tickets\/[^/]+\/edit$/.test(path)) return { shape: "form", size: "wide" };

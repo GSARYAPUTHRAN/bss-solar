@@ -17,6 +17,7 @@ vi.mock("@/lib/auth", () => ({
 const adminClient = vi.hoisted(() => ({
   auth: { admin: { deleteUser: vi.fn(), createUser: vi.fn(), updateUserById: vi.fn() } },
   from: vi.fn(),
+  rpc: vi.fn(),
 }));
 const createAdminClient = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient }));
@@ -71,11 +72,11 @@ beforeEach(() => {
   adminClient.auth.admin.updateUserById.mockResolvedValue({ error: null });
   adminClient.auth.admin.createUser.mockResolvedValue({ data: { user: { id: "new-1" } }, error: null });
   createAdminClient.mockReturnValue(adminClient);
-  adminClient.from.mockReturnValue({
-    update: (patch: unknown) => ({
-      eq: (column: string, value: string) => profileWrite(patch, column, value),
-    }),
-  });
+  // Profile edits go through team_update_profile (so the audit log names the
+  // admin); the audit events are best-effort calls to log_audit_event.
+  adminClient.rpc.mockImplementation(async (name: string, args: { p_patch?: unknown; p_id?: string }) =>
+    name === "team_update_profile" ? profileWrite(args.p_patch, "id", args.p_id) : { error: null },
+  );
   profileWrite.mockResolvedValue({ error: null });
   profiles.accounts.mockResolvedValue({ accounts: DIRECTORY, error: null });
 });

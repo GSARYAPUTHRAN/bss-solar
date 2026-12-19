@@ -2,6 +2,7 @@
 
 import {
   BarChart3,
+  ScrollText,
   LayoutDashboard,
   ClipboardList,
   KanbanSquare,
@@ -24,4 +25,5 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   plants: SunMedium,
   team: Users,
   onboarding: UploadCloud,
+  audit: ScrollText,
 };

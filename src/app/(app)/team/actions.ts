@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { assertLiveSession, requireAdmin, requireDeleter } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { logAuditEvent } from "@/server/audit-events";
 import { profilesRepository } from "@/server/data";
 import { str, text } from "@/server/form";
 import { fail, ok, type ActionResult } from "@/lib/result";
@@ -23,6 +24,7 @@ import {
   type TeamAuthPatch,
   type TeamProfilePatch,
 } from "@/lib/domain/team";
+import type { Json } from "@/lib/supabase/database.types";
 import type { UserRole } from "@/lib/types";
 
 /*
@@ -86,6 +88,18 @@ export async function createTeamMember(formData: FormData) {
       `/team/new?error=${encodeURIComponent(error?.message ?? "Could not create user")}`,
     );
   }
+
+  // The account itself is made by the sign-in service, outside the row
+  // triggers' sight: say who made it (the profile row it creates is logged by
+  // the database as it is written).
+  await logAuditEvent({
+    actorId: me.id,
+    action: "team.member_created",
+    table: "profiles",
+    recordId: data.user.id,
+    label: fullName,
+    detail: { roles: roles.data },
+  });
 
   const updates: { phone?: string | null; roles?: UserRole[] } = {};
   if (phone) updates.phone = phone;
@@ -233,8 +247,13 @@ export async function updateTeamMember(
     return fail(e instanceof Error ? e.message : "Admin client unavailable");
   }
 
+  // Through team_update_profile so the audit log names the admin: a plain
+  // service-role update has no signed-in user for the database to record.
+  const writeProfile = (patch: TeamProfilePatch) =>
+    admin.rpc("team_update_profile", { p_actor: me.id, p_id: target.id, p_patch: patch as Json });
+
   if (profile) {
-    const { error } = await admin.from("profiles").update(profile).eq("id", target.id);
+    const { error } = await writeProfile(profile);
     if (error) return fail(`Could not save the changes: ${error.message}`);
   }
 
@@ -247,13 +266,32 @@ export async function updateTeamMember(
       const before: TeamProfilePatch = {};
       if (profile.full_name !== undefined) before.full_name = target.full_name;
       if (profile.phone !== undefined) before.phone = target.phone;
-      const { error } = await admin.from("profiles").update(before).eq("id", target.id);
+      const { error } = await writeProfile(before);
       return fail(
         error
           ? `${refused} The new name or phone could not be undone — check ${target.full_name}'s details.`
           : `${refused} Nothing was saved.`,
       );
     }
+  }
+
+  // Sign-in details live in Auth, not in a table the log watches: record that
+  // they changed and which (never the values).
+  if (auth) {
+    await logAuditEvent({
+      actorId: me.id,
+      action: "team.credentials_changed",
+      table: "profiles",
+      recordId: target.id,
+      label: target.full_name,
+      detail: {
+        fields: [
+          auth.email !== undefined && "email",
+          auth.password !== undefined && "password",
+          auth.fullName !== undefined && "name",
+        ].filter(Boolean),
+      },
+    });
   }
 
   revalidateMemberNames();
@@ -461,6 +499,17 @@ export async function deleteTeamMember(formData: FormData) {
     }
     // Gone: the delete went through after all, so the log row stays.
   }
+
+  // The cascade that removed the profile ran as the service role, so the
+  // database logged it without a person: this names who did it.
+  await logAuditEvent({
+    actorId: me.id,
+    action: "team.member_deleted",
+    table: "profiles",
+    recordId: target.id,
+    label: target.full_name,
+    detail: { roles: target.roles },
+  });
 
   revalidatePath("/team");
   revalidatePath("/work-orders/duplicates");

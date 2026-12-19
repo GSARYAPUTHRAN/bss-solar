@@ -11,6 +11,15 @@ vi.mock("next/headers", () => ({
   headers: vi.fn(async () => new Headers({ "x-forwarded-for": "203.0.113.7" })),
 }));
 
+// The sign-in is recorded in the audit log after the response.
+const after = vi.hoisted(() => vi.fn());
+vi.mock("next/server", () => ({ after }));
+const logAuditEvent = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/server/audit-events", () => ({
+  logAuditEvent,
+  currentClient: vi.fn(async () => ({ ip: "203.0.113.7", userAgent: "UA" })),
+}));
+
 const signInWithPassword = vi.fn();
 const getUser = vi.fn();
 const signOut = vi.fn();
@@ -49,6 +58,8 @@ const SIGNED_IN = { data: { user: { id: "user-1" }, session: { access_token: "t"
 
 beforeEach(() => {
   __resetRateLimiter();
+  after.mockReset();
+  logAuditEvent.mockClear();
   signInWithPassword.mockReset();
   getUser.mockReset();
   signOut.mockReset().mockResolvedValue({ error: null });
@@ -106,6 +117,26 @@ describe("signing in", () => {
     await expect(login(credentials("right"))).rejects.toThrow(/^REDIRECT:\/tickets$/);
     expect(profileRead).toHaveBeenCalledWith("profiles", "user-1");
     expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it("records the sign-in in the audit log after the response, never before", async () => {
+    signInWithPassword.mockResolvedValue(SIGNED_IN);
+    profileRead.mockResolvedValue({ data: { role: "admin" }, error: null });
+    await expect(login(credentials("right"))).rejects.toThrow(/^REDIRECT:\/$/);
+    expect(logAuditEvent).not.toHaveBeenCalled();
+    expect(after).toHaveBeenCalledOnce();
+    await after.mock.calls[0][0]();
+    expect(logAuditEvent).toHaveBeenCalledWith({
+      actorId: "user-1",
+      action: "auth.login",
+      client: { ip: "203.0.113.7", userAgent: "UA" },
+    });
+  });
+
+  it("records no sign-in when the password was wrong", async () => {
+    signInWithPassword.mockResolvedValue({ data: { user: null }, error: { message: "Invalid login credentials" } });
+    await expect(login(credentials())).rejects.toThrow(/^REDIRECT:\/login/);
+    expect(after).not.toHaveBeenCalled();
   });
 
   it("signs an account without a staff profile straight back out and says why (no bounce back to sign-in)", async () => {
