@@ -9,7 +9,8 @@ describe("navForRole", () => {
   it("gives admins every module but the supervisor's own ways into the services report and the plants", () => {
     expect(hrefsFor("admin")).toEqual(
       MODULES.filter(
-        (m) => m.href !== "/reports/services" && m.href !== "/projects/service-plants",
+        (m) =>
+          m.href !== "/reports/services" && m.href !== "/projects/service-plants" && m.href !== "/audit",
       ).map((m) => m.href),
     );
     expect(hrefsFor("admin")).toEqual([
@@ -70,9 +71,16 @@ describe("navForRole", () => {
     expect(navForRole("service_engineer").map((m) => m.label)).toEqual(["Service Tickets"]);
   });
 
-  it("gives the SuperAdmin everything an admin gets", () => {
+  it("gives the SuperAdmin everything an admin gets, and the audit log", () => {
     // The registry lists only the minimum role, so this pins the inheritance.
-    expect(hrefsFor("superadmin")).toEqual(hrefsFor("admin"));
+    expect(hrefsFor("superadmin").filter((h) => h !== "/audit")).toEqual(hrefsFor("admin"));
+    expect(hrefsFor("superadmin")).toContain("/audit");
+  });
+
+  it("shows the audit log to the SuperAdmin alone", () => {
+    for (const role of ALL_ROLES) {
+      expect(hrefsFor(role).includes("/audit"), role).toBe(role === "superadmin");
+    }
   });
 
   it("does not leak office modules to field roles", () => {
@@ -88,11 +96,12 @@ describe("navForRole", () => {
     expect(hrefsFor("supervisor")).not.toContain("/projects");
   });
 
-  it("lists only real roles, and never the SuperAdmin by name (it inherits)", () => {
+  it("lists only real roles, and the SuperAdmin by name only for its own audit log (it inherits the rest)", () => {
     for (const entry of MODULES) {
       expect(entry.roles.length).toBeGreaterThan(0);
       for (const role of entry.roles) expect(ALL_ROLES).toContain(role);
-      expect(entry.roles).not.toContain("superadmin");
+      if (entry.href === "/audit") expect(entry.roles).toEqual(["superadmin"]);
+      else expect(entry.roles).not.toContain("superadmin");
     }
   });
 

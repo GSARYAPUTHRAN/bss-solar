@@ -16,7 +16,8 @@ export type NavIcon =
   | "tickets"
   | "plants"
   | "team"
-  | "onboarding";
+  | "onboarding"
+  | "audit";
 
 export interface ModuleNav {
   href: string;
@@ -95,6 +96,16 @@ export const MODULES: ModuleNav[] = [
     label: "Team",
     icon: "team",
     roles: ["admin"],
+  },
+  {
+    // Who changed what, and when. The Super Admin only (requireSuperAdmin on the
+    // page, the export and the report; RLS on audit_log). Admins do not even
+    // see the entry: navForRole gives the Super Admin the admin entries plus
+    // this one.
+    href: "/audit",
+    label: "Audit log",
+    icon: "audit",
+    roles: ["superadmin"],
   },
   {
     href: "/onboarding",
