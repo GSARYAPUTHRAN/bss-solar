@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireSuperAdmin } from "@/lib/auth";
-import { REPORT_LIMIT, describeFilters, parseAuditFilters } from "@/lib/domain/audit";
+import { REPORT_LIMIT, describeFilters } from "@/lib/domain/audit";
 import { renderEvidenceReport } from "@/lib/domain/audit-report";
 import { todayISO } from "@/lib/format";
 import { listingHash } from "@/server/audit-export";
+import { postedAuditFilters, sameSite } from "@/server/audit-request";
 import { currentClient, logAuditEvent } from "@/server/audit-events";
 import { auditRepository } from "@/server/data/audit.repository";
 
@@ -12,7 +13,10 @@ import { auditRepository } from "@/server/data/audit.repository";
  * window — Super Admin only. A self-contained HTML page (no app chrome) to
  * print or save as PDF, with the date it was made, who made it, the scope, the
  * count and the SHA-256 of its entries. Opening it is recorded in the audit
- * log. The URL carries only the filters: ids, a table name and dates.
+ * log. Opened by a form the audit page POSTs (to a new tab), like the CSV: the
+ * filters — the free-text search among them, which may hold a client's name
+ * or phone — travel in the body, never in a URL that browser history or a log
+ * would keep.
  */
 export const dynamic = "force-dynamic";
 
@@ -25,14 +29,16 @@ const HEADERS = {
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'",
 };
 
-export async function GET(request: NextRequest) {
+export async function POST(request: NextRequest) {
   // Anyone else is sent away exactly as from the page (sign-in, or their home).
   const me = await requireSuperAdmin();
-  const params = Object.fromEntries(request.nextUrl.searchParams.entries());
-  delete params.before_at;
-  delete params.before_id;
-  delete params.view;
-  const filters = parseAuditFilters(params);
+  if (!sameSite(request)) {
+    return NextResponse.json(
+      { error: "Cross-site request refused." },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  const filters = await postedAuditFilters(request);
   const today = todayISO();
 
   const [page, people] = await Promise.all([

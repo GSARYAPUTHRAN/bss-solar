@@ -32,7 +32,7 @@ export interface EvidenceReport {
 }
 
 const DISCLAIMER =
-  "This report lists the changes the BSS Solar Operations Console's database recorded automatically at the time each change was saved. It shows which signed-in account made a change, when, and the values before and after. It does not show who was physically using the account. The log cannot be edited or deleted through the application; the fingerprint above lets anyone check that the entries listed here match the log. Nothing from before audit logging was switched on (the log's \"Audit logging started\" entry) is recorded. Addresses and browsers are as reported by the device and are supporting detail only.";
+  "This report lists the changes the BSS Solar Operations Console's database recorded automatically at the time each change was saved. It shows which signed-in account made a change, when, and the values before and after. It does not show who was physically using the account. The log cannot be edited or deleted through the application; the fingerprint above lets anyone check that the entries listed here match the log — every field printed for an entry (who, their role, the record, the sale, the change, the address and the browser) is covered by it. Nothing from before audit logging was switched on (the log's \"Audit logging started\" entry) is recorded. Addresses and browsers are as reported by the device and are supporting detail only.";
 
 const STYLE = `
 body{font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:0;padding:24px;max-width:900px}
@@ -89,6 +89,6 @@ export function renderEvidenceReport(r: EvidenceReport): string {
 ${r.truncated ? `<p class="note">More entries matched than this report holds. Narrow the date range or pick one record to see them all.</p>` : ""}
 ${r.entries.length === 0 ? "<p>No entries match.</p>" : rows}
 <div class="foot"><p>${escapeHtml(DISCLAIMER)}</p>
-<p>The SHA-256 is computed over the fingerprints of the entries, newest first (docs/AUDIT.md explains how to recompute it from the database).</p></div>
+<p>The SHA-256 is computed over the fingerprints of the entries, newest first; each entry's fingerprint covers every field printed for it (docs/AUDIT.md explains how to recompute it from the database).</p></div>
 </body></html>`;
 }

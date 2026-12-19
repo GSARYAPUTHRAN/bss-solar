@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireSuperAdmin } from "@/lib/auth";
-import { parseAuditFilters, describeFilters } from "@/lib/domain/audit";
+import { describeFilters } from "@/lib/domain/audit";
 import { todayISO } from "@/lib/format";
 import { csvExport } from "@/server/audit-export";
+import { postedAuditFilters, sameSite } from "@/server/audit-request";
 import { currentClient, logAuditEvent } from "@/server/audit-events";
 import { auditRepository } from "@/server/data/audit.repository";
 
@@ -22,36 +23,13 @@ function refuse(status: 403 | 503, message: string) {
   return NextResponse.json({ error: message }, { status, headers: HEADERS });
 }
 
-function sameSite(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  if (!origin || !host) return false;
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
-
 export async function POST(request: NextRequest) {
   // Anyone else is sent away exactly as from the page (sign-in, or their home).
   const me = await requireSuperAdmin();
 
-  // A form posted from another site never carries this site's origin. Compared
-  // with the Host the request was sent to (behind Vercel's proxy, the forwarded
-  // one): the server's own idea of its URL can differ from the browser's.
   if (!sameSite(request)) return refuse(403, "Cross-site request refused.");
 
-  const form = await request.formData();
-  const posted: Record<string, string> = {};
-  for (const [key, value] of form.entries()) {
-    if (typeof value === "string") posted[key] = value;
-  }
-  // A download is a snapshot of the view: its place in the listing does not travel.
-  delete posted.before_at;
-  delete posted.before_id;
-  delete posted.view;
-  const filters = parseAuditFilters(posted);
+  const filters = await postedAuditFilters(request);
   const today = todayISO();
   const people = await auditRepository.people();
   const names = new Map(people.map((p) => [p.id, p.name]));

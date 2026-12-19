@@ -159,16 +159,15 @@ export default async function AuditPage({
                     <Download className="mr-2 h-4 w-4" aria-hidden /> Download CSV
                   </Button>
                 </form>
-                <Button asChild variant="outline" className="h-11 md:h-9">
-                  <a
-                    href={`/audit/report${query ? `?${query}` : ""}`}
-                    target="_blank"
-                    rel="noopener"
-                    data-testid="audit-report"
-                  >
+                {/* Posted like the CSV, so the search text never sits in a URL. */}
+                <form action="/audit/report" method="post" target="_blank" rel="noopener">
+                  {[...new URLSearchParams(query).entries()].map(([k, v]) => (
+                    <input key={k} type="hidden" name={k} value={v} />
+                  ))}
+                  <Button type="submit" variant="outline" className="h-11 md:h-9" data-testid="audit-report">
                     <FileText className="mr-2 h-4 w-4" aria-hidden /> Evidence report
-                  </a>
-                </Button>
+                  </Button>
+                </form>
               </div>
             </div>
 
