@@ -213,15 +213,24 @@ begin
       label := p_row ->> 'client_name';
     when 'projects' then
       sale_id := (p_row ->> 'work_order_id')::uuid;
-    when 'project_milestones' then
-      v_project := (p_row ->> 'project_id')::uuid;
-      select p.work_order_id into sale_id from projects p where p.id = v_project;
-    when 'service_tickets' then
+    when 'project_milestones', 'service_tickets' then
       v_project := (p_row ->> 'project_id')::uuid;
       if v_project is not null then
         select p.work_order_id into sale_id from projects p where p.id = v_project;
+        -- A project already gone (its sale was deleted and the delete cascaded):
+        -- its own delete was logged a moment ago in this transaction.
+        if sale_id is null then
+          select l.sale_id into sale_id
+            from audit_log l
+           where l.table_name = 'projects' and l.record_id = v_project::text
+             and l.operation = 'DELETE' and l.txid = txid_current()
+           order by l.at desc, l.id desc
+           limit 1;
+        end if;
       end if;
-      label := p_row ->> 'ticket_no';
+      if p_table = 'service_tickets' then
+        label := p_row ->> 'ticket_no';
+      end if;
     when 'service_plants' then
       label := p_row ->> 'client_name';
     when 'profiles' then
@@ -298,18 +307,24 @@ begin
     if v_changed is null then
       return null;
     end if;
-  elsif tg_op = 'INSERT' then
-    v_full := to_jsonb(new);
-    v_changed := jsonb_strip_nulls(v_full - v_skip - 'id');
   else
-    v_full := to_jsonb(old);
-    v_changed := jsonb_strip_nulls(v_full - v_skip - 'id');
+    v_full := case when tg_op = 'INSERT' then to_jsonb(new) else to_jsonb(old) end;
+    -- The row's columns that hold a value. Only the top level: a null inside
+    -- a JSON column (a reading not taken) is part of that column's value.
+    select coalesce(jsonb_object_agg(c.key, c.value), '{}'::jsonb)
+      into v_changed
+      from jsonb_each(v_full - v_skip - 'id') c
+     where jsonb_typeof(c.value) <> 'null';
   end if;
 
   -- The steps seeded with a project are empty placeholders: the first change
-  -- to one is what is recorded.
-  if tg_table_name = 'project_milestones' and tg_op = 'INSERT'
-     and v_full ->> 'status' = 'pending' then
+  -- to one is what is recorded, and one removed still empty (with its project)
+  -- is not recorded either.
+  if tg_table_name = 'project_milestones' and tg_op <> 'UPDATE'
+     and v_full ->> 'status' = 'pending'
+     and (tg_op = 'INSERT'
+          or (v_full ->> 'notes' is null and v_full ->> 'completed_at' is null
+              and v_full ->> 'completed_on' is null)) then
     return null;
   end if;
 
@@ -372,7 +387,14 @@ begin
     v_ua := left(coalesce(nullif(v_h ->> 'x-bss-client-ua', ''), v_h ->> 'user-agent'), 300);
   end if;
 
-  select l.label, l.sale_id into v_label, v_sale from audit_label(tg_table_name, v_full) l;
+  -- A ticket whose project was deleted is updated to no project (ON DELETE
+  -- SET NULL): it still belongs to the sale it was on.
+  select l.label, l.sale_id into v_label, v_sale
+    from audit_label(tg_table_name,
+           case when tg_op = 'UPDATE' and tg_table_name = 'service_tickets'
+                     and v_full ->> 'project_id' is null
+                then v_full || jsonb_build_object('project_id', to_jsonb(old) -> 'project_id')
+                else v_full end) l;
 
   insert into audit_log (
     actor_id, actor_name, actor_role, source, table_name, record_id,
@@ -473,7 +495,8 @@ grant execute on function log_audit_event(uuid, text, text, text, text, jsonb, t
 
 -- ============ READING: the listing, a person's summary, a row's hash ============
 -- The fingerprint of a row, reproducible in SQL: the evidence report and the
--- CSV carry a SHA-256 over these, in listing order (docs/AUDIT.md).
+-- CSV carry a SHA-256 over these, in listing order (docs/AUDIT.md). It covers
+-- every field the CSV and the report print, so nothing shown is unfingerprinted.
 create or replace function audit_row_hash(r audit_log)
 returns text language sql immutable set search_path = public as $$
   select encode(sha256(convert_to(concat_ws('|',
@@ -481,7 +504,10 @@ returns text language sql immutable set search_path = public as $$
     to_char(r.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
     coalesce(r.actor_id::text, ''), r.source, r.table_name,
     coalesce(r.record_id, ''), r.operation, coalesce(r.action, ''),
-    coalesce(r.changed::text, ''), r.txid::text
+    coalesce(r.changed::text, ''), r.txid::text,
+    coalesce(r.actor_name, ''), coalesce(r.actor_role, ''),
+    coalesce(r.record_label, ''), coalesce(r.sale_id::text, ''),
+    coalesce(r.ip, ''), coalesce(r.user_agent, '')
   ), 'UTF8')), 'hex');
 $$;
 -- audit_search runs as the caller and calls it; the caller only ever reaches
@@ -642,16 +668,32 @@ grant execute on function audit_conflict_entries(timestamptz, timestamptz, text[
 -- ============ PARTITIONS AND RETENTION ============
 -- Creates the monthly partitions from last month to p_months_ahead months
 -- ahead (UTC months). The daily job calls it; running it twice changes nothing.
--- A month whose range already holds rows in the default partition is skipped
--- with a notice (those rows would have to move first).
-create or replace function audit_ensure_partitions(p_months_ahead integer default 3)
-returns integer language plpgsql security definer set search_path = public as $$
+--
+-- Creating a partition locks the whole log (ACCESS EXCLUSIVE) for a moment,
+-- so each month waits at most 2 seconds for it (lock_timeout, the function's
+-- own setting): rather than make every audited write queue behind it during a
+-- long import, a busy month is skipped and tried again the next day — the
+-- months are made three ahead, so there is slack.
+--
+-- A month whose range already holds rows in the default partition is never
+-- created (the rows would violate the new partition, and the create would
+-- fail): it is skipped with a warning naming the month, and stays in the
+-- default partition, which is still read through audit_log like any other
+-- (docs/AUDIT.md says how to move such rows by hand).
+--
+-- Returns {"created": n, "skipped": [{"month": "YYYY-MM", "reason": "busy" |
+-- "rows_in_default"}]} for the daily job to report.
+drop function if exists audit_ensure_partitions(integer);
+create function audit_ensure_partitions(p_months_ahead integer default 3)
+returns jsonb language plpgsql security definer set search_path = public
+set lock_timeout = '2s' as $$
 declare
   v_start date := (date_trunc('month', now() at time zone 'UTC') - interval '1 month')::date;
   v_month date;
   v_next date;
   v_name text;
   v_made integer := 0;
+  v_skipped jsonb := '[]'::jsonb;
 begin
   for i in 0 .. greatest(p_months_ahead, 0) + 1 loop
     v_month := (v_start + make_interval(months => i))::date;
@@ -660,25 +702,35 @@ begin
     if to_regclass(format('audit_partitions.%I', v_name)) is not null then
       continue;
     end if;
-    if exists (
-      select 1 from audit_partitions.audit_log_default d
-       where d.at >= (v_month::text || ' 00:00+00')::timestamptz
-         and d.at < (v_next::text || ' 00:00+00')::timestamptz
-    ) then
-      raise notice 'audit_log: % not created — rows for that month sit in the default partition', v_name;
-      continue;
-    end if;
-    execute format(
-      'create table audit_partitions.%I partition of public.audit_log for values from (%L) to (%L)',
-      v_name, v_month::text || ' 00:00+00', v_next::text || ' 00:00+00');
-    execute format('alter table audit_partitions.%I enable row level security', v_name);
-    execute format('revoke all on audit_partitions.%I from public, anon, authenticated, service_role', v_name);
-    execute format(
-      'create trigger t_no_truncate before truncate on audit_partitions.%I
-         for each statement execute function public.audit_forbid_change()', v_name);
-    v_made := v_made + 1;
+    begin
+      if exists (
+        select 1 from audit_partitions.audit_log_default d
+         where d.at >= (v_month::text || ' 00:00+00')::timestamptz
+           and d.at < (v_next::text || ' 00:00+00')::timestamptz
+      ) then
+        raise check_violation;
+      end if;
+      execute format(
+        'create table audit_partitions.%I partition of public.audit_log for values from (%L) to (%L)',
+        v_name, v_month::text || ' 00:00+00', v_next::text || ' 00:00+00');
+      execute format('alter table audit_partitions.%I enable row level security', v_name);
+      execute format('revoke all on audit_partitions.%I from public, anon, authenticated, service_role', v_name);
+      execute format(
+        'create trigger t_no_truncate before truncate on audit_partitions.%I
+           for each statement execute function public.audit_forbid_change()', v_name);
+      v_made := v_made + 1;
+    exception
+      when lock_not_available then
+        raise notice 'audit_log: % not created — the log was busy; tried again tomorrow', v_name;
+        v_skipped := v_skipped || jsonb_build_object('month', to_char(v_month, 'YYYY-MM'), 'reason', 'busy');
+      -- Rows for the month sit in the default partition (seen above, or written
+      -- between that check and the create, which then refuses).
+      when check_violation then
+        raise warning 'audit_log: % not created — rows for that month sit in the default partition; move them first (docs/AUDIT.md)', v_name;
+        v_skipped := v_skipped || jsonb_build_object('month', to_char(v_month, 'YYYY-MM'), 'reason', 'rows_in_default');
+    end;
   end loop;
-  return v_made;
+  return jsonb_build_object('created', v_made, 'skipped', v_skipped);
 end;
 $$;
 revoke execute on function audit_ensure_partitions(integer) from public, anon, authenticated;
