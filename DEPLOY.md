@@ -315,6 +315,31 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     waits at most 10 seconds for its table locks (32 adds a column and builds two small
     indexes; 33 is CREATE OR REPLACE with the same return type).
 
+36. `20261222120000_audit_log.sql` and 37. `20261222120100_audit_triggers.sql` — **the audit
+    log** (run after the `20261221…` files; CI applies them in filename order). See
+    [docs/AUDIT.md](docs/AUDIT.md).
+    - New: the append-only `audit_log` (monthly partitions in a new schema,
+      `audit_partitions`, not exposed to the API), `audit_registry`, and the functions
+      `audit_row_change()` (the trigger), `log_audit_event()`, `audit_search()`,
+      `audit_user_summary()`, `audit_conflict_entries()`, `audit_row_hash()`,
+      `audit_ensure_partitions()`, `audit_month_export()`, `audit_drop_month()`,
+      `audit_set_actor()`, `team_update_profile()`.
+    - One `AFTER INSERT OR UPDATE OR DELETE` trigger (`aa_audit_row`) on each of the eleven
+      business tables. It returns nothing and changes no row: every existing trigger,
+      error message, RPC signature, approval flow, `import_projects()` and the
+      deletion log behave exactly as before. **Fail closed:** if an entry cannot be written,
+      the change fails with it (it has no reason to: there is always a partition).
+    - Writes a single `audit.enabled` event; nothing earlier is back-filled.
+    - **Safe to apply on live data:** additive only; no table is rewritten or locked for
+      longer than adding a trigger takes. Bulk imports become ~1.6× slower (1,500 sales:
+      ~2.6 s → ~4.2 s locally).
+    - **The previous build keeps working** against it: its team-page profile edits (plain
+      service-role updates) are logged as `source = service` with no person until the new
+      build, which names the admin, is live.
+    - **After deploying:** open **Audit log** as the Super Admin; the newest entries should
+      be your own sign-in and the `audit.enabled` event. The daily job's response now
+      includes `"audit": {"partitionsCreated": …}`.
+
 Steps 17–20 are **expand-only**: the currently-deployed build keeps working against them
 (see *Behaviour changes* below). A later release removes what they deprecate — the
 project's own coordinator and incentive columns and the temporary trigger that mirrors the
@@ -737,6 +762,10 @@ deleting anything on a typo, a missing admin or a table they do not know about, 
 everything back if their final check fails.
 
 ### The usual path — wipe, keep the team, import
+
+The audit log is **kept** by the wipe and the reset: their own deletes are not logged row
+by row; each writes one `data.wiped` / `data.reset` event with how many rows every table
+lost (see [docs/AUDIT.md](docs/AUDIT.md)).
 
 1. **Preview.** Paste [`supabase/scripts/wipe-business-data-preview.sql`](supabase/scripts/wipe-business-data-preview.sql)
    into the SQL Editor. It changes nothing. Read the *verdict* (`READY` or `WOULD ABORT`),
