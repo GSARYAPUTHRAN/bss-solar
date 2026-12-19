@@ -34,6 +34,87 @@ export type Database = {
   };
   public: {
     Tables: {
+      audit_log: {
+        Row: {
+          action: string | null;
+          actor_id: string | null;
+          actor_name: string | null;
+          actor_role: string | null;
+          at: string;
+          changed: Json | null;
+          id: number;
+          ip: string | null;
+          operation: string;
+          record_id: string | null;
+          record_label: string | null;
+          sale_id: string | null;
+          source: string;
+          table_name: string;
+          txid: number;
+          user_agent: string | null;
+          audit_row_hash: string | null;
+        };
+        ComputedFields: "audit_row_hash";
+        Insert: {
+          action?: string | null;
+          actor_id?: string | null;
+          actor_name?: string | null;
+          actor_role?: string | null;
+          at?: string;
+          changed?: Json | null;
+          id?: never;
+          ip?: string | null;
+          operation: string;
+          record_id?: string | null;
+          record_label?: string | null;
+          sale_id?: string | null;
+          source: string;
+          table_name: string;
+          txid?: number;
+          user_agent?: string | null;
+        };
+        Update: {
+          action?: string | null;
+          actor_id?: string | null;
+          actor_name?: string | null;
+          actor_role?: string | null;
+          at?: string;
+          changed?: Json | null;
+          id?: never;
+          ip?: string | null;
+          operation?: string;
+          record_id?: string | null;
+          record_label?: string | null;
+          sale_id?: string | null;
+          source?: string;
+          table_name?: string;
+          txid?: number;
+          user_agent?: string | null;
+        };
+        Relationships: [];
+      };
+      audit_registry: {
+        Row: {
+          audited: boolean;
+          exclude_columns: string[];
+          reason: string;
+          table_name: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          audited: boolean;
+          exclude_columns?: string[];
+          reason: string;
+          table_name: string;
+        };
+        Update: {
+          audited?: boolean;
+          exclude_columns?: string[];
+          reason?: string;
+          table_name?: string;
+        };
+        Relationships: [];
+      };
       collection_followups: {
         Row: {
           created_at: string;
@@ -1500,6 +1581,137 @@ export type Database = {
           role: Database["public"]["Enums"]["user_role"];
         }[];
       };
+      audit_attach: {
+        Args: { p_exclude?: string[]; p_reason?: string; p_table: string };
+        Returns: undefined;
+      };
+      audit_conflict_entries: {
+        Args: {
+          p_from: string;
+          p_limit?: number;
+          p_tables?: string[];
+          p_to?: string;
+        };
+        Returns: {
+          action: string;
+          actor_id: string;
+          actor_name: string;
+          actor_role: string;
+          at: string;
+          changed: Json;
+          id: number;
+          ip: string;
+          operation: string;
+          record_id: string;
+          record_label: string;
+          sale_id: string;
+          source: string;
+          table_name: string;
+          txid: number;
+          user_agent: string;
+        }[];
+      };
+      audit_drop_month: {
+        Args: { p_confirm: string; p_keep_months?: number; p_month: string };
+        Returns: number;
+      };
+      audit_ensure_partitions: {
+        Args: { p_months_ahead?: number };
+        Returns: number;
+      };
+      audit_exempt: {
+        Args: { p_reason: string; p_table: string };
+        Returns: undefined;
+      };
+      audit_label: {
+        Args: { p_row: Json; p_table: string };
+        Returns: Record<string, unknown>;
+      };
+      audit_month_export: {
+        Args: { p_month: string };
+        Returns: {
+          action: string | null;
+          actor_id: string | null;
+          actor_name: string | null;
+          actor_role: string | null;
+          at: string;
+          changed: Json | null;
+          id: number;
+          ip: string | null;
+          operation: string;
+          record_id: string | null;
+          record_label: string | null;
+          sale_id: string | null;
+          source: string;
+          table_name: string;
+          txid: number;
+          user_agent: string | null;
+        }[];
+        SetofOptions: {
+          from: "*";
+          to: "audit_log";
+          isOneToOne: false;
+          isSetofReturn: true;
+        };
+      };
+      audit_row_hash: {
+        Args: {
+          r: Omit<
+            Database["public"]["Tables"]["audit_log"]["Row"],
+            Database["public"]["Tables"]["audit_log"]["ComputedFields"]
+          >;
+        };
+        Returns: string;
+      };
+      audit_search: {
+        Args: {
+          p_actor?: string;
+          p_before_at?: string;
+          p_before_id?: number;
+          p_from?: string;
+          p_hash?: boolean;
+          p_limit?: number;
+          p_no_actor?: boolean;
+          p_operations?: string[];
+          p_q?: string;
+          p_record?: string;
+          p_sale?: string;
+          p_table?: string;
+          p_tables?: string[];
+          p_to?: string;
+        };
+        Returns: {
+          action: string;
+          actor_id: string;
+          actor_name: string;
+          actor_role: string;
+          at: string;
+          changed: Json;
+          id: number;
+          ip: string;
+          operation: string;
+          record_id: string;
+          record_label: string;
+          row_hash: string;
+          sale_id: string;
+          source: string;
+          table_name: string;
+          txid: number;
+          user_agent: string;
+        }[];
+      };
+      audit_set_actor: {
+        Args: { p_actor: string; p_source?: string };
+        Returns: undefined;
+      };
+      audit_user_summary: {
+        Args: { p_actor: string; p_from?: string; p_to?: string };
+        Returns: {
+          n: number;
+          operation: string;
+          table_name: string;
+        }[];
+      };
       can_delete: { Args: Record<PropertyKey, never>; Returns: boolean };
       can_manage_tickets: {
         Args: Record<PropertyKey, never>;
@@ -1685,6 +1897,20 @@ export type Database = {
       is_superadmin: { Args: Record<PropertyKey, never>; Returns: boolean };
       is_supervisor: { Args: Record<PropertyKey, never>; Returns: boolean };
       ist_today: { Args: Record<PropertyKey, never>; Returns: string };
+      log_audit_event: {
+        Args: {
+          p_action: string;
+          p_actor: string;
+          p_detail?: Json;
+          p_ip?: string;
+          p_label?: string;
+          p_record_id?: string;
+          p_source?: string;
+          p_table?: string;
+          p_user_agent?: string;
+        };
+        Returns: undefined;
+      };
       mark_notifications_read: { Args: { p_ids?: string[] }; Returns: number };
       max_sale_coordinators: {
         Args: Record<PropertyKey, never>;
@@ -1733,6 +1959,10 @@ export type Database = {
       };
       switch_role: {
         Args: { p_role: Database["public"]["Enums"]["user_role"] };
+        Returns: undefined;
+      };
+      team_update_profile: {
+        Args: { p_actor: string; p_id: string; p_patch: Json };
         Returns: undefined;
       };
       ticket_site_card: {
