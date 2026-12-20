@@ -159,6 +159,17 @@ export interface WorkOrderDetails {
    * engineer: addresses are often vague.
    */
   location_url: string | null;
+  /**
+   * On-grid / off-grid / hybrid (solar only), chosen with the sale; its project
+   * takes it (lib/domain/work-order-system-type.ts). Absent from rows read
+   * before 2026-12-23.
+   */
+  system_type?: SystemType | null;
+  /**
+   * The office person looking after the loan (loan sales only; the office sets
+   * it — lib/domain/loan-handler.ts).
+   */
+  loan_handled_by?: string | null;
 }
 
 export interface WorkOrder extends WorkOrderDetails {
