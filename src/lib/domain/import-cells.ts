@@ -16,6 +16,7 @@ import {
   PAYMENT_PURPOSE_LABELS,
 } from "./payment";
 import { HANDOVER_STAGE, PLAN_TYPE } from "./plan";
+import { SYSTEM_TYPE_LABELS, type SystemType } from "./plant-details";
 import { statusLabels } from "./status";
 import { closestMatch } from "./suggest";
 
@@ -371,6 +372,23 @@ export function planTypeCell(raw: string | undefined, column: string): Cell<Plan
   const s = (raw ?? "").trim();
   if (!s) return ok("solar");
   return nullable(PLAN_VOCABULARY.get(s)) ?? fail(PLAN_VOCABULARY.unknown(column, s));
+}
+
+/** "On-grid", "On grid", "Ongrid", "on_grid", "Hybrid", "Off-grid", … */
+export const SYSTEM_TYPE_VOCABULARY = new Vocabulary<SystemType>(SYSTEM_TYPE_LABELS, {
+  ongrid: "on_grid",
+  "grid tied": "on_grid",
+  offgrid: "off_grid",
+});
+
+/** On-grid / off-grid / hybrid; `null` when blank — nothing is guessed. */
+export function systemTypeCell(raw: string | undefined, column: string): Cell<SystemType | null> {
+  const s = (raw ?? "").trim();
+  if (!s) return ok(null);
+  return (
+    nullable(SYSTEM_TYPE_VOCABULARY.get(s)) ??
+    fail(SYSTEM_TYPE_VOCABULARY.unknown(column, s))
+  );
 }
 
 export const CANCELLATION_VOCABULARY = new Vocabulary<ProjectCancellation>(
