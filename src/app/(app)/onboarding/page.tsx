@@ -25,6 +25,7 @@ import {
   PAYMENT_PURPOSE_VOCABULARY,
   PLAN_VOCABULARY,
   STAGE_VOCABULARY,
+  SYSTEM_TYPE_VOCABULARY,
 } from "@/lib/domain/import-cells";
 import { KSEB_FEES } from "@/lib/domain/kseb";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
@@ -61,6 +62,7 @@ const COLUMN_HINTS: Record<ImportHeader, string> = {
     "Date the order was booked. Blank is today — the row still imports, but it is flagged. Required for a cancelled or refunded row.",
   coordinator: `Who owns the sale: a full name, a first name that only one coordinator or office account has, or a login e-mail. Several people share it when joined by +, &, "and", a comma, ; or / — Ravi + Abhijith (up to ${MAX_SALE_COORDINATORS}; the first is the first coordinator). Text in brackets is a remark and is kept in the notes. A name that is only close (Abhijit for Abhijith) is refused with a suggestion, never assumed. Blank uses the default coordinator, or fails when none is chosen. Also accepted as the column name: ${aliasesOf("coordinator")}.`,
   plan_type: `solar (the default) or custom. A custom plan — 1 panel, Inverter + panel — is not a kW plant: no KSEB estimate, no feasibility date and a single Handover step. Also accepted as the column name: ${aliasesOf("plan_type")}.`,
+  system_type: `On-grid, Off-grid or Hybrid (On grid, Ongrid and on_grid work too). Optional: blank is not recorded. The project takes it. Not for a custom plan.`,
   financing_type: "loan or self. Blank is self, or loan when a bank is named.",
   loan_bank_name: "Lending bank, for loan-financed plants.",
   consumer_number:
@@ -202,6 +204,7 @@ export default async function OnboardingPage() {
           <h3 className="text-sm font-semibold">Accepted values</h3>
           <dl className="grid gap-4 text-sm md:grid-cols-2">
             <AcceptedValues column="plan_type" spellings={PLAN_VOCABULARY.spellings} />
+            <AcceptedValues column="system_type" spellings={SYSTEM_TYPE_VOCABULARY.spellings} />
             <AcceptedValues column="cancellation" spellings={CANCELLATION_VOCABULARY.spellings} />
             <AcceptedValues column="financing_type" spellings={FINANCING_VOCABULARY.spellings} />
             <AcceptedValues

@@ -32,10 +32,12 @@ import {
   paymentPurposeCell,
   planTypeCell,
   stageCell,
+  systemTypeCell,
   textCell,
   type Cell,
   type DateRead,
 } from "./import-cells";
+import type { SystemType } from "./plant-details";
 import { sameCustomerGroups } from "./import-duplicates";
 import { TEMPLATE_ROWS } from "./import-template-rows";
 import { ledgerProblems, ledgerTotals, paymentSummary, withLedger } from "./payment";
@@ -88,6 +90,8 @@ export const IMPORT_HEADERS = [
   "order_date",
   "coordinator",
   "plan_type",
+  // On-grid / Off-grid / Hybrid (solar only, optional; 2026-12-23)
+  "system_type",
   "financing_type",
   "loan_bank_name",
   "consumer_number",
@@ -191,6 +195,7 @@ export const IMPORT_COLUMN_GROUPS: readonly {
       "order_date",
       "coordinator",
       "plan_type",
+      "system_type",
       "financing_type",
       "loan_bank_name",
       "notes",
@@ -411,6 +416,8 @@ export type ImportRow = {
   client_phone: string | null;
   address: string | null;
   plan_type: PlanType;
+  /** On-grid / off-grid / hybrid (solar only); null when the sheet does not say. */
+  system_type: SystemType | null;
   /** The plan label: a kW capacity, or what a custom plan sold. */
   plant_capacity: string;
   total_cost: number;
@@ -742,6 +749,24 @@ function readCoordinators(
 }
 
 type Team = ReturnType<typeof readCoordinators>;
+
+/** On-grid / off-grid / hybrid: optional, and a solar plant's only. */
+function readSystemType(
+  record: CsvRecord,
+  kind: Kind,
+  p: RowProblems,
+  name: ColumnName,
+): SystemType | null {
+  const column = name("system_type");
+  const value = p.take(systemTypeCell(record.system_type, column), null);
+  if (value !== null && kind.planKnown && kind.plan === "custom") {
+    p.add(
+      `${column} is filled but ${name("plan_type")} is custom — a custom plan has no system type`,
+    );
+    return null;
+  }
+  return value;
+}
 
 /** Stage, commissioning and the feasibility clock, checked against each other. */
 function readProgress(
@@ -1398,6 +1423,7 @@ export function readImportRow(record: CsvRecord, rowNo: number, ctx: ImportRowCo
   }
 
   const team = readCoordinators(record, ctx, p, name);
+  const system_type = readSystemType(record, kind, p, name);
   const progress = readProgress(record, ctx, kind, workOrder, p, name);
   const cancellation = readCancellation(record, ctx, kind, workOrder, progress.feasibility_date, p, name);
   const incentives = readIncentives(record, ctx, team, p, name);
@@ -1460,6 +1486,7 @@ export function readImportRow(record: CsvRecord, rowNo: number, ctx: ImportRowCo
       client_phone: workOrder.client_phone,
       address: workOrder.address,
       plan_type: kind.plan,
+      system_type,
       plant_capacity,
       total_cost,
       advance_amount: workOrder.advance_amount,

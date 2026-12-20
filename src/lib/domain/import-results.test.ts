@@ -33,6 +33,7 @@ const ROW: ImportRow = {
   client_phone: null,
   address: null,
   plan_type: "solar",
+  system_type: null,
   plant_capacity: "3kW",
   total_cost: 195000,
   advance_amount: 20000,
