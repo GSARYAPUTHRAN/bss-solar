@@ -339,6 +339,26 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     - **After deploying:** open **Audit log** as the Super Admin; the newest entries should
       be your own sign-in and the `audit.enabled` event. The daily job's response now
       includes `"audit": {"partitionsCreated": …}`.
+38. `20261223120000_system_type_loan_handler.sql` — **the system type on the sale, and who
+    handles the loan.**
+    - Nullable `work_orders.system_type` (`on_grid` | `off_grid` | `hybrid`, solar only) and
+      `work_orders.loan_handled_by` (a name, trimmed, 1–100 characters, loan sales only).
+    - `guard_work_order_update()`: a non-loan sale's handler and a non-solar plan's system
+      type are **cleared** (not refused) in every context, so the previous build's switch to
+      self-financed or to a custom plan still saves; only the office (`is_admin()`) sets or
+      changes `loan_handled_by` (42501); a coordinator changes a recorded system type only
+      while the order is pending (a missing one may still be added) — the feasibility
+      date's rule.
+    - New triggers: `t_proj_system_type_inherit` (a new project takes the sale's type) and
+      `t_wo_sync_system_type` (an edit of the sale's type moves the project's only while
+      the project still had the old type or none — a type the office set differently in the
+      equipment dialog stays). The project never writes back to the sale.
+    - `work_orders_list` appends `system_type`, `loan_handled_by`; new
+      `loan_handler_names()` (INVOKER); `import_projects()` (same signature) takes an
+      optional `system_type`.
+    - **Safe to apply on live data:** one transaction, 10-second lock timeout, nullable
+      columns only, appended view columns. No backfill: existing sales have no system type
+      or handler until someone records one.
 
 Steps 17–20 are **expand-only**: the currently-deployed build keeps working against them
 (see *Behaviour changes* below). A later release removes what they deprecate — the
