@@ -1,7 +1,9 @@
 import { notFound } from "next/navigation";
 import { requireWorkOrderRole } from "@/lib/auth";
 import { canEditContractTerms } from "@/lib/domain/payment";
+import { canSetLoanHandler } from "@/lib/domain/loan-handler";
 import { feasibilityDateLocked, siteSurveyLocked } from "@/lib/domain/work-order-feasibility";
+import { systemTypeLocked } from "@/lib/domain/work-order-system-type";
 import { workOrdersRepository } from "@/server/data";
 import { updateWorkOrder } from "../../actions";
 import { Page, PageHeader, Section } from "@/components/layout";
@@ -26,7 +28,11 @@ export default async function EditWorkOrderPage({
   const { id } = await params;
   const { error } = await searchParams;
 
-  const wo = await workOrdersRepository.byId(id);
+  const canSetHandler = canSetLoanHandler(profile.role);
+  const [wo, handlerNames] = await Promise.all([
+    workOrdersRepository.byId(id),
+    canSetHandler ? workOrdersRepository.loanHandlerNames() : Promise.resolve([]),
+  ]);
   if (!wo) notFound();
 
   return (
@@ -44,6 +50,9 @@ export default async function EditWorkOrderPage({
           contractTermsLocked={!canEditContractTerms(profile.role, wo.status)}
           feasibilityLocked={feasibilityDateLocked(profile.role, wo)}
           siteSurveyLocked={siteSurveyLocked(profile.role, wo)}
+          systemTypeLocked={systemTypeLocked(profile.role, wo)}
+          canSetLoanHandler={canSetHandler}
+          loanHandlerNames={handlerNames}
           error={error}
           cancelHref={`/work-orders/${wo.id}`}
           submitLabel="Save Changes"

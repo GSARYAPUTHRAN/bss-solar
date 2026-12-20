@@ -40,6 +40,8 @@ import { clientUpdateLinks, startedUpdate } from "@/lib/domain/client-updates";
 import { isSaleCoordinator, teamAuthority } from "@/lib/domain/coordinators";
 import { amount, ledgerTotals, withLedger } from "@/lib/domain/payment";
 import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
+import { loanHandlerLabel } from "@/lib/domain/loan-handler";
+import { systemTypeLabel } from "@/lib/domain/plant-details";
 import { linkedProjectNote } from "@/lib/domain/work-order-list";
 import {
   approvalBlockedMessage,
@@ -113,6 +115,8 @@ export default async function WorkOrderDetailPage({
       : null;
   const startedWhatsApp = clientUpdateLinks(wo.client_phone, started ? [started] : []);
   const nudgeLink = wa === "started" ? startedWhatsApp.links[0] : undefined;
+  // Who in the office looks after the loan (the office sets it under Edit).
+  const handledBy = loanHandlerLabel(wo);
 
   return (
     <Page size="narrow">
@@ -248,6 +252,13 @@ export default async function WorkOrderDetailPage({
                 : "Self-financed"
             }
           />
+          {handledBy !== null && <Field label="Loan handled by" value={handledBy} />}
+          {wo.plan_type === "solar" && (
+            <Field
+              label="System type"
+              value={systemTypeLabel(wo.system_type) ?? "Not recorded yet"}
+            />
+          )}
         </FieldGrid>
 
         {wo.notes && (

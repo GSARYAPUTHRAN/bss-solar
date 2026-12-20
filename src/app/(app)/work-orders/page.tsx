@@ -19,15 +19,17 @@ export default async function WorkOrdersPage({
   const isAdmin = isOfficeRole(profile.role);
 
   const params = parsePageParams(await searchParams, {
-    filterKeys: ["status", "coordinator", "payment", "financing", "plan"],
+    filterKeys: ["status", "coordinator", "payment", "financing", "plan", "handler"],
     defaultSort: "order_date",
     defaultDir: "desc",
   });
 
-  const [pageResult, coordinators] = await Promise.all([
+  const [pageResult, coordinators, loanHandlers] = await Promise.all([
     workOrdersRepository.page(params),
     // The office filters by coordinator: anyone who can own or share a sale.
     isAdmin ? profilesRepository.coordinatorDirectory() : Promise.resolve([]),
+    // …and by who handles the loan: the names in use.
+    isAdmin ? workOrdersRepository.loanHandlerNames() : Promise.resolve([]),
   ]);
 
   return (
@@ -58,6 +60,7 @@ export default async function WorkOrdersPage({
       <WorkOrdersTable
         workOrders={pageResult.rows}
         coordinators={coordinators}
+        loanHandlers={loanHandlers}
         isAdmin={isAdmin}
         viewerId={profile.id}
         server={{

@@ -11,7 +11,7 @@ const { requireWorkOrderRole, page, coordinatorDirectory } = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({ requireWorkOrderRole }));
 vi.mock("@/server/data", () => ({
-  workOrdersRepository: { page },
+  workOrdersRepository: { page, loanHandlerNames: async () => [] },
   profilesRepository: { coordinatorDirectory },
 }));
 // A client table of its own, with its own tests.
