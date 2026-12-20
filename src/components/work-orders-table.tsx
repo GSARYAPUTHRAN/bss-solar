@@ -15,7 +15,9 @@ import {
   PlanBadge,
   WorkOrderStatusBadge,
 } from "@/components/status-badges";
+import { loanHandlerFilterOptions, matchesLoanHandler } from "@/lib/domain/loan-handler";
 import { PLAN_TYPE, PLAN_TYPES } from "@/lib/domain/plan";
+import { systemTypeLabel } from "@/lib/domain/plant-details";
 import { FINANCING, statusOptions } from "@/lib/domain/status";
 import { matchesCoordinator } from "@/lib/domain/project-list";
 import { paymentSummary } from "@/lib/domain/payment";
@@ -44,6 +46,7 @@ const PLAN_OPTIONS = PLAN_TYPES.map((value) => ({ value, label: PLAN_TYPE[value]
 export function WorkOrdersTable({
   workOrders,
   coordinators,
+  loanHandlers = [],
   isAdmin,
   viewerId,
   server,
@@ -53,6 +56,8 @@ export function WorkOrdersTable({
   workOrders: WorkOrderListRow[];
   /** Everyone who can own a sale — the office's coordinator filter. */
   coordinators: Coordinator[];
+  /** The loan handlers' names in use — the office's "Loan handled by" filter. */
+  loanHandlers?: readonly string[];
   isAdmin: boolean;
   /**
    * The signed-in person, so a coordinator's phone line leaves themself out.
@@ -105,6 +110,11 @@ export function WorkOrdersTable({
         <span className="flex flex-wrap items-center gap-1.5">
           {w.plant_capacity}
           <PlanBadge plan={w.plan_type} />
+          {w.plan_type === "solar" && w.system_type && (
+            <span className="text-xs text-muted-foreground">
+              {systemTypeLabel(w.system_type)}
+            </span>
+          )}
         </span>
       ),
     },
@@ -114,7 +124,16 @@ export function WorkOrdersTable({
       className: WIDE_ONLY,
       headerClassName: WIDE_ONLY,
       cell: (w) => (
-        <FinancingBadge financing={w.financing_type} bank={w.loan_bank_name} />
+        <div className="flex flex-col items-start gap-1">
+          <FinancingBadge financing={w.financing_type} bank={w.loan_bank_name} />
+          {w.financing_type === "loan" && (
+            <span className="text-xs text-muted-foreground">
+              {w.loan_handled_by
+                ? `Loan handled by ${w.loan_handled_by}`
+                : "Loan handler not assigned"}
+            </span>
+          )}
+        </div>
       ),
     },
     {
@@ -236,6 +255,17 @@ export function WorkOrdersTable({
       ],
       // Anyone on the sale, not only the coordinator who logged it.
       predicate: (w, v) => matchesCoordinator(w, v),
+    },
+    {
+      // The office's view of each person's loan files (the repository filters
+      // the server list the same way).
+      id: "handler",
+      placeholder: "Loan handled by",
+      column: "loan_handled_by",
+      widthClass: "sm:w-52",
+      hidden: !isAdmin,
+      options: loanHandlerFilterOptions(loanHandlers),
+      predicate: (w, v) => matchesLoanHandler(w, v),
     },
   ];
 

@@ -13,7 +13,9 @@ import {
   type PaymentSource,
 } from "@/lib/domain/payment";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
+import { readLoanHandler } from "@/lib/domain/loan-handler";
 import { isPlanType, planLabelProblem } from "@/lib/domain/plan";
+import type { SystemType } from "@/lib/domain/plant-details";
 import { parseFeasibilitySetting } from "@/lib/domain/project-settings";
 import { MAP_LINK_PROBLEM, isMapLink } from "@/lib/domain/service-plant";
 import {
@@ -22,6 +24,7 @@ import {
   SITE_SURVEY_FUTURE_ERROR,
   SITE_SURVEY_LOCKED_ERROR,
 } from "@/lib/domain/work-order-feasibility";
+import { parseSystemType } from "@/lib/domain/work-order-system-type";
 import { fail, ok, type ActionResult } from "@/lib/result";
 import type { PlanType } from "@/lib/types";
 import type { WorkOrderPatch } from "@/server/data/work-orders.repository";
@@ -83,6 +86,22 @@ export interface WorkOrderFormOptions {
   previousSiteSurveyOn?: string | null;
   /** The submitter may not change the stored survey date (`siteSurveyLocked`). */
   siteSurveyLocked?: boolean;
+  /**
+   * A new solar order must say On-grid or Hybrid, and so must a custom plan
+   * switched to solar on edit. An edit of an older solar sale may leave it out.
+   */
+  requireSystemType?: boolean;
+  /** The system type already stored (an edit): kept when the form posts none. */
+  previousSystemType?: SystemType | null;
+  /** The submitter may not change the stored type (`systemTypeLocked`). */
+  systemTypeLocked?: boolean;
+  /**
+   * The submitter may name who handles the loan (`canSetLoanHandler`: the
+   * office). Anyone else's form never carries it; a posted change is refused.
+   */
+  canSetLoanHandler?: boolean;
+  /** The loan handler already stored (an edit). */
+  previousLoanHandler?: string | null;
 }
 
 /** Money is rejected rather than silently coerced to 0. */
@@ -305,6 +324,19 @@ export function parseWorkOrderForm(
   const survey = parseSiteSurveyDate(formData, today, plan.data, options);
   if (!survey.ok) return survey;
 
+  const systemType = parseSystemType(formData.get("system_type"), plan.data, {
+    required: options.requireSystemType,
+    previous: options.previousSystemType ?? null,
+    locked: options.systemTypeLocked,
+  });
+  if (!systemType.ok) return systemType;
+
+  const loanHandler = readLoanHandler(formData, financing, {
+    canSet: options.canSetLoanHandler ?? false,
+    previous: options.previousLoanHandler ?? null,
+  });
+  if (!loanHandler.ok) return loanHandler;
+
   // The engineer's map pin: a link Google Maps shared, as the database takes it.
   // A form without the field (loaded before it existed) keeps the stored one.
   const locationUrl = formData.has("location_url") ? str(formData.get("location_url")) : undefined;
@@ -328,5 +360,7 @@ export function parseWorkOrderForm(
     feasibility_date: feasibility.data,
     site_survey_on: survey.data,
     ...(locationUrl === undefined ? {} : { location_url: locationUrl }),
+    system_type: systemType.data,
+    ...(loanHandler.data === undefined ? {} : { loan_handled_by: loanHandler.data }),
   });
 }

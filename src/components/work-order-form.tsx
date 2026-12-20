@@ -48,6 +48,10 @@ const OFFICE_TEAM_HINT =
  * read-only for a coordinator once the office has reviewed the order
  * (`feasibilityLocked`).
  *
+ * A solar plant says whether it is On-grid or Hybrid (required when logged,
+ * read-only for a coordinator once the office has reviewed an order that has
+ * one). On a loan, the office names who handles it; a coordinator only sees it.
+ *
  * Only the booking advance is captured here — what was collected and, optionally,
  * how and when (those follow the advance's lock); every later collection is an
  * entry in the payments ledger on the project. Rules the browser can check
@@ -62,6 +66,9 @@ export function WorkOrderForm({
   contractTermsLocked = false,
   feasibilityLocked = false,
   siteSurveyLocked = false,
+  systemTypeLocked = false,
+  canSetLoanHandler = false,
+  loanHandlerNames = [],
   error,
   cancelHref,
   submitLabel,
@@ -80,6 +87,12 @@ export function WorkOrderForm({
   feasibilityLocked?: boolean;
   /** Show the site survey date read-only (see `siteSurveyLocked`). */
   siteSurveyLocked?: boolean;
+  /** Show the system type read-only (see `systemTypeLocked`). */
+  systemTypeLocked?: boolean;
+  /** The office names who handles a loan (`canSetLoanHandler`); others see it read-only. */
+  canSetLoanHandler?: boolean;
+  /** The loan handlers' names in use, offered as suggestions. */
+  loanHandlerNames?: readonly string[];
   error?: string;
   cancelHref: string;
   submitLabel: string;
@@ -155,6 +168,9 @@ export function WorkOrderForm({
         defaultPlan={wo?.plan_type}
         defaultLabel={wo?.plant_capacity}
         lockedPlan={wo?.project ? wo.plan_type : null}
+        defaultSystemType={wo?.system_type ?? null}
+        systemTypeRequired={!wo}
+        systemTypeLocked={systemTypeLocked}
       >
         <FormField label="Order date" htmlFor="order_date" required>
           <Input
@@ -211,6 +227,11 @@ export function WorkOrderForm({
       <FinancingFields
         defaultFinancing={wo?.financing_type}
         defaultBank={wo?.loan_bank_name}
+        loanHandler={{
+          canSet: canSetLoanHandler,
+          defaultValue: wo?.loan_handled_by ?? null,
+          names: loanHandlerNames,
+        }}
       />
 
       <FormField

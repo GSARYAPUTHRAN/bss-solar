@@ -39,7 +39,9 @@ import {
   parseSaleIds,
 } from "@/lib/domain/duplicate-sales";
 import { canEditContractTerms } from "@/lib/domain/payment";
+import { canSetLoanHandler } from "@/lib/domain/loan-handler";
 import { feasibilityDateRefusal } from "@/lib/domain/project-settings";
+import { systemTypeLocked } from "@/lib/domain/work-order-system-type";
 import { isOfficeRole } from "@/lib/domain/role";
 import {
   approvalBlockedMessage,
@@ -93,8 +95,14 @@ function coordinatorFailure({ error, code }: { error: string; code?: string }): 
 export async function createWorkOrder(formData: FormData) {
   const profile = await requireWorkOrderRole();
 
-  // A solar sale comes with its KSEB feasibility date: the 30 days start there.
-  const parsed = parseWorkOrderForm(formData, todayISO(), { requireFeasibilityDate: true });
+  // A solar sale comes with its KSEB feasibility date (the 30 days start
+  // there) and says whether it is On-grid or Hybrid. Only the office may name
+  // who handles a loan.
+  const parsed = parseWorkOrderForm(formData, todayISO(), {
+    requireFeasibilityDate: true,
+    requireSystemType: true,
+    canSetLoanHandler: canSetLoanHandler(profile.role),
+  });
   if (!parsed.ok) redirect(withError("/work-orders/new", parsed.error));
 
   const directory = await profilesRepository.coordinatorDirectory();
@@ -211,6 +219,11 @@ export async function createWorkOrder(formData: FormData) {
  * — e.g. a cancelled project must say when it stopped), checked here so the
  * person gets a sentence rather than a constraint name.
  *
+ * The system type (On-grid / Hybrid) follows the feasibility date's lock, and
+ * the database moves the project's with it while the project still had the old
+ * type or none (lib/domain/work-order-system-type.ts). Who handles a loan is
+ * the office's to set; switching the sale off a loan clears it.
+ *
  * A project reads its client, capacity, financials and KSEB details straight
  * from the work order (live joins, nothing denormalised), so an edit here is
  * immediately visible on the project — the project routes are revalidated so no
@@ -238,6 +251,12 @@ export async function updateWorkOrder(formData: FormData) {
     // with its date, as one logged that way does. (Still a custom plan, the
     // order carries none, so this asks nothing.)
     requireFeasibilityDate: workOrder.plan_type !== "solar",
+    // The same for the system type: an older solar sale may stay without one.
+    requireSystemType: workOrder.plan_type !== "solar",
+    previousSystemType: workOrder.system_type ?? null,
+    systemTypeLocked: systemTypeLocked(profile.role, workOrder),
+    canSetLoanHandler: canSetLoanHandler(profile.role),
+    previousLoanHandler: workOrder.loan_handled_by ?? null,
   });
   if (!parsed.ok) redirect(withError(editPath, parsed.error));
 

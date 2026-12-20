@@ -111,7 +111,13 @@ const BODY = {
   financing_type: "self",
   loan_bank_name: "Ignored Bank",
   feasibility_date: FEASIBILITY,
+  system_type: "on_grid",
 };
+
+/** A body without some of its fields. */
+function without(body: Record<string, string>, ...keys: string[]): Record<string, string> {
+  return Object.fromEntries(Object.entries(body).filter(([key]) => !keys.includes(key)));
+}
 
 /** A form body; an array value posts the field once per entry, in order. */
 function form(fields: Record<string, string | string[]>): FormData {
@@ -535,6 +541,85 @@ describe("updateWorkOrder", () => {
       /^REDIRECT:\/work-orders\/wo-1\?flash=/,
     );
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  describe("who handles the loan", () => {
+    const LOAN = { ...BODY, id: "wo-1", financing_type: "loan" };
+
+    it("the office names the person", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
+      workOrders.byId.mockResolvedValue(pendingOrder({ status: "approved", financing_type: "loan" }));
+      await expect(updateWorkOrder(form({ ...LOAN, loan_handled_by: " Anu Thomas " }))).rejects.toThrow(
+        /^REDIRECT:\/work-orders\/wo-1\?flash=/,
+      );
+      expect(workOrders.update).toHaveBeenCalledWith(
+        "wo-1",
+        expect.objectContaining({ loan_handled_by: "Anu Thomas" }),
+      );
+    });
+
+    it("a coordinator may not: nothing is written", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+      workOrders.byId.mockResolvedValue(pendingOrder({ financing_type: "loan", loan_handled_by: "Anu" }));
+      await expect(updateWorkOrder(form({ ...LOAN, loan_handled_by: "Rahul" }))).rejects.toThrow(
+        /^REDIRECT:\/work-orders\/wo-1\/edit\?error=Only%20the%20office/,
+      );
+      expect(workOrders.update).not.toHaveBeenCalled();
+    });
+
+    it("a coordinator's edit leaves the office's choice alone", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+      workOrders.byId.mockResolvedValue(pendingOrder({ financing_type: "loan", loan_handled_by: "Anu" }));
+      await expect(updateWorkOrder(form(LOAN))).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\?flash=/);
+      const patch = workOrders.update.mock.calls[0][1];
+      expect("loan_handled_by" in patch).toBe(false);
+    });
+
+    it("a coordinator may not name one when logging a sale either", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+      await expect(
+        createWorkOrder(form({ ...BODY, financing_type: "loan", loan_handled_by: "Rahul" })),
+      ).rejects.toThrow(/^REDIRECT:\/work-orders\/new\?error=Only%20the%20office/);
+      expect(workOrders.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the system type", () => {
+    it("a new solar sale must say On-grid or Hybrid", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+      const withoutType = without(BODY, "system_type");
+      await expect(createWorkOrder(form(withoutType))).rejects.toThrow(
+        /^REDIRECT:\/work-orders\/new\?error=Choose%20whether/,
+      );
+      expect(workOrders.create).not.toHaveBeenCalled();
+    });
+
+    it("a new solar sale stores the choice", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+      await expect(createWorkOrder(form({ ...BODY, system_type: "hybrid" }))).rejects.toThrow(/^REDIRECT:/);
+      expect(workOrders.create).toHaveBeenCalledWith(expect.objectContaining({ system_type: "hybrid" }));
+    });
+
+    it("an older solar sale without one still saves", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+      workOrders.byId.mockResolvedValue(pendingOrder({ system_type: null }));
+      const withoutType = without(BODY, "system_type");
+      await expect(updateWorkOrder(form({ ...withoutType, id: "wo-1" }))).rejects.toThrow(
+        /^REDIRECT:\/work-orders\/wo-1\?flash=/,
+      );
+      expect(workOrders.update).toHaveBeenCalledWith("wo-1", expect.objectContaining({ system_type: null }));
+    });
+
+    it("a coordinator may not change it once the office has reviewed the order", async () => {
+      vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
+      workOrders.byId.mockResolvedValue(pendingOrder({ status: "approved", system_type: "on_grid" }));
+      // The reviewed order's form leaves the locked money out.
+      const details = without(BODY, "total_cost", "advance_amount");
+      await expect(updateWorkOrder(form({ ...details, id: "wo-1", system_type: "hybrid" }))).rejects.toThrow(
+        /^REDIRECT:\/work-orders\/wo-1\/edit\?error=Ask%20the%20office/,
+      );
+      expect(workOrders.update).not.toHaveBeenCalled();
+    });
   });
 
   describe("the plan", () => {

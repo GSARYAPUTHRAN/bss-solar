@@ -1,5 +1,6 @@
 import { Field, FieldGrid, Section } from "@/components/layout";
 import { Separator } from "@/components/ui/separator";
+import { loanHandlerLabel } from "@/lib/domain/loan-handler";
 import { FINANCING_LABELS } from "@/lib/domain/payment";
 import { formatDate } from "@/lib/format";
 import type { ProjectWorkOrder } from "@/server/data/projects.repository";
@@ -17,6 +18,7 @@ export function ProjectClientDetails({
 }) {
   const wo = workOrder;
   const financing = wo?.financing_type ?? "self";
+  const handledBy = wo ? loanHandlerLabel(wo) : null;
 
   return (
     <Section
@@ -36,6 +38,7 @@ export function ProjectClientDetails({
               : FINANCING_LABELS[financing]
           }
         />
+        {handledBy !== null && <Field label="Loan handled by" value={handledBy} />}
         <Field label="Order date" value={formatDate(wo?.order_date)} />
         <Field label="Address" value={<MapsLink address={wo?.address} />} />
         <Field label="Location" value={<LocationLink locationUrl={wo?.location_url} />} />
