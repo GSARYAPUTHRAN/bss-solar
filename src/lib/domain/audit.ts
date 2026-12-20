@@ -6,6 +6,7 @@
  * database — so all of it is unit-tested.
  */
 import { spreadsheetText, toCsv } from "@/lib/csv";
+import { SYSTEM_TYPE_LABELS, type SystemType } from "./plant-details";
 
 /** One row of the listing (audit_search), as the page uses it. */
 export interface AuditEntry {
@@ -100,6 +101,8 @@ const COLUMN_NAMES: Record<string, string> = {
   kseb_section: "KSEB section",
   financing_type: "financing",
   loan_bank_name: "bank",
+  loan_handled_by: "loan handled by",
+  system_type: "system type",
   feasibility_date: "feasibility date",
   site_survey_on: "site survey on",
   location_url: "location link",
@@ -245,6 +248,9 @@ export function formatValue(column: string, value: unknown, names?: NameLookup):
   }
   if (typeof value === "string") {
     if (PERSON.has(column)) return nameOf(names, value) ?? value;
+    if (column === "system_type" && Object.hasOwn(SYSTEM_TYPE_LABELS, value)) {
+      return SYSTEM_TYPE_LABELS[value as SystemType];
+    }
     if (DATE_ONLY.test(value)) {
       const d = new Date(`${value}T00:00:00+05:30`);
       return Number.isNaN(d.getTime()) ? value : dayFormat.format(d);
