@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { ACCOUNTS, signedInPage } from "./support/accounts";
 import { expectFlash } from "./support/flash";
 import { expectNoSidewaysScroll, expectTapTarget } from "./support/layout";
-import { displayDate, istDaysAgo } from "./support/work-orders";
+import { chooseSystemType, displayDate, istDaysAgo } from "./support/work-orders";
 
 /**
  * The Meter Installation step and the two-date approval gate (2026-12-20).
@@ -163,6 +163,7 @@ test.describe("the approval gate", () => {
     await rahul.getByLabel(/plant capacity/i).fill("3kW");
     await rahul.getByLabel(/total cost/i).fill("195000");
     await rahul.getByLabel(/kseb feasibility date/i).fill(istDaysAgo(5));
+    await chooseSystemType(rahul);
     await rahul.getByRole("button", { name: /create work order|submit/i }).click();
     await expectFlash(rahul, /work order/i);
     await rahul.goto(`/work-orders?q=${encodeURIComponent(SALE)}`);
