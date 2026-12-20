@@ -281,6 +281,7 @@ describe("parseImportRow — required columns and defaults", () => {
       client_phone: null,
       address: null,
       plan_type: "solar",
+      system_type: null,
       plant_capacity: "3kW",
       total_cost: 195000,
       advance_amount: 0,
@@ -305,6 +306,30 @@ describe("parseImportRow — required columns and defaults", () => {
       cancellation_remarks: null,
       payments: [],
     });
+  });
+
+  it("reads the system type however the sheet spells it", () => {
+    const spellings: [string, string][] = [
+      ["On-grid", "on_grid"],
+      ["On grid", "on_grid"],
+      ["Ongrid", "on_grid"],
+      ["on_grid", "on_grid"],
+      ["Hybrid", "hybrid"],
+      ["HYBRID", "hybrid"],
+      ["Off-grid", "off_grid"],
+      ["Offgrid", "off_grid"],
+    ];
+    for (const [written, stored] of spellings) {
+      const row = parsed({ ...BASE, system_type: written });
+      expect(row.system_type).toBe(stored);
+    }
+  });
+
+  it("refuses a system type it does not know, and one on a custom plan", () => {
+    expect(problems({ ...BASE, system_type: "solar" })).toContain('system_type "solar" is not recognised');
+    expect(
+      problems({ ...BASE, plan_type: "custom", plant_capacity: "1 panel", system_type: "Hybrid" }),
+    ).toContain("a custom plan has no system type");
   });
 
   it("reports every missing required column at once", () => {
