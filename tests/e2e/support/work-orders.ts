@@ -61,4 +61,21 @@ export async function fillFeasibilityDate(
   if ((await survey.count()) > 0 && (await survey.isEnabled())) {
     await survey.fill(typeof daysAgoOrDate === "string" ? daysAgoOrDate : istDaysAgo(daysAgoOrDate + 2));
   }
+  await chooseSystemType(page);
+}
+
+/**
+ * Since 2026-12-23 a new solar sale also says whether it is On-grid or Hybrid.
+ * Picks `type` (On-grid by default) when the form asks and nothing is chosen
+ * yet — a spec that chose one itself keeps it. The radio is visually hidden in
+ * its segmented-control label, which is what a person taps.
+ */
+export async function chooseSystemType(
+  page: Page,
+  type: "On-grid" | "Hybrid" = "On-grid",
+): Promise<void> {
+  const choices = page.locator('input[name="system_type"]:enabled');
+  if ((await choices.count()) === 0) return;
+  if ((await page.locator('input[name="system_type"]:checked').count()) > 0) return;
+  await page.locator("label").filter({ hasText: new RegExp(`^${type}$`) }).click();
 }
