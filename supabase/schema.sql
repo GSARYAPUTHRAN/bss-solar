@@ -364,6 +364,17 @@ create table work_orders (
   location_url text,
   -- The day the site survey was done (solar only, never in the future).
   site_survey_on date,
+  -- On-grid / off-grid / hybrid (solar only), chosen with the sale; a new
+  -- project takes it (t_proj_system_type_inherit).
+  system_type text
+    constraint work_orders_system_type_valid
+    check (system_type is null or system_type in ('on_grid', 'off_grid', 'hybrid')),
+  -- The office person who looks after the loan (loan sales only; office-set).
+  loan_handled_by text
+    constraint work_orders_loan_handled_by_valid
+    check (loan_handled_by is null
+           or (loan_handled_by = btrim(loan_handled_by)
+               and char_length(loan_handled_by) between 1 and 100)),
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -375,8 +386,17 @@ create table work_orders (
     check (plan_type = 'solar' or site_survey_on is null),
   constraint work_orders_location_url_https
     check (location_url is null
-           or (location_url ~ '^https://[^[:space:]]+$' and char_length(location_url) <= 2000))
+           or (location_url ~ '^https://[^[:space:]]+$' and char_length(location_url) <= 2000)),
+  -- Cleared by guard_work_order_update rather than refused.
+  constraint work_orders_system_type_solar_only
+    check (plan_type = 'solar' or system_type is null),
+  constraint work_orders_loan_handler_loan_only
+    check (financing_type = 'loan' or loan_handled_by is null)
 );
+comment on column work_orders.system_type is
+  'On-grid, off-grid or hybrid (solar only), chosen with the sale. A new project takes it; an edit moves the project''s too while the project still had the old value or none.';
+comment on column work_orders.loan_handled_by is
+  'The name of the office person who looks after the loan (loan sales only). Set by the office only.';
 comment on column work_orders.feasibility_date is
   'The KSEB feasibility date (solar only), captured with the sale. Kept equal to projects.feasibility_date — the clock''s column — by trigger. Valid 30 days, never renewed.';
 
@@ -1548,7 +1568,10 @@ grant execute on function switch_role(user_role) to authenticated, service_role;
 -- received and the balance), nor its KSEB feasibility date once one is set (a
 -- missing one may still be added). A date they give — new or changed — is
 -- today or earlier (IST): it becomes the project's clock. In EVERY context the
--- plan is fixed once the work order has a project.
+-- plan is fixed once the work order has a project. (2026-12-23) The system
+-- type follows the feasibility date's rule; only the office sets or changes
+-- loan_handled_by; a non-loan sale's handler and a non-solar plan's system type
+-- are cleared in every context (so the previous build's writes still save).
 create or replace function public.guard_work_order_update()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -1556,6 +1579,16 @@ begin
      and exists (select 1 from projects p where p.work_order_id = new.id) then
     raise exception 'The plan is fixed once the work order has a project'
       using errcode = '23514';
+  end if;
+
+  -- In every context: a sale that is not on a loan has no loan handler, and a
+  -- plan that is not solar has no system type. Cleared, not refused, so a
+  -- write that does not name them (the previous build) still saves.
+  if new.financing_type is distinct from 'loan' then
+    new.loan_handled_by := null;
+  end if;
+  if new.plan_type is distinct from 'solar' then
+    new.system_type := null;
   end if;
 
   -- In every context: the survey day is never in the future, and a solar work
@@ -1592,6 +1625,10 @@ begin
         raise exception 'A new work order starts as pending; only the office can approve or reject it'
           using errcode = '42501';
       end if;
+      if new.loan_handled_by is not null then
+        raise exception 'Only the office can choose who handles the loan'
+          using errcode = '42501';
+      end if;
       return new;
     end if;
 
@@ -1621,6 +1658,19 @@ begin
     if old.status <> 'pending'
        and new.site_survey_on is distinct from old.site_survey_on then
       raise exception 'Only the office can change the site survey date of an approved or rejected work order'
+        using errcode = '42501';
+    end if;
+    if old.status <> 'pending'
+       and old.system_type is not null
+       and new.system_type is distinct from old.system_type then
+      raise exception 'Only the office can change the system type of an approved or rejected work order'
+        using errcode = '42501';
+    end if;
+    -- Still a loan, and the name changed (a switch away from a loan clears it
+    -- above, which is not the coordinator choosing a handler).
+    if new.financing_type = 'loan'
+       and new.loan_handled_by is distinct from old.loan_handled_by then
+      raise exception 'Only the office can choose who handles the loan'
         using errcode = '42501';
     end if;
   end if;
@@ -1718,6 +1768,42 @@ create trigger t_wo_sync_feasibility
   after update of feasibility_date on work_orders
   for each row when (old.feasibility_date is distinct from new.feasibility_date)
   execute function sync_work_order_feasibility();
+
+-- ---- The system type: the project's follows the sale's (2026-12-23) --------
+-- (a) A new project takes its work order's system type (approval, the import)
+--     unless it brings its own.
+create or replace function public.inherit_work_order_system_type()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.system_type := coalesce(
+    new.system_type,
+    (select w.system_type from work_orders w where w.id = new.work_order_id)
+  );
+  return new;
+end;
+$$;
+create trigger t_proj_system_type_inherit
+  before insert on projects
+  for each row execute function inherit_work_order_system_type();
+
+-- (b) An edit of the sale's system type moves the project's while the project
+--     still had the old value or none — never one the office set differently
+--     (the plant as built). Clearing the sale's leaves the project's alone.
+create or replace function public.sync_work_order_system_type()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update projects
+     set system_type = new.system_type
+   where work_order_id = new.id
+     and new.system_type is not null
+     and (system_type is null or system_type = old.system_type);
+  return null;
+end;
+$$;
+create trigger t_wo_sync_system_type
+  after update of system_type on work_orders
+  for each row when (old.system_type is distinct from new.system_type)
+  execute function sync_work_order_system_type();
 
 -- (c) A project's date (the import, the office's correction, the date KSEB
 --     clearance captures) is the work order's too.
@@ -2680,7 +2766,10 @@ select
   consumer_key(w.consumer_number) as consumer_key,
   digits_only(w.client_phone) as client_phone_digits,
   w.location_url,
-  digits_only(w.consumer_number) as consumer_digits
+  digits_only(w.consumer_number) as consumer_digits,
+  -- 2026-12-23
+  w.system_type,
+  w.loan_handled_by
 from work_orders w
 left join projects pr on pr.work_order_id = w.id
 left join lateral (
@@ -2705,6 +2794,19 @@ left join lateral (
   from payments p
   where p.work_order_id = w.id
 ) pay on true;
+
+-- The loan handlers' names in use, A to Z — the list's filter and the form's
+-- suggestions. INVOKER: the caller's RLS on work_orders applies.
+create or replace function public.loan_handler_names()
+returns setof text
+language sql stable security invoker set search_path = public as $$
+  select distinct w.loan_handled_by
+  from work_orders w
+  where w.loan_handled_by is not null
+  order by 1;
+$$;
+revoke execute on function public.loan_handler_names() from public, anon;
+grant execute on function public.loan_handler_names() to authenticated, service_role;
 
 create view projects_list
 with (security_invoker = true) as
@@ -4290,6 +4392,9 @@ begin
       if v_plan = 'custom' and v_survey is not null then
         raise exception 'A custom plan has no site survey date';
       end if;
+      if v_plan = 'custom' and nullif(r->>'system_type', '') is not null then
+        raise exception 'A custom plan has no system type';
+      end if;
       if v_completed and v_feasibility is not null
          and nullif(r->>'commissioned_on', '') is null then
         raise exception 'commissioned_on is required when a commissioned project has a feasibility_date';
@@ -4305,7 +4410,8 @@ begin
         coordinator_id, client_name, client_phone, address, plant_capacity, plan_type,
         advance_amount, advance_method, advance_paid_on, advance_reference,
         total_cost, order_date, status, consumer_number,
-        kseb_section, financing_type, loan_bank_name, notes, site_survey_on
+        kseb_section, financing_type, loan_bank_name, notes, site_survey_on,
+        system_type
       ) values (
         v_ids[1],
         btrim(r->>'client_name'),
@@ -4325,7 +4431,8 @@ begin
         coalesce(nullif(r->>'financing_type', '')::financing_type, 'self'),
         nullif(btrim(r->>'loan_bank_name'), ''),
         nullif(btrim(r->>'notes'), ''),
-        v_survey
+        v_survey,
+        nullif(r->>'system_type', '')
       )
       returning id into v_wo;
 

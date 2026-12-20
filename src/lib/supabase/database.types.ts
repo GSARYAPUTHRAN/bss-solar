@@ -1111,6 +1111,7 @@ export type Database = {
           id: string;
           kseb_section: string | null;
           loan_bank_name: string | null;
+          loan_handled_by: string | null;
           location_url: string | null;
           notes: string | null;
           order_date: string;
@@ -1119,6 +1120,7 @@ export type Database = {
           plant_capacity_kw: number | null;
           site_survey_on: string | null;
           status: Database["public"]["Enums"]["work_order_status"];
+          system_type: string | null;
           total_cost: number;
           updated_at: string;
         };
@@ -1139,6 +1141,7 @@ export type Database = {
           id?: string;
           kseb_section?: string | null;
           loan_bank_name?: string | null;
+          loan_handled_by?: string | null;
           location_url?: string | null;
           notes?: string | null;
           order_date?: string;
@@ -1147,6 +1150,7 @@ export type Database = {
           plant_capacity_kw?: never;
           site_survey_on?: string | null;
           status?: Database["public"]["Enums"]["work_order_status"];
+          system_type?: string | null;
           total_cost?: number;
           updated_at?: string;
         };
@@ -1166,6 +1170,7 @@ export type Database = {
           id?: string;
           kseb_section?: string | null;
           loan_bank_name?: string | null;
+          loan_handled_by?: string | null;
           location_url?: string | null;
           notes?: string | null;
           order_date?: string;
@@ -1174,6 +1179,7 @@ export type Database = {
           plant_capacity_kw?: never;
           site_survey_on?: string | null;
           status?: Database["public"]["Enums"]["work_order_status"];
+          system_type?: string | null;
           total_cost?: number;
           updated_at?: string;
         };
@@ -1544,6 +1550,7 @@ export type Database = {
           kseb_section: string | null;
           last_payment_on: string | null;
           loan_bank_name: string | null;
+          loan_handled_by: string | null;
           location_url: string | null;
           notes: string | null;
           order_date: string | null;
@@ -1555,6 +1562,7 @@ export type Database = {
           project_id: string | null;
           refunded_total: number | null;
           status: Database["public"]["Enums"]["work_order_status"] | null;
+          system_type: string | null;
           total_cost: number | null;
           updated_at: string | null;
           written_off_total: number | null;
@@ -1897,6 +1905,10 @@ export type Database = {
       is_superadmin: { Args: Record<PropertyKey, never>; Returns: boolean };
       is_supervisor: { Args: Record<PropertyKey, never>; Returns: boolean };
       ist_today: { Args: Record<PropertyKey, never>; Returns: string };
+      loan_handler_names: {
+        Args: Record<PropertyKey, never>;
+        Returns: string[];
+      };
       log_audit_event: {
         Args: {
           p_action: string;
