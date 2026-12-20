@@ -2,7 +2,17 @@ import { describe, expect, it } from "vitest";
 import { ADVANCE_WITHOUT_AMOUNT_ERROR } from "@/lib/domain/advance";
 import { CAPACITY_PROBLEM } from "@/lib/domain/capacity";
 import { PAYMENT_LIMITS } from "@/lib/domain/payment-limits";
+import {
+  LOAN_HANDLER_MAX,
+  LOAN_HANDLER_OFFICE_ONLY_ERROR,
+  LOAN_HANDLER_TOO_LONG_ERROR,
+} from "@/lib/domain/loan-handler";
 import { MAP_LINK_PROBLEM } from "@/lib/domain/service-plant";
+import {
+  SYSTEM_TYPE_CHOICE_ERROR,
+  SYSTEM_TYPE_LOCKED_ERROR,
+  SYSTEM_TYPE_REQUIRED_ERROR,
+} from "@/lib/domain/work-order-system-type";
 import {
   FEASIBILITY_LOCKED_ERROR,
   FEASIBILITY_REQUIRED_ERROR,
@@ -36,6 +46,7 @@ const VALID = {
   financing_type: "loan",
   loan_bank_name: "State Bank of India",
   feasibility_date: "2026-09-20",
+  system_type: "hybrid",
 };
 
 function errorOf(result: { ok: boolean } & ({ error: string } | { data: unknown })) {
@@ -65,6 +76,7 @@ describe("parseWorkOrderForm", () => {
         loan_bank_name: "State Bank of India",
         feasibility_date: "2026-09-20",
         site_survey_on: null,
+        system_type: "hybrid",
       },
     });
   });
@@ -609,5 +621,99 @@ describe("parseWorkOrderForm — the site's Google Maps link", () => {
   it("leaves the stored link alone when the form has no such field", () => {
     const res = parseWorkOrderForm(form(VALID), TODAY);
     expect(res.ok && "location_url" in res.data).toBe(false);
+  });
+});
+
+describe("parseWorkOrderForm — the system type", () => {
+  const WITHOUT_TYPE: Record<string, string> = Object.fromEntries(
+    Object.entries(VALID).filter(([key]) => key !== "system_type"),
+  );
+
+  it("is required on a new solar order", () => {
+    const res = parseWorkOrderForm(form(WITHOUT_TYPE), TODAY, { requireSystemType: true });
+    expect(errorOf(res)).toBe(SYSTEM_TYPE_REQUIRED_ERROR);
+    expect(
+      errorOf(parseWorkOrderForm(form({ ...VALID, system_type: "" }), TODAY, { requireSystemType: true })),
+    ).toBe(SYSTEM_TYPE_REQUIRED_ERROR);
+  });
+
+  it("takes On-grid or Hybrid (and a stored Off-grid), nothing else", () => {
+    for (const type of ["on_grid", "hybrid", "off_grid"]) {
+      const res = parseWorkOrderForm(form({ ...VALID, system_type: type }), TODAY, { requireSystemType: true });
+      expect(res.ok && res.data.system_type).toBe(type);
+    }
+    expect(errorOf(parseWorkOrderForm(form({ ...VALID, system_type: "grid" }), TODAY))).toBe(
+      SYSTEM_TYPE_CHOICE_ERROR,
+    );
+  });
+
+  it("is optional when editing an older solar sale that has none, and keeps a stored one", () => {
+    const none = parseWorkOrderForm(form(WITHOUT_TYPE), TODAY, { previousSystemType: null });
+    expect(none.ok && none.data.system_type).toBeNull();
+    const kept = parseWorkOrderForm(form(WITHOUT_TYPE), TODAY, { previousSystemType: "hybrid" });
+    expect(kept.ok && kept.data.system_type).toBe("hybrid");
+  });
+
+  it("is never stored on a custom plan, required or not", () => {
+    const res = parseWorkOrderForm(
+      form({ ...VALID, plan_type: "custom", plant_capacity: "1 panel", feasibility_date: "" }),
+      TODAY,
+      { requireSystemType: true },
+    );
+    expect(res.ok && res.data.system_type).toBeNull();
+  });
+
+  it("refuses a coordinator's change once locked, but lets the stored type through", () => {
+    const locked = { previousSystemType: "on_grid" as const, systemTypeLocked: true };
+    expect(errorOf(parseWorkOrderForm(form(VALID), TODAY, locked))).toBe(SYSTEM_TYPE_LOCKED_ERROR);
+    const same = parseWorkOrderForm(form({ ...VALID, system_type: "on_grid" }), TODAY, locked);
+    expect(same.ok && same.data.system_type).toBe("on_grid");
+    const absent = parseWorkOrderForm(form(WITHOUT_TYPE), TODAY, locked);
+    expect(absent.ok && absent.data.system_type).toBe("on_grid");
+  });
+});
+
+describe("parseWorkOrderForm — who handles the loan", () => {
+  const office = { canSetLoanHandler: true };
+
+  it("lets the office name the person, trimmed to one line", () => {
+    const res = parseWorkOrderForm(form({ ...VALID, loan_handled_by: "  Anu   Thomas " }), TODAY, office);
+    expect(res.ok && res.data.loan_handled_by).toBe("Anu Thomas");
+  });
+
+  it("lets the office clear it, and refuses a name that is too long", () => {
+    const cleared = parseWorkOrderForm(form({ ...VALID, loan_handled_by: " " }), TODAY, {
+      ...office,
+      previousLoanHandler: "Anu",
+    });
+    expect(cleared.ok && cleared.data.loan_handled_by).toBeNull();
+    const long = "A".repeat(LOAN_HANDLER_MAX + 1);
+    expect(errorOf(parseWorkOrderForm(form({ ...VALID, loan_handled_by: long }), TODAY, office))).toBe(
+      LOAN_HANDLER_TOO_LONG_ERROR,
+    );
+  });
+
+  it("clears it when the sale is not on a loan", () => {
+    const res = parseWorkOrderForm(
+      form({ ...VALID, financing_type: "self", loan_handled_by: "Anu" }),
+      TODAY,
+      office,
+    );
+    expect(res.ok && res.data.loan_handled_by).toBeNull();
+  });
+
+  it("leaves the stored name alone when the form has no such field", () => {
+    const res = parseWorkOrderForm(form(VALID), TODAY, office);
+    expect(res.ok && "loan_handled_by" in res.data).toBe(false);
+  });
+
+  it("refuses a coordinator who posts a different name, and ignores the stored one posted back", () => {
+    expect(
+      errorOf(parseWorkOrderForm(form({ ...VALID, loan_handled_by: "Me" }), TODAY, { previousLoanHandler: "Anu" })),
+    ).toBe(LOAN_HANDLER_OFFICE_ONLY_ERROR);
+    const same = parseWorkOrderForm(form({ ...VALID, loan_handled_by: "Anu" }), TODAY, {
+      previousLoanHandler: "Anu",
+    });
+    expect(same.ok && "loan_handled_by" in same.data).toBe(false);
   });
 });

@@ -10,6 +10,8 @@ import { WORK_ORDER_SEARCH, searchFilter } from "@/lib/search";
 import type { AdvanceDetails } from "@/lib/domain/advance";
 import { normalizeCoordinatorIds } from "@/lib/domain/coordinators";
 import { isFinancingType } from "@/lib/domain/payment";
+import { parseLoanHandlerFilter } from "@/lib/domain/loan-handler";
+import type { SystemType } from "@/lib/domain/plant-details";
 import { isPlanFilter } from "@/lib/domain/project-list";
 import { isWorkOrderStatusFilter } from "@/lib/domain/work-order-list";
 import { oneToOne } from "./embeds";
@@ -51,7 +53,8 @@ const SELECT = `id, coordinator_id, client_name, client_phone, address,
   plan_type, plant_capacity, plant_capacity_kw, advance_amount, advance_method,
   advance_paid_on, advance_reference, total_cost, order_date,
   status, consumer_number, notes, kseb_section, financing_type, loan_bank_name,
-  feasibility_date, site_survey_on, location_url, created_at, updated_at,
+  feasibility_date, site_survey_on, location_url, system_type, loan_handled_by,
+  created_at, updated_at,
   coordinators:work_order_coordinators!work_order_coordinators_work_order_id_fkey(
     coordinator_id, sort_order, created_at,
     profile:profiles!work_order_coordinators_coordinator_id_fkey(id, full_name)
@@ -155,6 +158,17 @@ export interface WorkOrderDetailsInput {
    * it). Left out, the stored link is kept (a form from before the field).
    */
   location_url?: string | null;
+  /**
+   * On-grid / off-grid / hybrid (solar only — the database clears one on a
+   * custom plan). Left out, the stored type is kept.
+   */
+  system_type?: SystemType | null;
+  /**
+   * Who in the office handles the loan (loan sales only — the database clears
+   * it otherwise, and refuses a change from anyone but the office). Left out,
+   * the stored name is kept.
+   */
+  loan_handled_by?: string | null;
 }
 
 /**
@@ -277,6 +291,14 @@ export const workOrdersRepository = {
       }
       const plan = params.filters.plan;
       if (isPlanFilter(plan)) query = query.eq("plan_type", plan);
+      // Who handles the loan: one person's loan files, or the loans nobody
+      // has been named for yet.
+      const handler = parseLoanHandlerFilter(params.filters.handler);
+      if (handler?.kind === "none") {
+        query = query.eq("financing_type", "loan").is("loan_handled_by", null);
+      } else if (handler?.kind === "name") {
+        query = query.eq("loan_handled_by", handler.name);
+      }
       // "Money still to collect" across the CRM, regardless of project stage. A
       // cancelled or refunded project's balance is no longer receivable, and a
       // rejected sale without a project was never owed (one with a live
@@ -331,6 +353,18 @@ export const workOrdersRepository = {
       .eq("id", id)
       .maybeSingle();
     return data ? mapWorkOrder(data as Record<string, unknown>) : null;
+  },
+
+  /**
+   * The loan handlers' names in use, A to Z (`loan_handler_names()`, under the
+   * caller's RLS) — the list's filter and the form's suggestions. A failed read
+   * is no names: both only offer them.
+   */
+  async loanHandlerNames(): Promise<string[]> {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("loan_handler_names");
+    if (error) return [];
+    return (data ?? []).filter((name): name is string => typeof name === "string");
   },
 
   /**

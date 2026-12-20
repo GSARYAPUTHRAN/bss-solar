@@ -1,6 +1,7 @@
 import { createWorkOrder } from "../actions";
 import { requireWorkOrderRole } from "@/lib/auth";
-import { profilesRepository } from "@/server/data";
+import { canSetLoanHandler } from "@/lib/domain/loan-handler";
+import { profilesRepository, workOrdersRepository } from "@/server/data";
 import { Page, PageHeader, Section } from "@/components/layout";
 import { WorkOrderForm } from "@/components/work-order-form";
 
@@ -15,7 +16,12 @@ export default async function NewWorkOrderPage({
   const { error } = await searchParams;
   // Everyone who can share a sale: a coordinator picks partners from it, the
   // office picks who the sale is logged for.
-  const directory = await profilesRepository.coordinatorDirectory();
+  // The office may name who handles a loan: the names in use are suggested.
+  const canSetHandler = canSetLoanHandler(profile.role);
+  const [directory, handlerNames] = await Promise.all([
+    profilesRepository.coordinatorDirectory(),
+    canSetHandler ? workOrdersRepository.loanHandlerNames() : Promise.resolve([]),
+  ]);
 
   return (
     <Page size="narrow">
@@ -33,6 +39,8 @@ export default async function NewWorkOrderPage({
             directory,
             viewer: { id: profile.id, full_name: profile.full_name, role: profile.role },
           }}
+          canSetLoanHandler={canSetHandler}
+          loanHandlerNames={handlerNames}
           cancelHref="/work-orders"
           submitLabel="Create Work Order"
           loadingText="Creating…"

@@ -5,8 +5,10 @@ import { FormField, FormGrid } from "@/components/layout";
 import { Input } from "@/components/ui/input";
 import { COMMON_CAPACITIES } from "@/lib/constants";
 import { PLAN_LABEL_MAX, PLAN_TYPE, PLAN_TYPES } from "@/lib/domain/plan";
+import type { SystemType } from "@/lib/domain/plant-details";
 import type { PlanType } from "@/lib/types";
 import { CapacityField } from "./capacity-field";
+import { SystemTypeField } from "./system-type-field";
 import { TOUCH_INPUT } from "./touch";
 
 const CUSTOM_HINT =
@@ -30,6 +32,9 @@ export function PlanFields({
   defaultPlan = "solar",
   defaultLabel,
   lockedPlan,
+  defaultSystemType = null,
+  systemTypeRequired = false,
+  systemTypeLocked = false,
   children,
 }: {
   /** The stored plan and label (an edit); a new order starts as a solar plant. */
@@ -37,6 +42,12 @@ export function PlanFields({
   defaultLabel?: string;
   /** Set once a project exists: the plan is shown, not chosen. */
   lockedPlan?: PlanType | null;
+  /** The stored system type (an edit). */
+  defaultSystemType?: SystemType | null;
+  /** A new solar order must choose On-grid or Hybrid. */
+  systemTypeRequired?: boolean;
+  /** Shown, not chosen (`systemTypeLocked`): nothing is posted, the server keeps it. */
+  systemTypeLocked?: boolean;
   children?: ReactNode;
 }) {
   const initial = lockedPlan ?? defaultPlan;
@@ -80,6 +91,17 @@ export function PlanFields({
             ))}
           </div>
         </fieldset>
+      )}
+
+      {/* A plan fixed as custom never becomes solar: no system type at all. */}
+      {lockedPlan !== "custom" && (
+        <SystemTypeField
+          defaultValue={defaultSystemType}
+          active={plan === "solar"}
+          // A custom plan switched to solar is a new solar sale: it must say.
+          required={systemTypeRequired || initial !== "solar"}
+          locked={systemTypeLocked}
+        />
       )}
 
       <FormGrid>
