@@ -45,6 +45,12 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * engineer_tickets(), so every chain through 20261218120200 ends with it — and
  * the two views are dropped before 20261218120200 replays (its narrower
  * CREATE OR REPLACE VIEW would be refused).
+ *
+ * 20261223120000 (the system type and who handles the loan) redefines
+ * guard_work_order_update and import_projects and appends columns to
+ * work_orders_list, so every chain that replays an older definition of one of
+ * them ends with it — and work_orders_list is dropped before 20261218120200
+ * replays, like the service views.
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -149,7 +155,7 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
  * and of the ones before.
  */
 const AFTER_TEAM_FEEDBACK_VIEWS =
-  "20261217130000+20261218120000+20261218120100+20261218120200+20261219120100+20261220120100+20261221120100";
+  "20261217130000+20261218120000+20261218120100+20261218120200+20261219120100+20261220120100+20261221120100+20261223120000";
 
 describe.each([
   ["20261104120000", "the purposes migration"],
@@ -167,21 +173,28 @@ describe.each([
     "the team-feedback views migration, then the documents-before-tracking, multi-role, service and single-pass KPIs ones",
   ],
   [
-    "20261218120000+20261218120100+20261218120200+20261220120100+20261221120100",
-    "the multi-role migration, then the two service ones, the milestone dates and steps one and the plant details one",
+    "20261218120000+20261218120100+20261218120200+20261220120100+20261221120100+20261223120000",
+    "the multi-role migration, then the two service ones, the milestone dates and steps one, the plant details one and the system type one",
   ],
   ["20261218120100", "the service-only plants migration"],
-  ["20261218120200+20261221120100", "the service views migration, then the plant details one"],
   [
-    "20261218120100+20261218120200+20261221120100",
-    "the two service migrations, then the plant details one",
+    "20261218120200+20261221120100+20261223120000",
+    "the service views migration, then the plant details and system type ones",
+  ],
+  [
+    "20261218120100+20261218120200+20261221120100+20261223120000",
+    "the two service migrations, then the plant details and system type ones",
   ],
   ["20261219120000", "the ledger request ids migration"],
   ["20261219120100", "the single-pass KPIs migration"],
   ["20261220120000", "the meter installation stage migration"],
-  ["20261220120100", "the milestone dates and steps migration"],
+  [
+    "20261220120100+20261223120000",
+    "the milestone dates and steps migration, then the system type one",
+  ],
   ["20261221120000", "the collection follow-ups migration"],
   ["20261221120100", "the plant details migration"],
+  ["20261223120000", "the system type and loan handler migration"],
 ])("re-running %s", (prefixes, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({
@@ -195,9 +208,11 @@ describe.each([
           // details, 20261221120100, appended columns), which CREATE OR REPLACE
           // VIEW refuses: drop them first; the chain ends with the migration
           // that puts today's back.
+          // So is the sales list since 20261223120000 appended its columns.
           if (prefix === "20261218120200") {
             await db.query("drop view if exists public.service_plants_list");
             await db.query("drop view if exists public.service_tickets_list");
+            await db.query("drop view if exists public.work_orders_list");
           }
           await db.query(body(prefix));
         }
