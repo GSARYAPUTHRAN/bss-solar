@@ -17,8 +17,8 @@ import type { TablesInsert } from "@/lib/supabase/database.types";
  * The service desk (migration 20261217120100):
  *   - a supervisor reads, raises and edits every ticket with the office's
  *     powers inside the ticket module (can_manage_tickets()), never deletes
- *     one, and reads no sales, money or other people's profiles — only the
- *     service engineers they assign;
+ *     one, and reads no sales, money or other people's profiles — only those
+ *     of the service engineers and supervisors they assign;
  *   - a coordinator raises a ticket for a client of theirs — open, unassigned,
  *     in their own name — and the request carries only the project, the type
  *     and the complaint (the service sheet, charges, dates and number are the
@@ -128,7 +128,7 @@ describe("a supervisor", () => {
     expect(data?.ticket_no).toMatch(/^BSS-\d{4}-\d{4,}$/);
   });
 
-  it("still assigns tickets to service engineers only", async () => {
+  it("still refuses a ticket to someone who is neither an engineer nor a supervisor", async () => {
     const supervisor = await signedInAs(USERS.supervisor);
     const { error } = await supervisor.from("service_tickets").insert({
       project_id: rahulOnly.projectId,
@@ -686,22 +686,21 @@ describe("profiles of the service engineers", () => {
   }
 
   it("are visible to supervisors and coordinators — and the supervisor sees nobody else", async () => {
-    // Everyone who HOLDS the engineer role — Faisal too, while he works as a
-    // coordinator.
-    const engineers = must(
-      await svc.from("profiles").select("id").contains("roles", ["service_engineer"]),
-      "engineers",
+    // Everyone who HOLDS a role a ticket may be assigned to — Faisal too,
+    // while he works as a coordinator, and the supervisors (2026-12-24).
+    const assignable = must(
+      await svc.from("profiles").select("id").overlaps("roles", ["service_engineer", "supervisor"]),
+      "assignable",
     ).map((p) => p.id);
-    expect(engineers).toEqual(expect.arrayContaining([ANIL, VINEETH, USERS.faisal.id]));
+    expect(assignable).toEqual(expect.arrayContaining([ANIL, VINEETH, USERS.faisal.id, SUPERVISOR]));
 
     const bySupervisor = await seenBy(USERS.supervisor);
-    expect(bySupervisor.map((p) => p.id).sort()).toEqual([...engineers, SUPERVISOR].sort());
+    expect(bySupervisor.map((p) => p.id).sort()).toEqual([...assignable].sort());
     expect(bySupervisor.find((p) => p.id === VINEETH)?.full_name).toBe("Vineeth Nair");
 
     for (const user of [USERS.rahul, USERS.sneha]) {
       const ids = (await seenBy(user)).map((p) => p.id);
-      expect(ids, user.email).toEqual(expect.arrayContaining(engineers));
-      expect(ids, user.email).not.toContain(SUPERVISOR);
+      expect(ids, user.email).toEqual(expect.arrayContaining(assignable));
       expect(ids, user.email).not.toContain(USERS.admin.id);
     }
   });

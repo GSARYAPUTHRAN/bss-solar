@@ -1265,12 +1265,12 @@ create policy profiles_delete on profiles for delete using (
 create policy profiles_select_partners on profiles for select using (
   id in (select my_partner_ids())
 );
--- Supervisors assign engineers and coordinators see who services their
--- clients: both read the profile rows of everyone who HOLDS the service
--- engineer role (name, roles, phone), whatever role they are working in now —
--- nobody else's.
+-- Supervisors assign tickets and coordinators see who services their
+-- clients: both read the profile rows of everyone who HOLDS a role a ticket
+-- may be assigned to — service engineer or supervisor (2026-12-24) — (name,
+-- roles, phone), whatever role they are working in now; nobody else's.
 create policy profiles_select_engineers on profiles for select using (
-  'service_engineer' = any (roles)
+  roles && '{service_engineer,supervisor}'::user_role[]
   and (select current_user_role())::text in ('supervisor', 'coordinator')
 );
 
@@ -1434,8 +1434,9 @@ create policy deleted_records_select on deleted_records for select using (can_de
 --    seat rule, everyone else by the first check.
 -- 3. Two integrity rules apply in EVERY context, the service role included,
 --    whenever the roles held change (never on a switch): nobody loses their
---    last role that can own a sale while they own or share one, and an
---    engineer hands over open tickets before giving up the role. Adding a role
+--    last role that can own a sale while they own or share one, and someone
+--    holding open tickets keeps a role that may hold them (service engineer
+--    or supervisor) until they are handed over. Adding a role
 --    is fine: a coordinator with sales may also be an engineer or a supervisor.
 create or replace function guard_profile_role()
 returns trigger language plpgsql security definer set search_path = public as $$
@@ -1523,14 +1524,16 @@ begin
           order by u.n), ' and ')
         using errcode = '23514';
     end if;
-    if 'service_engineer' = any (old.roles)
-       and not ('service_engineer' = any (new.roles))
+    -- A ticket may be held by a service engineer or a supervisor
+    -- (guard_service_ticket): someone with open tickets keeps one of the two.
+    if old.roles && '{service_engineer,supervisor}'::user_role[]
+       and not (new.roles && '{service_engineer,supervisor}'::user_role[])
        and exists (
          select 1 from service_tickets
          where assigned_to = new.id
            and status::text in ('open', 'scheduled', 'in_progress')
        ) then
-      raise exception 'This engineer still holds open service tickets — reassign them before changing the role'
+      raise exception 'This member still holds open service tickets — reassign them, or keep Service Engineer or Supervisor'
         using errcode = '23514';
     end if;
   end if;
@@ -2551,8 +2554,8 @@ $$;
 create trigger t_service_plants_guard before insert or update on service_plants
   for each row execute function guard_service_plant();
 
--- Service tickets: (a) only someone who HOLDS the service engineer role can
--- hold one, whichever role they are working in; (b) field staff
+-- Service tickets: (a) only someone who HOLDS the service engineer or the
+-- supervisor role can hold one, whichever role they are working in; (b) field staff
 -- may change ONLY the status, and only to in_progress / completed — the trigger
 -- diffs the whole row, so new columns (the site among them) are protected
 -- automatically; (c) a request raised by someone who does not manage tickets
@@ -2562,17 +2565,19 @@ create trigger t_service_plants_guard before insert or update on service_plants
 create or replace function guard_service_ticket()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  -- (a) Only a service engineer can hold a ticket: someone who HOLDS the role,
-  --     whichever of their roles they are working in. FOR SHARE: an office
-  --     edit taking the role away waits for this ticket, or this ticket waits
-  --     for the edit and then finds the role gone — never both.
+  -- (a) Only a service engineer or a supervisor can hold a ticket: someone
+  --     who HOLDS one of the roles, whichever of their roles they are working
+  --     in. FOR SHARE: an office edit taking the roles away waits for this
+  --     ticket, or this ticket waits for the edit and then finds them gone —
+  --     never both.
   if new.assigned_to is not null
      and (tg_op = 'INSERT' or new.assigned_to is distinct from old.assigned_to) then
     perform 1 from profiles
-     where id = new.assigned_to and 'service_engineer' = any (roles)
+     where id = new.assigned_to
+       and roles && '{service_engineer,supervisor}'::user_role[]
        for share;
     if not found then
-      raise exception 'A service ticket can only be assigned to a service engineer'
+      raise exception 'A service ticket can only be assigned to a service engineer or a supervisor'
         using errcode = '23514';
     end if;
   end if;
