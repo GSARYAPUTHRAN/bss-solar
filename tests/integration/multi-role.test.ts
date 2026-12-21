@@ -556,9 +556,9 @@ describe("what the roles held must keep", () => {
     });
   });
 
-  it("refuses taking the engineer's role from someone with open tickets, until they are closed", async () => {
+  it("refuses taking every role that may hold tickets from someone with open tickets, until they are closed", async () => {
     await rolledBack(async (db) => {
-      const message = "This engineer still holds open service tickets — reassign them before changing the role";
+      const message = "This member still holds open service tickets — reassign them, or keep Service Engineer or Supervisor";
       refused(await updateRoles(db, ADMIN, FAISAL, ["coordinator"]), "23514", message);
       refused(await updateRoles(db, null, FAISAL, ["coordinator"]), "23514", message);
       // The compat path (writing a role not held) is the same change.
@@ -567,12 +567,22 @@ describe("what the roles held must keep", () => {
         "insert into public.service_tickets (ticket_type, status, assigned_to) values ('adhoc', 'in_progress', $1)",
         [id],
       );
-      refused(await updateRole(db, ADMIN, id, "supervisor"), "23514", message);
-      refused(await updateRoles(db, ADMIN, id, ["coordinator", "supervisor"]), "23514", message);
+      // (Writing a role not held makes them that role only.)
+      refused(await updateRole(db, ADMIN, id, "admin"), "23514", message);
+      refused(await updateRoles(db, ADMIN, id, ["coordinator"]), "23514", message);
+      // A supervisor may hold tickets too: the engineer's role may go while
+      // Supervisor stays (the compat path to Supervisor alone included), but
+      // not both.
+      allowed(await updateRole(db, ADMIN, id, "supervisor"));
+      expect(await stored(db, id)).toEqual({ role: "supervisor", roles: ["supervisor"] });
+      allowed(await updateRoles(db, ADMIN, id, ["coordinator", "supervisor"]));
+      expect(await stored(db, id)).toEqual({ role: "supervisor", roles: ["coordinator", "supervisor"] });
+      refused(await updateRoles(db, ADMIN, id, ["coordinator"]), "23514", message);
+      refused(await updateRole(db, ADMIN, id, "admin"), "23514", message);
 
       await db.query("update public.service_tickets set status = 'completed' where assigned_to = $1", [id]);
-      allowed(await updateRoles(db, ADMIN, id, ["coordinator", "supervisor"]));
-      expect(await stored(db, id)).toEqual({ role: "coordinator", roles: ["coordinator", "supervisor"] });
+      allowed(await updateRoles(db, ADMIN, id, ["coordinator"]));
+      expect(await stored(db, id)).toEqual({ role: "coordinator", roles: ["coordinator"] });
     });
   });
 
@@ -651,7 +661,7 @@ describe("a role taken away at the moment work that needs it is given", () => {
     const p = await people.account(["coordinator", "service_engineer"], "coordinator");
     const { waited, outcome } = await race(takeAway(p.id, ["coordinator"]), scheduleFor(p.id));
     expect(waited, "the ticket waits for the office's edit").toBe(true);
-    refused(outcome, "23514", "A service ticket can only be assigned to a service engineer");
+    refused(outcome, "23514", "A service ticket can only be assigned to a service engineer or a supervisor");
   });
 
   it("refuses the office's edit when a ticket was given first", async () => {
@@ -662,7 +672,7 @@ describe("a role taken away at the moment work that needs it is given", () => {
       refused(
         outcome,
         "23514",
-        "This engineer still holds open service tickets — reassign them before changing the role",
+        "This member still holds open service tickets — reassign them, or keep Service Engineer or Supervisor",
       );
       const row = must(await svc.from("profiles").select("roles").eq("id", p.id).single(), "after race");
       expect(row.roles).toEqual(["coordinator", "service_engineer"]);
@@ -794,15 +804,19 @@ describe("checks on another person read the roles they hold", () => {
     });
   });
 
-  it("shows supervisors and coordinators everyone who holds the engineer's role, whatever they work as", async () => {
+  it("shows supervisors and coordinators everyone who may hold a ticket, whatever they work as", async () => {
     await rolledBack(async (db) => {
+      // A supervisor may be sent on a job too (2026-12-24): they are listed.
+      const supervisorToo = await person(db, ["coordinator", "supervisor"]);
       for (const who of [SUPERVISOR, RAHUL]) {
-        const seen = allowed(await as(db, who, "select id from public.profiles where id = $1", [FAISAL]));
-        expect(seen.rowCount, who).toBe(1);
+        for (const id of [FAISAL, supervisorToo]) {
+          const seen = allowed(await as(db, who, "select id from public.profiles where id = $1", [id]));
+          expect(seen.rowCount, `${who} sees ${id}`).toBe(1);
+        }
       }
-      // Someone who holds no engineer's role stays hidden.
-      const supervisorOnly = await person(db, ["coordinator", "supervisor"]);
-      const hidden = allowed(await as(db, SUPERVISOR, "select id from public.profiles where id = $1", [supervisorOnly]));
+      // Someone who holds neither role stays hidden.
+      const coordinatorOnly = await person(db, ["coordinator"]);
+      const hidden = allowed(await as(db, SUPERVISOR, "select id from public.profiles where id = $1", [coordinatorOnly]));
       expect(hidden.rowCount).toBe(0);
     });
   });
@@ -826,7 +840,7 @@ describe("checks on another person read the roles they hold", () => {
       refused(
         await as(db, SUPERVISOR, "update public.service_tickets set assigned_to = $2 where id = $1", [other, RAHUL]),
         "23514",
-        "A service ticket can only be assigned to a service engineer",
+        "A service ticket can only be assigned to a service engineer or a supervisor",
       );
     });
   });

@@ -255,14 +255,15 @@ describe("what a member can read", () => {
 
   it("shows partners each other's profile, and nobody else's", async () => {
     await sharedSale();
-    // Every coordinator also sees everyone who holds the service engineer role
-    // (who services their clients; profiles_select_engineers) — set aside here.
+    // Every coordinator also sees everyone who holds a role a ticket may be
+    // assigned to — service engineer or supervisor (who services their
+    // clients; profiles_select_engineers) — set aside here.
     const names = async (user: SeedUser) =>
       must(
         await (await signedInAs(user))
           .from("profiles")
           .select("id, full_name, phone")
-          .not("roles", "cs", "{service_engineer}"),
+          .not("roles", "ov", "{service_engineer,supervisor}"),
         "profiles",
       );
 
