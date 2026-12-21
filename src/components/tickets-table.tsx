@@ -20,7 +20,7 @@ import { TICKET_STATUS, statusOptions } from "@/lib/domain/status";
 import { UNASSIGNED_ENGINEER_FILTER } from "@/lib/domain/ticket-workflow";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { TICKET_SEARCH, matchesSearch, searchHref } from "@/lib/search";
-import type { ServiceEngineer } from "@/server/data/profiles.repository";
+import { ticketAssigneeLabel, type TicketAssignee } from "@/lib/domain/role";
 import type { TicketListRow, TicketType } from "@/lib/types";
 
 /** The list's "Age" sort (`?sort=age`): youngest first ascending. */
@@ -77,6 +77,24 @@ function MobileSummary({ ticket: t, now }: { ticket: TicketListRow; now: number 
 }
 
 /**
+ * The engineer filter's people: the viewer first as "Assigned to me" when
+ * tickets may be assigned to them, then everyone else by name, a supervisor
+ * who is not an engineer marked as one.
+ */
+export function engineerOptions(
+  engineers: readonly TicketAssignee[],
+  viewerId?: string,
+): { value: string; label: string }[] {
+  const me = engineers.find((e) => e.id === viewerId);
+  return [
+    ...(me ? [{ value: me.id, label: "Assigned to me" }] : []),
+    ...engineers
+      .filter((e) => e !== me)
+      .map((e) => ({ value: e.id, label: ticketAssigneeLabel(e) })),
+  ];
+}
+
+/**
  * The ticket list for everyone but engineers (they get their own worklist).
  *
  *   manager      the office and supervisors: every ticket, the charges, the
@@ -84,7 +102,9 @@ function MobileSummary({ ticket: t, now }: { ticket: TicketListRow; now: number 
  *   coordinator  their clients' tickets: no charges and no engineer filter;
  *                "Raise a ticket".
  *
- * `now` is the server's time (epoch ms) for the live age column.
+ * `now` is the server's time (epoch ms) for the live age column. `viewerId`:
+ * the signed-in person — when tickets may be assigned to them (a supervisor),
+ * the engineer filter offers "Assigned to me" first.
  */
 export function TicketsTable({
   tickets,
@@ -93,14 +113,16 @@ export function TicketsTable({
   viewer = "manager",
   now,
   server,
+  viewerId,
 }: {
   tickets: TicketListRow[];
-  engineers?: ServiceEngineer[];
+  engineers?: TicketAssignee[];
   /** The panel and inverter brands on record, for the managers' filters. */
   brands?: { panel: readonly string[]; inverter: readonly string[] };
   viewer?: "manager" | "coordinator";
   now: number;
   server?: { total: number; page: number; pageSize: number };
+  viewerId?: string;
 }) {
   const manager = viewer === "manager";
   const columns: ColumnDef<TicketListRow>[] = [
@@ -245,7 +267,7 @@ export function TicketsTable({
       options: [
         { value: "all", label: "All engineers" },
         { value: UNASSIGNED_ENGINEER_FILTER, label: "Unassigned" },
-        ...engineers.map((e) => ({ value: e.id, label: e.full_name })),
+        ...engineerOptions(engineers, viewerId),
       ],
       predicate: (t, v) =>
         v === UNASSIGNED_ENGINEER_FILTER ? t.assigned_to === null : t.assigned_to === v,
