@@ -5,12 +5,12 @@ import type { DirectoryAccount } from "./coordinator-match";
 import {
   WORK_ORDER_OWNER_ROLES,
   canDeleteRole,
+  canHoldTickets,
   canonicalRoles,
   deleteRolesLabel,
   holdsAnyRole,
   holdsOfficeRole,
   holdsOnlyRoles,
-  holdsRole,
   isOfficeRole,
   isSuperAdminRole,
   isUserRole,
@@ -25,10 +25,10 @@ import {
  *     shared by someone who holds a coordinator or office role — so a member
  *     of a shared sale counts as owning work exactly like the coordinator who
  *     logged it;
- *   - service tickets reference their engineer `on delete set null` and may
- *     only be held by someone who holds the service engineer role — so without
- *     these checks deleting an engineer, or taking the role away, would
- *     silently orphan their open tickets.
+ *   - service tickets reference their assignee `on delete set null` and may
+ *     only be held by someone who holds the service engineer or the
+ *     supervisor role — so without these checks deleting them, or taking both
+ *     roles away, would silently orphan their open tickets.
  *
  * A member HOLDS one or more roles (`roles`) and works in one of them (`role`).
  * The viewer — the signed-in admin — is judged by the role they work in, like
@@ -69,7 +69,7 @@ export function deletionBlocker(name: string, owned: OwnedWork): string | null {
     return `${name} still owns or shares ${sales}. Take them off those sales (Change coordinators on each work order) or delete that business first.`;
   }
   if (owned.activeTickets > 0) {
-    return `${name} still has ${openTickets(owned)}. Reassign them to another engineer first.`;
+    return `${name} still has ${openTickets(owned)}. Reassign them to another engineer or supervisor first.`;
   }
   return null;
 }
@@ -91,7 +91,8 @@ export function sameRoles(a: readonly UserRole[], b: readonly UserRole[]): boole
  *   - someone who owns or shares a sale keeps a role that can own one
  *     (coordinator or admin) — adding Service Engineer or Supervisor to a
  *     coordinator with sales is fine;
- *   - an engineer with open tickets keeps the Service Engineer role.
+ *   - someone with open tickets keeps a role that may hold them: Service
+ *     Engineer or Supervisor (either may go while the other stays).
  */
 export function roleChangeBlocker(change: {
   name: string;
@@ -113,12 +114,8 @@ export function roleChangeBlocker(change: {
     return `${name} owns or shares ${sales}. Only coordinators and admins can own sales work — keep Coordinator, or take them off those sales first.`;
   }
 
-  if (
-    holdsRole(from, "service_engineer") &&
-    !holdsRole(to, "service_engineer") &&
-    owned.activeTickets > 0
-  ) {
-    return `${name} still has ${openTickets(owned)}. Only service engineers can hold tickets — keep Service Engineer, or reassign them first.`;
+  if (canHoldTickets(from) && !canHoldTickets(to) && owned.activeTickets > 0) {
+    return `${name} still has ${openTickets(owned)}. Only service engineers and supervisors can hold tickets — keep Service Engineer or Supervisor, or reassign them first.`;
   }
 
   return null;

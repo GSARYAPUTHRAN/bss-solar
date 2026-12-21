@@ -21,7 +21,7 @@ export { profilesRepository } from "./profiles.repository";
 export type {
   Coordinator,
   DirectoryCoordinator,
-  ServiceEngineer,
+  TicketAssignee,
 } from "./profiles.repository";
 export { metricsRepository } from "./metrics.repository";
 export type { DashboardMetrics } from "./metrics.repository";

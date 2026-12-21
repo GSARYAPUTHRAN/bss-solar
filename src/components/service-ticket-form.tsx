@@ -12,7 +12,7 @@ import { updateTicket } from "@/app/(app)/tickets/actions";
 import { formatCurrency } from "@/lib/format";
 import { TICKET_STATUS_LABELS, TICKET_TYPE_LABELS } from "@/lib/constants";
 import { sheetPrefill } from "@/lib/domain/service-sheet";
-import type { ServiceEngineer } from "@/server/data/profiles.repository";
+import type { TicketAssignee } from "@/lib/domain/role";
 import type {
   MpptReading,
   ServiceTicket,
@@ -86,8 +86,8 @@ export function ServiceTicketForm({
   canAddEngineer = false,
 }: {
   ticket: ServiceTicket;
-  /** Assignable service engineers. */
-  engineers: ServiceEngineer[];
+  /** Who a ticket may be assigned to: service engineers and supervisors. */
+  engineers: TicketAssignee[];
   /** The viewer may add an engineer to the team when there is none (the office). */
   canAddEngineer?: boolean;
 }) {

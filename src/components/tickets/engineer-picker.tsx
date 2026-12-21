@@ -10,17 +10,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { ServiceEngineer } from "@/server/data/profiles.repository";
+import { ticketAssigneeLabel, type TicketAssignee } from "@/lib/domain/role";
 
 /**
- * Picks the service engineer who holds a ticket. Only engineers are offered —
- * the DB rejects anyone else. `current` keeps a legacy assignee who is no
- * longer an engineer selectable, so editing the sheet never silently drops
- * them; choosing someone else then requires an engineer.
+ * Picks who holds a ticket: a service engineer, or a supervisor sent on the
+ * job (labelled "(Supervisor)" unless they are an engineer too). Only they are
+ * offered — the DB rejects anyone else. `current` keeps a legacy assignee who
+ * can no longer hold tickets selectable, so editing the sheet never silently
+ * drops them; choosing someone else then requires one who can.
  *
- * With no engineer to offer, the office is pointed to the team page to add
- * one (`canAddEngineer`); a supervisor, who cannot open it, is told to ask the
- * office.
+ * With nobody to offer, the office is pointed to the team page to add an
+ * engineer (`canAddEngineer`); a supervisor, who cannot open it, is told to
+ * ask the office.
  */
 export function EngineerPicker({
   id = "assigned_to",
@@ -33,18 +34,18 @@ export function EngineerPicker({
 }: {
   id?: string;
   name?: string;
-  engineers: ServiceEngineer[];
+  engineers: TicketAssignee[];
   defaultValue?: string | null;
-  current?: ServiceEngineer | null;
+  current?: Pick<TicketAssignee, "id" | "full_name"> | null;
   required?: boolean;
   /** The viewer may add a member to the team (the office). */
   canAddEngineer?: boolean;
 }) {
-  const options = engineers.map((e) => ({ value: e.id, label: e.full_name }));
+  const options = engineers.map((e) => ({ value: e.id, label: ticketAssigneeLabel(e) }));
   if (current && !engineers.some((e) => e.id === current.id)) {
     options.unshift({
       value: current.id,
-      label: `${current.full_name} (not a service engineer)`,
+      label: `${current.full_name} (not a service engineer or supervisor)`,
     });
   }
 
@@ -78,7 +79,7 @@ export function EngineerPicker({
   return (
     <Select name={name} defaultValue={defaultValue ?? undefined} required={required}>
       <SelectTrigger id={id} className="h-10 w-full" aria-required={required}>
-        <SelectValue placeholder="Select a service engineer" />
+        <SelectValue placeholder="Select an engineer or supervisor" />
       </SelectTrigger>
       <SelectContent>
         {options.map((o) => (

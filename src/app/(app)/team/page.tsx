@@ -96,14 +96,15 @@ export default async function TeamPage({
           service tickets assigned to them — they can start work and mark a ticket
           completed, but never see work orders, projects or payments while working
           as an engineer. A member who still holds open tickets keeps the Service
-          Engineer role until the tickets are reassigned, and cannot be deleted
-          before that.
+          Engineer or the Supervisor role until the tickets are reassigned, and
+          cannot be deleted before that.
         </p>
         <p>
           <strong>Supervisors</strong> run the service desk: they see every
           service ticket, raise and assign tickets, change any status and read the
           services report — but never see work orders, projects or payments while
-          working as a supervisor, and cannot delete a ticket. A member who owns or
+          working as a supervisor, and cannot delete a ticket. A ticket can be
+          assigned to a supervisor too, like to an engineer. A member who owns or
           shares sales keeps the Coordinator role; adding Supervisor or Service
           Engineer to them is fine.
         </p>
