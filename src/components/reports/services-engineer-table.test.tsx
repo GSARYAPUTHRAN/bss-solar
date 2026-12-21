@@ -113,6 +113,20 @@ describe("ServicesEngineerTable", () => {
     expect(rowOf("Neethu S")).toMatchObject({ Completed: "0", "Charges billed": formatCurrency(0) });
   });
 
+  it("names a supervisor sent on jobs as one", () => {
+    const { rows, total } = summarizeByEngineer(
+      [ticket({ engineerId: "s-sobha", engineerName: "Sobha Nair" })],
+      [...ENGINEERS, { id: "s-sobha", name: "Sobha Nair", supervisor: true }],
+      NOV,
+      TODAY,
+    );
+    renderTable(rows, total);
+    expect(screen.getByRole("rowheader", { name: /sobha nair/i })).toHaveTextContent(
+      "Sobha Nair(Supervisor)",
+    );
+    expect(rowOf("Sobha Nair")).toMatchObject({ Completed: "1" });
+  });
+
   it("names a former engineer as such, and puts Unassigned last before the total", () => {
     renderTable();
     expect(screen.getByRole("rowheader", { name: /suresh p/i })).toHaveTextContent(

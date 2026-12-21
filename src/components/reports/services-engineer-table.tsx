@@ -35,6 +35,14 @@ function figure(key: keyof ServiceCounts, counts: ServiceCounts): string {
 function rowName(row: EngineerServiceRow): React.ReactNode {
   if (row.kind === "engineer") return row.name;
   if (row.kind === "unassigned") return <span className="italic">{row.name}</span>;
+  if (row.kind === "supervisor") {
+    return (
+      <>
+        {row.name}
+        <span className="ml-1 text-xs text-muted-foreground">(Supervisor)</span>
+      </>
+    );
+  }
   return (
     <>
       {row.name}
