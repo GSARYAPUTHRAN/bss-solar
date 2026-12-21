@@ -31,10 +31,11 @@ import { isActiveTicket } from "./ticket-workflow";
  *   today, whatever period is chosen. Overdue is an active ticket whose
  *   scheduled date is before today; it is part of the other two, not extra.
  *
- * Every service engineer gets a row, with or without tickets. Tickets held by
- * someone who is no longer a service engineer keep a row under that person's
- * name, and tickets with nobody on them an "Unassigned" row — each only when it
- * has something to show — so the rows always add up to the totals.
+ * Every service engineer gets a row, with or without tickets. A supervisor
+ * (who may be sent on a job) gets one when they hold tickets. Tickets held by
+ * someone who can no longer hold them keep a row under that person's name, and
+ * tickets with nobody on them an "Unassigned" row — each only when it has
+ * something to show — so the rows always add up to the totals.
  *
  * **BSS projects / service-only plants**: the completed visits, split by the
  * kind of site — a plant BSS installed (a project) or one it only services.
@@ -78,10 +79,14 @@ export interface ServiceTicketFact {
   updatedAt: string;
 }
 
-/** A current service engineer. */
+/**
+ * Someone who may hold tickets now: a service engineer, or (`supervisor`) a
+ * supervisor who is not also an engineer.
+ */
 export interface ServiceEngineerRef {
   id: string;
   name: string;
+  supervisor?: boolean;
 }
 
 /** A calendar month (`YYYY-MM`, IST), or every ticket there is. */
@@ -267,8 +272,11 @@ export function trendMonths(endMonth: string, count = TREND_MONTHS): string[] {
 // Who a ticket belongs to
 // ---------------------------------------------------------------------------
 
-/** engineer: a service engineer now. former: no longer one. unassigned: nobody. */
-export type ServiceRowKind = "engineer" | "former" | "unassigned";
+/**
+ * engineer: a service engineer now. supervisor: a supervisor (not an engineer)
+ * sent on jobs. former: can no longer hold tickets. unassigned: nobody.
+ */
+export type ServiceRowKind = "engineer" | "supervisor" | "former" | "unassigned";
 
 interface RowIdentity {
   /** The engineer's profile id, or UNASSIGNED_KEY. */
@@ -280,19 +288,28 @@ interface RowIdentity {
 /** Said for a holder whose name could not be read. */
 const UNKNOWN_HOLDER = "Former engineer";
 
-/** Every current engineer by id, plus the row any ticket falls into. */
+/**
+ * Every current engineer's row (supervisors get one only for their tickets),
+ * plus the row any ticket falls into.
+ */
 function identities(engineers: readonly ServiceEngineerRef[]) {
   const byId = new Map(engineers.map((e) => [e.id, e]));
   return {
-    engineers: engineers.map(
-      (e): RowIdentity => ({ key: e.id, name: e.name, kind: "engineer" }),
-    ),
+    engineers: engineers
+      .filter((e) => !e.supervisor)
+      .map((e): RowIdentity => ({ key: e.id, name: e.name, kind: "engineer" })),
     of(ticket: Pick<ServiceTicketFact, "engineerId" | "engineerName">): RowIdentity {
       if (!ticket.engineerId) {
         return { key: UNASSIGNED_KEY, name: UNASSIGNED_LABEL, kind: "unassigned" };
       }
       const current = byId.get(ticket.engineerId);
-      if (current) return { key: current.id, name: current.name, kind: "engineer" };
+      if (current) {
+        return {
+          key: current.id,
+          name: current.name,
+          kind: current.supervisor ? "supervisor" : "engineer",
+        };
+      }
       return {
         key: ticket.engineerId,
         name: ticket.engineerName?.trim() || UNKNOWN_HOLDER,

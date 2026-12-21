@@ -315,6 +315,27 @@ describe("summarizeByEngineer", () => {
     ).toBeUndefined();
   });
 
+  it("gives a supervisor sent on jobs a row of their own, only when they have something to show", () => {
+    const sobha = { id: "s-sobha", name: "Sobha Nair", supervisor: true };
+    const people = [...ENGINEERS, sobha];
+    const job = ticket({ engineerId: sobha.id, engineerName: "Sobha Nair", serviceDate: "2026-11-03" });
+    const { rows, total } = summarizeByEngineer([job], people, NOV, TODAY);
+    expect(rows.find((r) => r.key === sobha.id)).toMatchObject({
+      name: "Sobha Nair",
+      kind: "supervisor",
+      completed: 1,
+    });
+    expect(total.completed).toBe(1);
+    // A supervisor with nothing this month has no row (an engineer always does).
+    expect(summarizeByEngineer([job], people, OCT, TODAY).rows.map((r) => r.key)).toEqual(
+      expect.arrayContaining(ENGINEERS.map((e) => e.id)),
+    );
+    expect(
+      summarizeByEngineer([job], people, OCT, TODAY).rows.find((r) => r.key === sobha.id),
+    ).toBeUndefined();
+    expect(summarizeByEngineer([], people, NOV, TODAY).rows.map((r) => r.key)).not.toContain(sobha.id);
+  });
+
   it("uses the engineer's current name, not the one on the ticket", () => {
     const t = ticket({ engineerName: "Anil K (old name)" });
     const anil = summarizeByEngineer([t], ENGINEERS, NOV, TODAY).rows.find((r) => r.key === ANIL.id);
