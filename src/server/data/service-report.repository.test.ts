@@ -222,23 +222,25 @@ describe("toTicketFact", () => {
 });
 
 describe("serviceReportRepository.engineers", () => {
-  it("reads every service engineer, paged and in a fixed order", async () => {
+  it("reads everyone who may hold tickets, paged and in a fixed order, supervisors marked", async () => {
     db.pages = [
       {
         data: [
-          { id: "e-anil", full_name: "Anil Kumar" },
-          { id: "e-vineeth", full_name: "Vineeth Nair" },
+          { id: "e-anil", full_name: "Anil Kumar", roles: ["service_engineer"] },
+          { id: "s-sobha", full_name: "Sobha Nair", roles: ["supervisor"] },
+          { id: "e-vineeth", full_name: "Vineeth Nair", roles: ["supervisor", "service_engineer"] },
         ],
         error: null,
       },
     ];
     expect(await serviceReportRepository.engineers()).toEqual([
       { id: "e-anil", name: "Anil Kumar" },
+      { id: "s-sobha", name: "Sobha Nair", supervisor: true },
       { id: "e-vineeth", name: "Vineeth Nair" },
     ]);
     expect(calls("from")).toEqual([["from", "profiles"]]);
-    // Everyone who holds the role, whichever they work in now.
-    expect(calls("contains")).toEqual([["contains", "roles", ["service_engineer"]]]);
+    // Everyone who holds either role, whichever they work in now.
+    expect(calls("overlaps")).toEqual([["overlaps", "roles", ["service_engineer", "supervisor"]]]);
     expect(calls("eq")).toEqual([]);
     expect(calls("order")).toEqual([["order", "id", { ascending: true }]]);
     expect(calls("range")).toEqual([["range", 0, 999]]);

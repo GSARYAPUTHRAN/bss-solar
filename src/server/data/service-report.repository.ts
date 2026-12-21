@@ -1,11 +1,12 @@
 import { createClient } from "@/lib/supabase/server";
 import { RANGE_NOT_SATISFIABLE } from "@/lib/pagination";
 import type { ServiceEngineerRef, ServiceTicketFact } from "@/lib/domain/service-report";
-import type { TicketStatus, TicketType } from "@/lib/types";
+import { TICKET_ASSIGNEE_ROLES, holdsRole } from "@/lib/domain/role";
+import type { TicketStatus, TicketType, UserRole } from "@/lib/types";
 
 /**
  * Data access for the Services report: every service ticket (with its
- * customer, assignee and the plant's brands) and every service engineer. It
+ * customer, assignee and the plant's brands) and everyone who may hold one. It
  * fetches and maps types only — the counting lives in
  * lib/domain/service-report.ts.
  *
@@ -118,21 +119,29 @@ export const serviceReportRepository = {
     return rows.map(toTicketFact);
   },
 
-  /** Every account that holds the service engineer role now, whichever role they work in. */
+  /**
+   * Every account that may hold tickets now — the service engineer or the
+   * supervisor role — whichever role they work in; a supervisor who is not
+   * also an engineer is marked.
+   */
   async engineers(): Promise<ServiceEngineerRef[]> {
     const supabase = await createClient();
-    const rows = await fetchAllPages<{ id: string; full_name: string }>(
+    const rows = await fetchAllPages<{ id: string; full_name: string; roles: UserRole[] }>(
       "service engineers",
       async (from, to) => {
         const { data, error } = await supabase
           .from("profiles")
-          .select("id, full_name")
-          .contains("roles", ["service_engineer"])
+          .select("id, full_name, roles")
+          .overlaps("roles", TICKET_ASSIGNEE_ROLES)
           .order("id", { ascending: true })
           .range(from, to);
         return { data, error };
       },
     );
-    return rows.map((row) => ({ id: row.id, name: row.full_name }));
+    return rows.map((row) =>
+      holdsRole(row.roles, "service_engineer")
+        ? { id: row.id, name: row.full_name }
+        : { id: row.id, name: row.full_name, supervisor: true },
+    );
   },
 };
