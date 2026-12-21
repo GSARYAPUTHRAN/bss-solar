@@ -51,6 +51,12 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * work_orders_list, so every chain that replays an older definition of one of
  * them ends with it — and work_orders_list is dropped before 20261218120200
  * replays, like the service views.
+ *
+ * 20261224120000 (a supervisor may hold a ticket) redefines
+ * guard_service_ticket(), guard_profile_role() and profiles_select_engineers,
+ * so every chain that replays an older definition of one of them (the
+ * 2026-12-17 schema, multi-role and service-only plants migrations) ends with
+ * it.
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -155,7 +161,7 @@ async function fingerprint(db: pg.Client): Promise<Record<string, string>> {
  * and of the ones before.
  */
 const AFTER_TEAM_FEEDBACK_VIEWS =
-  "20261217130000+20261218120000+20261218120100+20261218120200+20261219120100+20261220120100+20261221120100+20261223120000";
+  "20261217130000+20261218120000+20261218120100+20261218120200+20261219120100+20261220120100+20261221120100+20261223120000+20261224120000";
 
 describe.each([
   ["20261104120000", "the purposes migration"],
@@ -173,17 +179,17 @@ describe.each([
     "the team-feedback views migration, then the documents-before-tracking, multi-role, service and single-pass KPIs ones",
   ],
   [
-    "20261218120000+20261218120100+20261218120200+20261220120100+20261221120100+20261223120000",
-    "the multi-role migration, then the two service ones, the milestone dates and steps one, the plant details one and the system type one",
+    "20261218120000+20261218120100+20261218120200+20261220120100+20261221120100+20261223120000+20261224120000",
+    "the multi-role migration, then the two service ones, the milestone dates and steps one, the plant details one, the system type one and the supervisor-assignable one",
   ],
-  ["20261218120100", "the service-only plants migration"],
+  ["20261218120100+20261224120000", "the service-only plants migration, then the supervisor-assignable one"],
   [
     "20261218120200+20261221120100+20261223120000",
     "the service views migration, then the plant details and system type ones",
   ],
   [
-    "20261218120100+20261218120200+20261221120100+20261223120000",
-    "the two service migrations, then the plant details and system type ones",
+    "20261218120100+20261218120200+20261221120100+20261223120000+20261224120000",
+    "the two service migrations, then the plant details, system type and supervisor-assignable ones",
   ],
   ["20261219120000", "the ledger request ids migration"],
   ["20261219120100", "the single-pass KPIs migration"],
@@ -195,6 +201,7 @@ describe.each([
   ["20261221120000", "the collection follow-ups migration"],
   ["20261221120100", "the plant details migration"],
   ["20261223120000", "the system type and loan handler migration"],
+  ["20261224120000", "the supervisor-assignable migration"],
 ])("re-running %s", (prefixes, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({
