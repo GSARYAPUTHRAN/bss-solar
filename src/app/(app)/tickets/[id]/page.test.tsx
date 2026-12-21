@@ -4,7 +4,7 @@
 import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 
 const {
   requireTicketRole,
@@ -283,6 +283,31 @@ describe("the service desk's ticket page", () => {
       "/tickets/t1/move",
     );
     expect(screen.getByRole("link", { name: /^edit$/i })).toHaveAttribute("href", "/tickets/t1/edit");
+  });
+
+  it("gives a supervisor sent on the job the engineer's status buttons — nobody else", async () => {
+    requireTicketRole.mockResolvedValue(SUPERVISOR);
+    byId.mockResolvedValue({ ...deskTicket("project"), assigned_to: SUPERVISOR.id, status: "scheduled" });
+    render(
+      await resolveServer(
+        await TicketDetailPage({ params: Promise.resolve({ id: "t1" }), searchParams: Promise.resolve({}) }),
+      ),
+    );
+    expect(screen.getByText("This job is assigned to you")).toBeInTheDocument();
+    expect(screen.getByTestId("status-actions")).toBeInTheDocument();
+    cleanup();
+
+    // Someone else's job, or a closed one: the desk edits it as usual.
+    await renderDesk(SUPERVISOR, "project");
+    expect(screen.queryByTestId("status-actions")).not.toBeInTheDocument();
+    cleanup();
+    byId.mockResolvedValue({ ...deskTicket("project"), assigned_to: SUPERVISOR.id, status: "completed" });
+    render(
+      await resolveServer(
+        await TicketDetailPage({ params: Promise.resolve({ id: "t1" }), searchParams: Promise.resolve({}) }),
+      ),
+    );
+    expect(screen.queryByTestId("status-actions")).not.toBeInTheDocument();
   });
 
   it("does not offer a supervisor the project, which they cannot open", async () => {

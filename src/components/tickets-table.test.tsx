@@ -4,7 +4,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { formatCurrency } from "@/lib/format";
 import type { TicketListRow } from "@/lib/types";
-import { TicketsTable } from "./tickets-table";
+import { TicketsTable, engineerOptions } from "./tickets-table";
 
 const { replace, search } = vi.hoisted(() => ({
   replace: vi.fn<(url: string) => void>(),
@@ -100,7 +100,7 @@ describe("TicketsTable — the service desk", () => {
     return render(
       <TicketsTable
         tickets={[ticket()]}
-        engineers={[{ id: "eng-1", full_name: "Suresh" }]}
+        engineers={[{ id: "eng-1", full_name: "Suresh", supervisor: false }]}
         brands={{ panel: ["Demo Panels A", "Demo Panels B"], inverter: ["Demo Inverters X"] }}
         now={NOW}
         server={SERVER}
@@ -305,5 +305,33 @@ describe("TicketsTable — search by consumer number and phone", () => {
       "href",
       "/tickets/new?q=Rafi",
     );
+  });
+});
+
+describe("engineerOptions — the desk's engineer filter", () => {
+  const people = [
+    { id: "a", full_name: "Anil", supervisor: false },
+    { id: "s", full_name: "Sobha", supervisor: true },
+    { id: "v", full_name: "Vineeth", supervisor: false },
+  ];
+
+  it("names a supervisor who is not an engineer as one", () => {
+    expect(engineerOptions(people)).toEqual([
+      { value: "a", label: "Anil" },
+      { value: "s", label: "Sobha (Supervisor)" },
+      { value: "v", label: "Vineeth" },
+    ]);
+  });
+
+  it("puts the viewer first as \"Assigned to me\" when tickets may be assigned to them", () => {
+    expect(engineerOptions(people, "s")).toEqual([
+      { value: "s", label: "Assigned to me" },
+      { value: "a", label: "Anil" },
+      { value: "v", label: "Vineeth" },
+    ]);
+  });
+
+  it("offers no \"Assigned to me\" to a viewer who cannot hold tickets (the office)", () => {
+    expect(engineerOptions(people, "office-1").map((o) => o.label)).not.toContain("Assigned to me");
   });
 });

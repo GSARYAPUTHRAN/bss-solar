@@ -28,7 +28,9 @@ export default async function TicketsPage({
   const sp = await searchParams;
 
   if (isServiceEngineerRole(profile.role)) return <EngineerTickets searchParams={sp} />;
-  if (canManageTickets(profile.role)) return <ManagerTickets searchParams={sp} />;
+  if (canManageTickets(profile.role)) {
+    return <ManagerTickets searchParams={sp} viewerId={profile.id} />;
+  }
   return <CoordinatorTickets searchParams={sp} />;
 }
 
@@ -64,9 +66,16 @@ async function EngineerTickets({ searchParams }: { searchParams: SearchParams })
 
 /**
  * The service desk's list — the office and supervisors see every ticket, with
- * the charges and the engineer and plant-brand filters.
+ * the charges and the engineer and plant-brand filters. A supervisor may be
+ * sent on a job too: the engineer filter offers them "Assigned to me".
  */
-async function ManagerTickets({ searchParams }: { searchParams: SearchParams }) {
+async function ManagerTickets({
+  searchParams,
+  viewerId,
+}: {
+  searchParams: SearchParams;
+  viewerId: string;
+}) {
   const params = parsePageParams(searchParams, {
     filterKeys: ["type", "status", "engineer", "panel_brand", "inverter_brand"],
     defaultSort: "created_at",
@@ -74,7 +83,7 @@ async function ManagerTickets({ searchParams }: { searchParams: SearchParams }) 
   });
   const [pageResult, engineers, brandStats] = await Promise.all([
     ticketsRepository.page(params),
-    profilesRepository.serviceEngineers(),
+    profilesRepository.ticketAssignees(),
     // The filters are a convenience: without the figures the list still works.
     equipmentRepository.brandStats().catch((error: unknown): BrandStat[] => {
       console.error("[tickets] brand figures unavailable:", error);
@@ -86,7 +95,7 @@ async function ManagerTickets({ searchParams }: { searchParams: SearchParams }) 
     <Page>
       <PageHeader
         title="Service Tickets"
-        description="Maintenance, 6-month checks and ad-hoc service requests. Requests raised by coordinators arrive unassigned, for you to assign a service engineer."
+        description="Maintenance, 6-month checks and ad-hoc service requests. Requests raised by coordinators arrive unassigned, for you to assign a service engineer or a supervisor."
       >
         <Button asChild className="h-10 md:h-8">
           <Link href="/tickets/new">
@@ -98,6 +107,7 @@ async function ManagerTickets({ searchParams }: { searchParams: SearchParams }) 
       <TicketsTable
         tickets={pageResult.rows}
         engineers={engineers}
+        viewerId={viewerId}
         brands={{
           panel: brandsOf(brandStats, "panel"),
           inverter: brandsOf(brandStats, "inverter"),
