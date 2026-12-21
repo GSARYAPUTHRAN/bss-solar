@@ -19,7 +19,7 @@ export default async function EditTicketPage({
 
   const [ticket, engineers] = await Promise.all([
     ticketsRepository.byId(id),
-    profilesRepository.serviceEngineers(),
+    profilesRepository.ticketAssignees(),
   ]);
   if (!ticket) notFound();
 

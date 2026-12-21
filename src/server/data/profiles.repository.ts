@@ -5,7 +5,13 @@ import {
   type PageParams,
   type PageResult,
 } from "@/lib/pagination";
-import { OFFICE_ROLES, WORK_ORDER_OWNER_ROLES } from "@/lib/domain/role";
+import {
+  OFFICE_ROLES,
+  TICKET_ASSIGNEE_ROLES,
+  WORK_ORDER_OWNER_ROLES,
+  holdsRole,
+  type TicketAssignee,
+} from "@/lib/domain/role";
 import { ACTIVE_TICKET_STATUSES } from "@/lib/domain/ticket-workflow";
 import type { DirectoryAccount } from "@/lib/domain/coordinator-match";
 import type { OwnedWork } from "@/lib/domain/team";
@@ -13,7 +19,7 @@ import { PROFILE_COLUMNS, type Profile, type UserRole } from "@/lib/types";
 
 /** A member as a picker/filter option. */
 export type Coordinator = Pick<Profile, "id" | "full_name">;
-export type ServiceEngineer = Pick<Profile, "id" | "full_name">;
+export type { TicketAssignee };
 /** An account that can own or share a sale — what the coordinator pickers list. */
 export type DirectoryCoordinator = Coordinator & { role: UserRole };
 
@@ -91,17 +97,22 @@ export const profilesRepository = {
 
   /**
    * Members a service ticket may be assigned to: everyone who HOLDS the
-   * service engineer role, even while working in another (the database's
-   * assignee check reads the roles held too).
+   * service engineer or the supervisor role, even while working in another
+   * (the database's assignee check reads the roles held too). Each once; a
+   * supervisor who is not also an engineer is marked, for the pickers' label.
    */
-  async serviceEngineers(): Promise<ServiceEngineer[]> {
+  async ticketAssignees(): Promise<TicketAssignee[]> {
     const supabase = await createClient();
     const { data } = await supabase
       .from("profiles")
-      .select("id, full_name")
-      .contains("roles", ["service_engineer"])
+      .select("id, full_name, roles")
+      .overlaps("roles", TICKET_ASSIGNEE_ROLES)
       .order("full_name", { ascending: true });
-    return (data as ServiceEngineer[]) ?? [];
+    return ((data ?? []) as Pick<Profile, "id" | "full_name" | "roles">[]).map((p) => ({
+      id: p.id,
+      full_name: p.full_name,
+      supervisor: !holdsRole(p.roles, "service_engineer"),
+    }));
   },
 
   /**

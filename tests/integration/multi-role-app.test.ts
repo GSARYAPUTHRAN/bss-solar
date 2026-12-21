@@ -155,13 +155,13 @@ describe("lists of people read the roles held", () => {
     const member = await people.account(["coordinator", "service_engineer"], "service_engineer");
     const owners = await as(admin).coordinators();
     expect(owners.map((p) => p.id)).toContain(member.id);
-    const engineers = await as(admin).serviceEngineers();
+    const engineers = await as(admin).ticketAssignees();
     expect(engineers.map((p) => p.id)).toContain(member.id);
   });
 
   it("offers a person working as a coordinator to the engineer pickers when they hold the role", async () => {
     const member = await people.account(["coordinator", "service_engineer"], "coordinator");
-    expect((await as(admin).serviceEngineers()).map((p) => p.id)).toContain(member.id);
+    expect((await as(admin).ticketAssignees()).map((p) => p.id)).toContain(member.id);
   });
 
   it("never offers an engineer-only member as a sale's owner", async () => {

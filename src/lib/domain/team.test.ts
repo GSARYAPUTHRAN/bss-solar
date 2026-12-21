@@ -51,7 +51,7 @@ describe("deletionBlocker", () => {
 
   it("refuses while an engineer still has open tickets", () => {
     expect(deletionBlocker("Vineeth", { ...NOTHING, activeTickets: 1 })).toBe(
-      "Vineeth still has 1 open service ticket. Reassign them to another engineer first.",
+      "Vineeth still has 1 open service ticket. Reassign them to another engineer or supervisor first.",
     );
     expect(deletionBlocker("Vineeth", { ...NOTHING, activeTickets: 2 })).toMatch(
       /2 open service tickets/,
@@ -133,10 +133,17 @@ describe("roleChangeBlocker", () => {
     );
   });
 
-  it("refuses to take Service Engineer from someone who still holds open tickets", () => {
-    expect(change({ from: ["service_engineer"], to: ["supervisor"], owned: { ...NOTHING, activeTickets: 1 } })).toBe(
-      "Vineeth still has 1 open service ticket. Only service engineers can hold tickets — keep Service Engineer, or reassign them first.",
+  it("refuses to take every role that may hold tickets from someone who still holds open tickets", () => {
+    expect(change({ from: ["service_engineer"], to: ["coordinator"], owned: { ...NOTHING, activeTickets: 1 } })).toBe(
+      "Vineeth still has 1 open service ticket. Only service engineers and supervisors can hold tickets — keep Service Engineer or Supervisor, or reassign them first.",
     );
+    // A supervisor may hold tickets too: taking that role away is the same.
+    expect(change({ from: ["coordinator", "supervisor"], to: ["coordinator"], owned: TICKETS })).toMatch(
+      /still has 2 open service tickets\. Only service engineers and supervisors/,
+    );
+    expect(
+      change({ from: ["supervisor", "service_engineer"], to: ["coordinator"], owned: TICKETS }),
+    ).toMatch(/still has 2 open service tickets/);
     expect(change({ from: ["coordinator", "service_engineer"], to: ["coordinator"], owned: TICKETS })).toMatch(
       /still has 2 open service tickets/,
     );

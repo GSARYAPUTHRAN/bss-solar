@@ -275,7 +275,7 @@ describe("updateUserRoles", () => {
     await expect(updateUserRoles("priya-1", ["coordinator"])).resolves.toEqual({
       ok: false,
       error:
-        "Priya Suresh still has 2 open service tickets. Only service engineers can hold tickets — keep Service Engineer, or reassign them first.",
+        "Priya Suresh still has 2 open service tickets. Only service engineers and supervisors can hold tickets — keep Service Engineer or Supervisor, or reassign them first.",
     });
     expect(profiles.updateMember).not.toHaveBeenCalled();
   });

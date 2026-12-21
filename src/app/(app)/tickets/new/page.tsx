@@ -71,7 +71,7 @@ export default async function NewTicketPage({
   // asked for together with the sites, not after them.
   const deskReads = manager
     ? Promise.all([
-        profilesRepository.serviceEngineers(),
+        profilesRepository.ticketAssignees(),
         // Brand suggestions for a plant recorded here (the form opens without them).
         knownBrands(),
       ])

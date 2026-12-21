@@ -17,7 +17,7 @@ import { SitePicker } from "@/components/tickets/site-picker";
 import { PickedSiteCard } from "@/components/tickets/picked-site-card";
 import { SERVER_UNREACHABLE_MESSAGE, TICKET_TYPE_LABELS } from "@/lib/constants";
 import { plantPrefill } from "@/lib/domain/service-plant";
-import type { ServiceEngineer } from "@/server/data/profiles.repository";
+import type { TicketAssignee } from "@/lib/domain/role";
 import type { SiteOption, TicketType } from "@/lib/types";
 
 const TICKET_TYPE_OPTIONS = (Object.keys(TICKET_TYPE_LABELS) as TicketType[]).map((t) => ({
@@ -62,7 +62,7 @@ export function NewTicketForm({
   truncated: boolean;
   initialSite: SiteOption | null;
   initialQuery: string;
-  engineers: ServiceEngineer[];
+  engineers: TicketAssignee[];
   /** The office: it may add an engineer, and approves the sales the list fills with. */
   canAddEngineer: boolean;
   suggestions: BrandOptions;
