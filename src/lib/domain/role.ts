@@ -67,6 +67,39 @@ export const TICKET_MANAGER_ROLES: UserRole[] = [...OFFICE_ROLES, "supervisor"];
 /** Who may raise a ticket: the managers, and a coordinator for their own client. */
 export const TICKET_RAISER_ROLES: UserRole[] = [...TICKET_MANAGER_ROLES, "coordinator"];
 
+/**
+ * Who a ticket may be assigned to: someone who HOLDS one of these roles,
+ * whichever they work in now — a service engineer, or a supervisor sent on the
+ * job. Database twin: guard_service_ticket() (and guard_profile_role(), which
+ * keeps one of them for someone with open tickets).
+ */
+export const TICKET_ASSIGNEE_ROLES: UserRole[] = ["service_engineer", "supervisor"];
+
+/** May a ticket be assigned to someone holding `roles`? */
+export function canHoldTickets(roles: readonly UserRole[] | null | undefined): boolean {
+  return Array.isArray(roles) && roles.some((role) => TICKET_ASSIGNEE_ROLES.includes(role));
+}
+
+/**
+ * Someone a ticket may be assigned to, as the pickers and filters list them.
+ * `supervisor`: they hold the supervisor role and not the engineer's.
+ */
+export interface TicketAssignee {
+  id: string;
+  full_name: string;
+  supervisor: boolean;
+}
+
+/**
+ * How a picker names an assignee: "Name", or "Name (Supervisor)" for a
+ * supervisor who is not also a service engineer — so the desk can tell.
+ */
+export function ticketAssigneeLabel(assignee: Pick<TicketAssignee, "full_name" | "supervisor">): string {
+  return assignee.supervisor
+    ? `${assignee.full_name} (${ROLE_LABELS.supervisor})`
+    : assignee.full_name;
+}
+
 /** Roles that may own a work order (log business). Never an engineer. */
 export const WORK_ORDER_OWNER_ROLES: UserRole[] = WORK_ORDER_ROLES;
 

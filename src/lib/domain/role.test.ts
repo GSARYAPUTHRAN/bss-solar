@@ -6,15 +6,18 @@ import {
   OFFICE_ROLES,
   ROLE_LABELS,
   ROLE_RANK,
+  TICKET_ASSIGNEE_ROLES,
   TICKET_MANAGER_ROLES,
   TICKET_RAISER_ROLES,
   TICKET_ROLES,
   WORK_ORDER_OWNER_ROLES,
   WORK_ORDER_ROLES,
   canDeleteRole,
+  canHoldTickets,
   canManageTickets,
   canonicalRoles,
   canUseWorkOrders,
+  ticketAssigneeLabel,
   deleteRolesLabel,
   heldRolesLabel,
   holdsAnyRole,
@@ -306,5 +309,23 @@ describe("heldRolesLabel", () => {
   it("is empty for no roles at all", () => {
     expect(heldRolesLabel([])).toBe("");
     expect(heldRolesLabel(undefined)).toBe("");
+  });
+});
+
+describe("who a ticket may be assigned to", () => {
+  it("is a service engineer or a supervisor — by the roles held, whatever is worked in", () => {
+    expect(TICKET_ASSIGNEE_ROLES).toEqual(["service_engineer", "supervisor"]);
+    expect(canHoldTickets(["service_engineer"])).toBe(true);
+    expect(canHoldTickets(["supervisor"])).toBe(true);
+    expect(canHoldTickets(["coordinator", "supervisor"])).toBe(true);
+    expect(canHoldTickets(["coordinator"])).toBe(false);
+    expect(canHoldTickets(["admin"])).toBe(false);
+    expect(canHoldTickets([])).toBe(false);
+    expect(canHoldTickets(null)).toBe(false);
+  });
+
+  it("labels a supervisor who is not an engineer, so the desk can tell", () => {
+    expect(ticketAssigneeLabel({ full_name: "Sobha", supervisor: true })).toBe("Sobha (Supervisor)");
+    expect(ticketAssigneeLabel({ full_name: "Anil", supervisor: false })).toBe("Anil");
   });
 });

@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/auth", () => ({ requireTicketRaiser: vi.fn() }));
 vi.mock("@/server/data", () => ({
-  profilesRepository: { serviceEngineers: vi.fn() },
+  profilesRepository: { ticketAssignees: vi.fn() },
   ticketsRepository: { siteOptions: vi.fn(), siteOption: vi.fn() },
 }));
 vi.mock("@/server/service-plants", () => ({ knownBrands: vi.fn() }));
@@ -78,9 +78,9 @@ beforeEach(() => {
     async (ref) => [ANAND, BABU].find((s) => s.kind === ref.kind && s.id === ref.id) ?? null,
   );
   vi.mocked(knownBrands).mockResolvedValue({ panel: ["Demo Panels A"], inverter: [] });
-  vi.mocked(profilesRepository.serviceEngineers).mockResolvedValue([
+  vi.mocked(profilesRepository.ticketAssignees).mockResolvedValue([
     { id: "e1", full_name: "Anil Kumar" },
-  ] as Awaited<ReturnType<typeof profilesRepository.serviceEngineers>>);
+  ] as Awaited<ReturnType<typeof profilesRepository.ticketAssignees>>);
 });
 
 describe("the site picker on the new-ticket page", () => {
@@ -150,7 +150,7 @@ describe("the new-ticket page's reads", () => {
     );
     const page = NewTicketPage({ searchParams: Promise.resolve({}) });
     await vi.waitFor(() => expect(ticketsRepository.siteOptions).toHaveBeenCalled());
-    expect(profilesRepository.serviceEngineers).toHaveBeenCalledTimes(1);
+    expect(profilesRepository.ticketAssignees).toHaveBeenCalledTimes(1);
     expect(knownBrands).toHaveBeenCalledTimes(1);
     release({ sites: [ANAND], truncated: false });
     render(await page);
@@ -181,7 +181,7 @@ describe("who raises what", () => {
   });
 
   it("with no engineer on the team, points the office to add one — and tells a supervisor to ask the office", async () => {
-    vi.mocked(profilesRepository.serviceEngineers).mockResolvedValue([]);
+    vi.mocked(profilesRepository.ticketAssignees).mockResolvedValue([]);
     const { unmount } = await render_();
     expect(screen.getByRole("link", { name: /add engineer/i })).toHaveAttribute("href", "/team/new");
     unmount();
@@ -220,7 +220,7 @@ describe("who raises what", () => {
     await render_({ project_id: "p1" });
     // Their own clients fit one page.
     expect(ticketsRepository.siteOptions).toHaveBeenCalledWith({ pagesAtOnce: 1 });
-    expect(profilesRepository.serviceEngineers).not.toHaveBeenCalled();
+    expect(profilesRepository.ticketAssignees).not.toHaveBeenCalled();
     expect(knownBrands).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: "Raise a service ticket" })).toBeInTheDocument();
     expect(screen.queryByText("Service engineer")).not.toBeInTheDocument();

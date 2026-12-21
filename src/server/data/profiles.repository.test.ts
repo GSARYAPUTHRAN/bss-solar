@@ -213,10 +213,21 @@ describe("lists of people, by the roles they hold", () => {
     expect(recorded.some(([name]) => name === "profiles.eq" || name === "profiles.in")).toBe(false);
   });
 
-  it("lists everyone who holds the service engineer role, for the engineer pickers", async () => {
-    rows = [{ id: PRIYA, full_name: "Priya Suresh" }];
-    expect(await profilesRepository.serviceEngineers()).toEqual([{ id: PRIYA, full_name: "Priya Suresh" }]);
-    expect(recorded).toContainEqual(["profiles.contains", "roles", ["service_engineer"]]);
+  it("lists everyone who holds the service engineer or supervisor role, once each, for the engineer pickers", async () => {
+    rows = [
+      { id: PRIYA, full_name: "Priya Suresh", roles: ["service_engineer"] },
+      { id: "s-1", full_name: "Sobha Nair", roles: ["supervisor"] },
+      { id: "b-1", full_name: "Biju Das", roles: ["coordinator", "supervisor", "service_engineer"] },
+    ];
+    expect(await profilesRepository.ticketAssignees()).toEqual([
+      { id: PRIYA, full_name: "Priya Suresh", supervisor: false },
+      // A supervisor who is not an engineer is marked, for the label.
+      { id: "s-1", full_name: "Sobha Nair", supervisor: true },
+      // Holding both: one entry, an engineer.
+      { id: "b-1", full_name: "Biju Das", supervisor: false },
+    ]);
+    expect(recorded).toContainEqual(["profiles.overlaps", "roles", ["service_engineer", "supervisor"]]);
+    expect(recorded).toContainEqual(["select", "profiles", "id, full_name, roles", undefined]);
   });
 
   it("counts everyone who holds an office role, for the last-admin rule", async () => {

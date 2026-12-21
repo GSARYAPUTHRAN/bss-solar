@@ -22,7 +22,7 @@ import {
   parsePlantEquipment,
 } from "@/lib/domain/equipment";
 import { ticketTotal } from "@/lib/domain/ticket";
-import { canManageTickets, holdsRole, isServiceEngineerRole } from "@/lib/domain/role";
+import { canHoldTickets, canManageTickets, isServiceEngineerRole } from "@/lib/domain/role";
 import { SERVICE_PLANTS_PATH, servicePlantPath } from "@/lib/domain/service-plant";
 import {
   BRANDS_NOT_YOURS,
@@ -58,7 +58,9 @@ import type {
 
 const NOT_FOUND = "This ticket no longer exists.";
 const ASSIGNEE_REQUIRED =
-  "Choose the service engineer who will handle this ticket.";
+  "Choose the service engineer or supervisor who will handle this ticket.";
+const ASSIGNEE_NOT_ALLOWED =
+  "Tickets can only be assigned to a service engineer or a supervisor.";
 const PROJECT_REQUIRED = "Choose the client this ticket is for.";
 const SITE_REQUIRED =
   "Choose the client or plant this ticket is for — or record a plant BSS did not install.";
@@ -93,20 +95,21 @@ function backWithError(path: string, message: string): never {
 }
 
 /**
- * Tickets may only be held by someone who holds the service engineer role —
- * whichever role they are working in now (a coordinator who is also an
- * engineer can be given a job while out selling). The database enforces this
- * too; checking first turns a constraint error into a message the office can
- * act on. On success, the engineer's name (for the notifications).
+ * Tickets may only be held by someone who holds the service engineer or the
+ * supervisor role — whichever role they are working in now (a coordinator who
+ * is also an engineer can be given a job while out selling; a supervisor can
+ * be sent on one). The database enforces this too; checking first turns a
+ * constraint error into a message the office can act on. On success, the
+ * assignee's name (for the notifications).
  */
 async function checkAssignee(
   engineerId: string,
 ): Promise<{ name: string; error: null } | { name: null; error: string }> {
   const engineer = await profilesRepository.byId(engineerId);
-  if (engineer && holdsRole(engineer.roles, "service_engineer")) {
+  if (engineer && canHoldTickets(engineer.roles)) {
     return { name: engineer.full_name, error: null };
   }
-  return { name: null, error: "Tickets can only be assigned to a service engineer." };
+  return { name: null, error: ASSIGNEE_NOT_ALLOWED };
 }
 
 function ticketTypeOf(value: FormDataEntryValue | null, fallback: TicketType): TicketType {
@@ -422,7 +425,7 @@ export async function updateTicket(formData: FormData) {
   if (!assignedTo && requiresAssignee(status)) {
     backWithError(
       formPath,
-      "Assign a service engineer — every open ticket needs one. Close or cancel it to leave it unassigned.",
+      "Assign a service engineer or a supervisor — every open ticket needs one. Close or cancel it to leave it unassigned.",
     );
   }
   // Only a change is checked, so a legacy assignee can be kept while the rest of
