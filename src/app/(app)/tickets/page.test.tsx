@@ -5,17 +5,17 @@ import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-const { requireTicketRole, page, serviceEngineers, brandStats } = vi.hoisted(() => ({
+const { requireTicketRole, page, ticketAssignees, brandStats } = vi.hoisted(() => ({
   requireTicketRole: vi.fn(),
   page: vi.fn(),
-  serviceEngineers: vi.fn(),
+  ticketAssignees: vi.fn(),
   brandStats: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ requireTicketRole }));
 vi.mock("@/server/data", () => ({
   ticketsRepository: { page, pageForEngineer: vi.fn() },
-  profilesRepository: { serviceEngineers },
+  profilesRepository: { ticketAssignees },
   equipmentRepository: { brandStats },
 }));
 vi.mock("@/components/tickets-table", () => ({
@@ -51,7 +51,7 @@ async function renderPage(profile: Profile) {
 beforeEach(() => {
   vi.clearAllMocks();
   page.mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 10 });
-  serviceEngineers.mockResolvedValue([]);
+  ticketAssignees.mockResolvedValue([]);
   brandStats.mockResolvedValue([]);
 });
 
@@ -64,7 +64,7 @@ describe("the service desk's tickets list", () => {
     expect(screen.getByTestId("tickets")).toHaveAttribute("data-viewer", "manager");
     expect(
       screen.getByText(
-        "Maintenance, 6-month checks and ad-hoc service requests. Requests raised by coordinators arrive unassigned, for you to assign a service engineer.",
+        "Maintenance, 6-month checks and ad-hoc service requests. Requests raised by coordinators arrive unassigned, for you to assign a service engineer or a supervisor.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /new ticket/i })).toHaveClass("h-10", "md:h-8");

@@ -55,7 +55,15 @@ export default async function TicketDetailPage({
   }
   if (canManageTickets(profile.role)) {
     const office = isOfficeRole(profile.role);
-    return <ManagerTicketDetail id={id} error={error} canDelete={office} office={office} />;
+    return (
+      <ManagerTicketDetail
+        id={id}
+        error={error}
+        canDelete={office}
+        office={office}
+        viewerId={profile.id}
+      />
+    );
   }
   return <CoordinatorTicketDetail id={id} error={error} profile={profile} />;
 }
@@ -244,18 +252,22 @@ async function EngineerTicketDetail({
  * from the list view, so a service-only plant's ticket shows its client as a
  * project's does; the desk can add brands the site has no record of. "Open
  * project" is the office's (supervisors cannot open a project); "Open plant"
- * is the whole desk's. Deleting stays the office's (`deleteTicket`).
+ * is the whole desk's. Deleting stays the office's (`deleteTicket`). A
+ * supervisor sent on the job (the ticket is assigned to them) also gets the
+ * engineer's Start work / Mark completed buttons.
  */
 async function ManagerTicketDetail({
   id,
   error,
   canDelete,
   office,
+  viewerId,
 }: {
   id: string;
   error?: string;
   canDelete: boolean;
   office: boolean;
+  viewerId: string;
 }) {
   const [ticket, visits, suggestions] = await Promise.all([
     ticketsRepository.byId(id),
@@ -325,6 +337,17 @@ async function ManagerTicketDetail({
               <Field label="Service Date" value={formatDate(ticket.service_date)} />
               <Field label="Raised" value={raisedLabel(ticket)} />
             </FieldGrid>
+            {ticket.assigned_to === viewerId && isActiveTicket(ticket.status) && (
+              <div className="mt-5 space-y-2">
+                <p className="text-sm font-medium">This job is assigned to you</p>
+                <TicketStatusActions
+                  ticketId={ticket.id}
+                  ticketNo={ticket.ticket_no}
+                  status={ticket.status}
+                  size="large"
+                />
+              </div>
+            )}
           </Section>
 
           <SiteCard
