@@ -359,6 +359,19 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     - **Safe to apply on live data:** one transaction, 10-second lock timeout, nullable
       columns only, appended view columns. No backfill: existing sales have no system type
       or handler until someone records one.
+39. `20261224120000_supervisor_assignable.sql` — **a supervisor may hold a service
+    ticket.**
+    - `guard_service_ticket()`: a ticket may be assigned to someone who holds the
+      `service_engineer` **or** `supervisor` role (still 23514 for anyone else, now worded
+      "…to a service engineer or a supervisor"); the assignee's profile row is still locked
+      `FOR SHARE`.
+    - `guard_profile_role()`: someone with open tickets keeps at least one of the two roles
+      (Service Engineer may go while Supervisor stays); 23514 otherwise.
+    - `profiles_select_engineers` is recreated: supervisors and coordinators also read the
+      profile rows of supervisor-role holders (for the pickers and the assignee's name).
+    - **Safe to apply on live data:** one transaction, 10-second lock timeout, `CREATE OR
+      REPLACE` with the same signatures and one policy recreated; no table changes, no
+      backfill. The previous build only assigns engineers, which the guards still accept.
 
 Steps 17–20 are **expand-only**: the currently-deployed build keeps working against them
 (see *Behaviour changes* below). A later release removes what they deprecate — the
