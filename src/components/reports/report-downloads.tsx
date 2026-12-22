@@ -59,7 +59,7 @@ export function ReportDownloads({ report }: { report: MonthlyReport }) {
     downloadCsv(reportFileName(file, month), rows);
   }
 
-  const button = "h-10 w-full sm:h-8 sm:w-auto";
+  const button = "h-11 w-full sm:h-8 sm:w-auto";
   return (
     <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
       <Button onClick={downloadPdf} disabled={pdfBusy} className={`${button} col-span-2`}>

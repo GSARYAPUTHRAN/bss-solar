@@ -30,7 +30,7 @@ export default async function NewWorkOrderPage({
     <Page size="narrow">
       <PageHeader
         title="New Work Order"
-        description="Log new business captured in the field."
+        description="Log a sale made in the field."
         backHref="/work-orders"
       />
 

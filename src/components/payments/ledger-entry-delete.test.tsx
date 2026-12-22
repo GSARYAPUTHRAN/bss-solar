@@ -72,7 +72,7 @@ describe("ledgerDeleteDescription", () => {
 describe("LedgerEntryDelete", () => {
   it("is an icon button named for the entry, big enough to tap", () => {
     render(<LedgerEntryDelete payment={STAGE_2} workOrderId="wo-1" />);
-    expect(screen.getByRole("button", { name: "Delete stage 2 payment" })).toHaveClass("size-10");
+    expect(screen.getByRole("button", { name: "Delete stage 2 payment" })).toHaveClass("size-11");
   });
 
   it("asks first, naming the entry for what it is", async () => {

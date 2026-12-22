@@ -196,7 +196,6 @@ export function BulkImportForm({
           <Button
             type="button"
             variant="outline"
-            className="h-10 md:h-8"
             onClick={() => fileRef.current?.click()}
           >
             <Upload data-icon="inline-start" /> Choose CSV file
@@ -204,7 +203,6 @@ export function BulkImportForm({
           <Button
             type="button"
             variant="ghost"
-            className="h-10 md:h-8"
             onClick={() => downloadCsv("bss-projects-template.csv", IMPORT_TEMPLATE)}
           >
             <Download data-icon="inline-start" /> Download template
@@ -268,7 +266,7 @@ export function BulkImportForm({
               onClick={() => {
                 pressedRef.current = "check";
               }}
-              className="h-10 w-full sm:w-auto"
+              className="h-11 md:h-10 w-full sm:w-auto"
             >
               {pending && pressed === "check" && (
                 <Loader2 className="animate-spin" data-icon="inline-start" />
@@ -283,7 +281,7 @@ export function BulkImportForm({
               onClick={() => {
                 pressedRef.current = "import";
               }}
-              className="h-10 w-full sm:w-auto"
+              className="h-11 md:h-10 w-full sm:w-auto"
             >
               {pending && pressed === "import" && (
                 <Loader2 className="animate-spin" data-icon="inline-start" />
@@ -324,7 +322,7 @@ function SkipExistingField({
         checked={checked}
         onCheckedChange={(value) => onChange(value === true)}
         aria-describedby="skip_existing_hint"
-        className="mt-0.5"
+        className="mt-0.5 after:-inset-3"
       />
       <div className="space-y-1">
         <Label htmlFor="skip_existing" className="leading-snug">
@@ -418,7 +416,6 @@ function ImportResults({ state }: { state: ImportState }) {
           <Button
             type="button"
             variant="outline"
-            className="h-10 md:h-8"
             onClick={() => downloadCsv("bss-import-rows-to-fix.csv", state.retryCsv ?? "")}
           >
             <FileWarning data-icon="inline-start" /> Download failed rows

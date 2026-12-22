@@ -74,6 +74,6 @@ describe("ServicesCsvButton", () => {
 
   it("is a phone-sized tap target", () => {
     render(<ServicesCsvButton csv={CSV} filename="x.csv" />);
-    expect(screen.getByRole("button", { name: "Services (CSV)" })).toHaveClass("h-10");
+    expect(screen.getByRole("button", { name: "Services (CSV)" })).toHaveClass("h-11");
   });
 });

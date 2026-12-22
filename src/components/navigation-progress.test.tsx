@@ -326,7 +326,7 @@ describe("Retry button", () => {
     act(() => vi.advanceTimersByTime(SLOW_NAVIGATION_MS + 10));
     vi.useRealTimers();
     const retry = screen.getByRole("button", { name: "Retry" });
-    expect(retry).toHaveClass("h-10");
+    expect(retry).toHaveClass("h-11");
     expect(retry).not.toBeDisabled();
     // Focusable from the keyboard.
     await userEvent.setup().tab();

@@ -203,8 +203,8 @@ export function DuplicateCleanup({ groups }: { groups: readonly DuplicateGroup[]
           title="No duplicate sales found."
           description="No two sales share a KSEB consumer number, or the same customer on the same order date."
           action={
-            <Button asChild variant="outline" className="h-10">
-              <Link href="/work-orders">Back to Work orders</Link>
+            <Button asChild variant="outline" className="h-11 md:h-10">
+              <Link href="/work-orders">Back to Work Orders</Link>
             </Button>
           }
         />
@@ -302,7 +302,7 @@ export function DuplicateCleanup({ groups }: { groups: readonly DuplicateGroup[]
             <Button
               type="button"
               variant="outline"
-              className="h-10"
+              className="h-11 md:h-10"
               onClick={selectFirstAllowed}
               disabled={pending}
             >
@@ -315,7 +315,7 @@ export function DuplicateCleanup({ groups }: { groups: readonly DuplicateGroup[]
           <Button
             type="button"
             variant="outline"
-            className="h-10"
+            className="h-11 md:h-10"
             onClick={reset}
             disabled={pending || sameSet(selected, suggested)}
           >
@@ -325,7 +325,7 @@ export function DuplicateCleanup({ groups }: { groups: readonly DuplicateGroup[]
           <Button
             type="button"
             variant="outline"
-            className="h-10"
+            className="h-11 md:h-10"
             onClick={clear}
             disabled={pending || ids.length === 0}
           >
@@ -335,7 +335,7 @@ export function DuplicateCleanup({ groups }: { groups: readonly DuplicateGroup[]
           <Button
             type="button"
             variant="destructive"
-            className="h-10"
+            className="h-11 md:h-10"
             onClick={openConfirm}
             disabled={pending || ids.length === 0 || tooMany}
           >
@@ -676,7 +676,7 @@ function ConfirmBody({
           ref={safeRef}
           type="button"
           variant="outline"
-          className="h-10"
+          className="h-11 md:h-10"
           onClick={onCancel}
           disabled={pending}
         >
@@ -685,7 +685,7 @@ function ConfirmBody({
         <Button
           type="button"
           variant="destructive"
-          className="h-10"
+          className="h-11 md:h-10"
           onClick={onConfirm}
           disabled={!understood || pending}
         >

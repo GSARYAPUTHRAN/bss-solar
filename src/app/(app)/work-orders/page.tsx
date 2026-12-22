@@ -42,19 +42,19 @@ export default async function WorkOrdersPage({
         title="Work Orders"
         description={
           isAdmin
-            ? "All business logged across the team."
+            ? "Every sale logged across the team."
             : "Sales you logged or share."
         }
       >
         {/* The duplicate clean-up deletes, so it is for deleters only. */}
         {canDeleteRole(profile.role) && (
-          <Button asChild variant="outline" className="h-10 md:h-8">
+          <Button asChild variant="outline">
             <Link href="/work-orders/duplicates">
               <CopyX className="mr-2 h-4 w-4" /> Find duplicates
             </Link>
           </Button>
         )}
-        <Button asChild className="h-10 md:h-8">
+        <Button asChild>
           <Link href="/work-orders/new">
             <Plus className="mr-2 h-4 w-4" /> New Work Order
           </Link>

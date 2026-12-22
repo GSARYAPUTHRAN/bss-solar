@@ -78,13 +78,12 @@ export function WriteOffDialog({
             type="button"
             variant="ghost"
             size="icon"
-            className="size-10 md:size-8"
             aria-label={editLabel ?? "Edit write-off"}
           >
             <Pencil />
           </Button>
         ) : (
-          <Button type="button" variant="outline" className="h-10 md:h-8">
+          <Button type="button" variant="outline">
             <CircleMinus data-icon="inline-start" /> Write off balance
           </Button>
         )}
@@ -195,7 +194,7 @@ function WriteOffForm({
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             aria-invalid={overBalance || undefined}
-            className="h-10"
+            className="h-11 md:h-10"
             required
           />
         </FormField>
@@ -206,7 +205,7 @@ function WriteOffForm({
             type="date"
             max={today}
             defaultValue={writeOff?.paid_on ?? today}
-            className="h-10"
+            className="h-11 md:h-10"
             required
           />
         </FormField>
@@ -239,11 +238,11 @@ function WriteOffForm({
 
       <DialogFooter>
         <DialogClose asChild>
-          <Button type="button" variant="outline" className="h-10 md:h-8">
+          <Button type="button" variant="outline">
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" variant="destructive" className="h-10 md:h-8" disabled={pending}>
+        <Button type="submit" variant="destructive" disabled={pending}>
           {pending ? (
             <>
               <Loader2 className="animate-spin" data-icon="inline-start" />

@@ -144,7 +144,7 @@ export function InstallAppButton({
         title="Install the app"
         onClick={onClick}
         // Also hidden by CSS inside the installed app, before any script runs.
-        className={cn("size-10 md:size-8 [@media(display-mode:standalone)]:hidden", className)}
+        className={cn("size-11 md:size-8 [@media(display-mode:standalone)]:hidden", className)}
       >
         <Download className="h-5 w-5" />
       </Button>
@@ -178,7 +178,7 @@ export function InstallAppButton({
           )}
           <DialogFooter>
             <DialogClose asChild>
-              <Button className="h-10 md:h-8">Got it</Button>
+              <Button>Got it</Button>
             </DialogClose>
           </DialogFooter>
         </DialogContent>

@@ -47,7 +47,7 @@ type Incentive = Pick<CoordinatorIncentive, "amount" | "paid">;
 function CancelButton() {
   return (
     <DialogClose asChild>
-      <Button type="button" variant="outline" className="h-10 md:h-8">
+      <Button type="button" variant="outline">
         Cancel
       </Button>
     </DialogClose>
@@ -69,7 +69,6 @@ function SubmitButton({
     <Button
       type="submit"
       variant={destructive ? "destructive" : "default"}
-      className="h-10 md:h-8"
       disabled={pending}
     >
       {pending ? (
@@ -132,7 +131,6 @@ export function InstalmentDialog({
             type="button"
             variant="ghost"
             size="icon"
-            className="size-10 md:size-8"
             aria-label={`Edit the ${formatCurrency(payment.amount)} payment of ${formatDate(payment.paid_on)} to ${payee.full_name}`}
           >
             <Pencil />
@@ -140,7 +138,7 @@ export function InstalmentDialog({
         ) : (
           <Button
             type="button"
-            className="h-10 w-full sm:w-auto md:h-8"
+            className="h-11 w-full sm:w-auto md:h-8"
             disabled={room <= 0}
             aria-label={`Record payment for ${payee.full_name}`}
           >
@@ -234,7 +232,7 @@ function InstalmentForm({
             max={room}
             step="0.01"
             defaultValue={payment ? String(payment.amount) : ""}
-            className="h-10"
+            className="h-11 md:h-10"
             required
           />
         </FormField>
@@ -245,7 +243,7 @@ function InstalmentForm({
             type="date"
             max={today}
             defaultValue={payment?.paid_on ?? today}
-            className="h-10"
+            className="h-11 md:h-10"
             required
           />
         </FormField>
@@ -257,7 +255,7 @@ function InstalmentForm({
           name="note"
           maxLength={INCENTIVE_NOTE_MAX}
           defaultValue={payment?.note ?? ""}
-          className="h-10"
+          className="h-11 md:h-10"
         />
       </FormField>
 
@@ -295,7 +293,7 @@ export function RemoveInstalmentDialog({
           type="button"
           variant="ghost"
           size="icon"
-          className="size-10 text-destructive hover:text-destructive md:size-8"
+          className="size-11 text-destructive hover:text-destructive md:size-8"
           aria-label={`Remove the ${formatCurrency(payment.amount)} payment of ${formatDate(payment.paid_on)} to ${payee.full_name}`}
         >
           <Trash2 />
@@ -388,7 +386,7 @@ export function DeleteIncentiveDialog({
           type="button"
           variant="ghost"
           size="icon"
-          className="size-10 text-destructive hover:text-destructive md:size-8"
+          className="size-11 text-destructive hover:text-destructive md:size-8"
           aria-label={`Delete ${payee.full_name}'s incentive`}
         >
           <Trash2 />

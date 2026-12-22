@@ -44,7 +44,7 @@ describe("RoleSwitcher", () => {
     render(<RoleSwitcher role="service_engineer" roles={FAISAL} />);
     const trigger = screen.getByRole("button", { name: "Working as Service Engineer. Switch role" });
     expect(trigger).toHaveTextContent("Service Engineer");
-    expect(trigger).toHaveClass("h-10");
+    expect(trigger).toHaveClass("h-11");
   });
 
   it("lists the roles held, in rank order, with the one worked in ticked", async () => {

@@ -151,7 +151,7 @@ function SlowNavigationNote({
         <Button
           type="button"
           variant="outline"
-          className="h-10 shrink-0 rounded-full px-4 sm:h-8"
+          className="h-11 shrink-0 rounded-full px-4 sm:h-8"
           onClick={() => retryNavigation(target)}
         >
           Retry
