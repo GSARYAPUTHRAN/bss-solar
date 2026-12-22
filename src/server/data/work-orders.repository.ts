@@ -420,6 +420,26 @@ export const workOrdersRepository = {
   },
 
   /**
+   * Name (or clear) who looks after the loan, and nothing else on the sale. The
+   * update says it is for a loan sale, so one switched to self-financed
+   * meanwhile is not touched.
+   */
+  async setLoanHandler(id: string, name: string | null): Promise<{ error: string | null }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("work_orders")
+      .update({ loan_handled_by: name })
+      .eq("id", id)
+      .eq("financing_type", "loan")
+      .select("id");
+    if (error) return { error: error.message };
+    if (!data || data.length === 0) {
+      return { error: "Not saved: the sale is gone, or is no longer on a bank loan." };
+    }
+    return { error: null };
+  },
+
+  /**
    * Replace who shares the sale (`set_work_order_coordinators`): the office any
    * list, the coordinator who logged a pending order only more partners. Every
    * rule is the database's; its refusals come back as `error` with their `code`.

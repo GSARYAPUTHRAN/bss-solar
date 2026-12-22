@@ -50,13 +50,13 @@ async function expectRefused(
   await page.getByLabel("Email address").fill(credentials.email);
   await page.getByLabel("Password").fill(credentials.password);
   await page.getByRole("button", { name: /sign in/i }).click();
-  await expect(page.getByText(/invalid login credentials/i)).toBeVisible();
+  await expect(page.getByText(/wrong email or password/i)).toBeVisible();
 }
 
 /** The Team list narrowed to `search` (the list's own search, through the URL). */
 async function openList(page: Page, search: string): Promise<void> {
   await page.goto(`/team?q=${encodeURIComponent(search)}`);
-  await expect(page.getByRole("heading", { name: /team management/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
 }
 
 function rowOf(page: Page, name: string): Locator {

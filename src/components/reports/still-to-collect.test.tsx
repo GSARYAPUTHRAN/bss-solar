@@ -167,7 +167,7 @@ describe("StillToCollectSection", () => {
     );
     const call = within(table).getByRole("link", { name: "Call Anil Kumar" });
     expect(call).toHaveAttribute("href", "tel:9876543210");
-    expect(call).toHaveClass("h-10", "w-10");
+    expect(call).toHaveClass("size-11");
     expect(within(table).getAllByText(/None since the advance/).length).toBeGreaterThan(0);
     expect(table).toHaveTextContent("Rahul Menon + Priya Suresh");
     expect(

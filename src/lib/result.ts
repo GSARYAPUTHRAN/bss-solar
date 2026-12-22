@@ -11,6 +11,16 @@ export function ok<T>(data: T): ActionResult<T> {
   return { ok: true, data };
 }
 
+/**
+ * What a page's form action answers when it refuses; when it saves it redirects
+ * instead (`ResultForm`, components/result-form.tsx).
+ */
+export type FormRefusal = { ok: false; error: string };
+
+export function refuse(error: string): FormRefusal {
+  return { ok: false, error };
+}
+
 export function fail(error: string): ActionResult<never> {
   return { ok: false, error };
 }

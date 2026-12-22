@@ -12,6 +12,7 @@ import { profilesRepository, servicePlantsRepository, ticketsRepository } from "
 import {
   TICKET_ALREADY_DELETED,
   type TicketSiteRef,
+  type TicketSummary,
 } from "@/server/data/tickets.repository";
 import { notify } from "@/server/notifications";
 import { knownBrands, plantFromForm } from "@/server/service-plants";
@@ -30,9 +31,19 @@ import {
   keptBrand,
   type PickedSite,
 } from "@/lib/domain/ticket-site";
+import { isIsoDate } from "@/lib/domain/dates";
+import { REQUEST_ID_FIELD, parseRequestId } from "@/lib/domain/request-id";
+import {
+  NO_ENGINEER_YET,
+  OWN_REQUEST,
+  canDecideRequest,
+  parseRejectionReason,
+  requestLockedReason,
+} from "@/lib/domain/ticket-approval";
 import {
   assignmentEvents,
   initialTicketStatus,
+  isActiveTicket,
   isFieldMove,
   isTicketStatus,
   requiresAssignee,
@@ -44,7 +55,7 @@ import {
   type TicketUpdate,
 } from "@/lib/domain/ticket-workflow";
 import { withFlash } from "@/lib/flash";
-import { fail, ok, type ActionResult } from "@/lib/result";
+import { fail, ok, refuse, type ActionResult, type FormRefusal } from "@/lib/result";
 import { dec, enumValue, int, json, str, text } from "@/server/form";
 import type { NotificationEvent } from "@/lib/domain/notifications";
 import type {
@@ -68,6 +79,11 @@ const ONE_SITE = "Choose one client or plant for the ticket.";
 const SITE_GONE = "That client or plant is no longer on the list. Choose it again.";
 const COMPLAINT_REQUIRED = "Describe the complaint, or what the visit is for.";
 const NOT_YOUR_CLIENT = "You can only raise a ticket for one of your own clients.";
+const NOT_AS_DESK =
+  "You are not working as a coordinator now. Open New ticket from Service Tickets instead.";
+const INVALID_VISIT_DATE = "Choose a valid visit date.";
+const REQUEST_SENT =
+  "Request sent. A supervisor will approve it before an engineer is assigned.";
 const PLANTS_ARE_THE_DESKS = "Only the service desk can raise a ticket for a service-only plant.";
 
 /**
@@ -81,10 +97,12 @@ export type TicketFormState = null | {
   recordedPlant?: SiteOption;
 };
 
-/** Why a ticket was not raised, and where its form is. */
+/** A form that answers in place: what was done, or why not (null: not sent yet). */
+export type RequestFormState = ActionResult<{ message: string }> | null;
+
+/** Why a ticket was not raised. */
 interface Refusal {
   error: string;
-  path: string;
   recordedPlant?: SiteOption;
 }
 
@@ -134,6 +152,53 @@ async function progressEvents(
   });
 }
 
+/**
+ * Tell everyone an edit of a ticket concerns: the engineers it moved between,
+ * the supervisors and the client's coordinators. The service sheet and the
+ * ticket page's quick assignment both announce through here.
+ */
+async function announceUpdate(
+  profile: Profile,
+  before: TicketSummary,
+  after: Pick<TicketUpdate, "status" | "engineerId" | "scheduledDate" | "findings"> & {
+    engineerName: string | null;
+  },
+): Promise<void> {
+  const { engineerName, ...changed } = after;
+  const update: TicketUpdate = {
+    actorId: profile.id,
+    ticketId: before.id,
+    ticketNo: before.ticket_no,
+    clientName: before.client_name,
+    previousEngineerId: before.assigned_to,
+    previousStatus: before.status,
+    previousScheduledDate: before.scheduled_date,
+    ...changed,
+  };
+  notify(
+    ...ticketUpdateEvents(update),
+    ...(await progressEvents(update, {
+      actor: profile,
+      projectId: before.project_id,
+      engineerName,
+    })),
+  );
+}
+
+/**
+ * Who holds the ticket after an edit. Only a change is checked, so a legacy
+ * assignee can be kept while the rest is edited (the DB trigger makes the same
+ * distinction).
+ */
+async function assigneeAfter(
+  before: TicketSummary,
+  assignedTo: string | null,
+): Promise<{ name: string | null; error: string | null }> {
+  if (!assignedTo) return { name: null, error: null };
+  if (assignedTo === before.assigned_to) return { name: before.assignee_name, error: null };
+  return checkAssignee(assignedTo);
+}
+
 /** The site a form posted: a BSS project or a service-only plant; both is refused. */
 function postedSite(formData: FormData): TicketSiteRef | "both" | null {
   const projectId = str(formData.get("project_id"));
@@ -142,13 +207,6 @@ function postedSite(formData: FormData): TicketSiteRef | "both" | null {
   if (projectId) return { kind: "project", id: projectId };
   if (plantId) return { kind: "service_plant", id: plantId };
   return null;
-}
-
-/** The new-ticket form, with the site it was raised for picked again. */
-function formPathFor(site: TicketSiteRef | "both" | null): string {
-  if (!site || site === "both") return "/tickets/new";
-  const param = site.kind === "project" ? "project_id" : "service_plant_id";
-  return `/tickets/new?${param}=${encodeURIComponent(site.id)}`;
 }
 
 /** The pages that list a site's tickets. */
@@ -161,25 +219,11 @@ function revalidateSite(site: { projectId?: string | null; servicePlantId?: stri
 }
 
 /**
- * Raise a ticket from a form that posts and is redirected back with `?error=`
- * when refused — a coordinator's request (the form keeps no typed plant). The
- * office and supervisors raise it with an engineer (and optionally a visit
- * date), as the service desk; a coordinator raises a request for one of their
- * own clients — project, type and complaint only — which starts open and
- * unassigned until the desk assigns an engineer.
- */
-export async function createTicket(formData: FormData) {
-  const profile = await requireTicketRaiser();
-  const refusal = canManageTickets(profile.role)
-    ? await createAsManager(profile, formData)
-    : await raiseRequest(profile, formData);
-  backWithError(refusal.path, refusal.error);
-}
-
-/**
- * The service desk's new-ticket form: as `createTicket`, but a refusal comes
- * back to the form (which keeps everything typed — a new plant's details
- * included) instead of a redirect.
+ * The service desk's new-ticket form: a ticket with an engineer (and optionally
+ * a visit date), which never waits for approval. A refusal comes back to the
+ * form, which keeps everything typed — a new plant's details included.
+ * (Someone who switched to their coordinator role in another tab sends a
+ * request instead.)
  */
 export async function submitTicket(
   _prev: TicketFormState,
@@ -197,6 +241,22 @@ export async function submitTicket(
 }
 
 /**
+ * A coordinator's request for a visit to one of their clients — project, type
+ * and complaint only. It waits for a supervisor or the office to approve it;
+ * nobody is assigned until then. A refusal comes back to the form, which keeps
+ * what was typed; a request sent redirects to it.
+ */
+export async function requestTicket(
+  _prev: RequestFormState,
+  formData: FormData,
+): Promise<RequestFormState> {
+  const profile = await requireTicketRaiser();
+  if (canManageTickets(profile.role)) return fail(NOT_AS_DESK);
+  const refusal = await raiseRequest(profile, formData);
+  return fail(refusal.error);
+}
+
+/**
  * The service desk raises a ticket for a BSS project or a service-only plant —
  * one it picks, or one it records here and now ("Plant not installed by BSS",
  * `new_plant`) — with the engineer who will go. Every new ticket has a site.
@@ -207,26 +267,25 @@ async function createAsManager(profile: Profile, formData: FormData): Promise<Re
   const posted = newPlant ? null : postedSite(formData);
   const assignedTo = str(formData.get("assigned_to"));
   const scheduledDate = str(formData.get("scheduled_date"));
-  const formPath = formPathFor(posted);
 
-  if (posted === "both") return { error: ONE_SITE, path: formPath };
-  if (!newPlant && !posted) return { error: SITE_REQUIRED, path: formPath };
-  if (!assignedTo) return { error: ASSIGNEE_REQUIRED, path: formPath };
+  if (posted === "both") return { error: ONE_SITE };
+  if (!newPlant && !posted) return { error: SITE_REQUIRED };
+  if (!assignedTo) return { error: ASSIGNEE_REQUIRED };
   const assignee = await checkAssignee(assignedTo);
-  if (assignee.error !== null) return { error: assignee.error, path: formPath };
+  if (assignee.error !== null) return { error: assignee.error };
 
   // The site: picked (and still there for this viewer), or recorded now.
   let site: SiteOption | null;
   let recordedPlant: SiteOption | undefined;
   if (posted) {
     site = await ticketsRepository.siteOption(posted);
-    if (!site) return { error: SITE_GONE, path: formPath };
+    if (!site) return { error: SITE_GONE };
   } else {
     const plant = await plantFromForm(formData);
-    if (!plant.ok) return { error: plant.error, path: formPath };
+    if (!plant.ok) return { error: plant.error };
     const created = await servicePlantsRepository.create(plant.data);
     if (created.error || !created.id) {
-      return { error: created.error ?? "The plant could not be recorded.", path: formPath };
+      return { error: created.error ?? "The plant could not be recorded." };
     }
     revalidatePath(SERVICE_PLANTS_PATH);
     site = {
@@ -269,10 +328,9 @@ async function createAsManager(profile: Profile, formData: FormData): Promise<Re
     return recordedPlant
       ? {
           error: `The plant was recorded, but the ticket was not created: ${reason}. The plant is now picked — try again.`,
-          path: formPathFor({ kind: "service_plant", id: recordedPlant.id }),
           recordedPlant,
         }
-      : { error: reason, path: formPath };
+      : { error: reason };
   }
 
   // A service-only plant has no sale, so no coordinator to tell.
@@ -314,24 +372,47 @@ async function createAsManager(profile: Profile, formData: FormData): Promise<Re
 /**
  * A coordinator's request for one of their clients. The database allows only
  * this shape (ticket_coordinator_insert: their project, in their name, open,
- * unassigned) and empties the sheet, charges and dates; checking the project
- * first — one lookup of it among their sites — turns a refusal into a message
- * they can act on. Returns only when refused.
+ * unassigned), empties the sheet, charges and dates and makes it wait for
+ * approval (guard_ticket_approval); checking the project first — one lookup of
+ * it among their sites — turns a refusal into a message they can act on. Sent
+ * twice (a double tap, a retry after a lost answer), it is raised once: the
+ * second send is answered with the first one's ticket. Returns only when
+ * refused.
  */
 async function raiseRequest(profile: Profile, formData: FormData): Promise<Refusal> {
   const projectId = str(formData.get("project_id"));
   const complaint = str(formData.get("nature_of_complaint"));
-  const formPath = formPathFor(projectId ? { kind: "project", id: projectId } : null);
 
   if (str(formData.get("service_plant_id")) || str(formData.get("new_plant"))) {
-    return { error: PLANTS_ARE_THE_DESKS, path: formPath };
+    return { error: PLANTS_ARE_THE_DESKS };
   }
-  if (!projectId) return { error: PROJECT_REQUIRED, path: formPath };
-  if (!complaint) return { error: COMPLAINT_REQUIRED, path: formPath };
-  const own = await ticketsRepository.siteOption({ kind: "project", id: projectId });
-  if (!own) return { error: NOT_YOUR_CLIENT, path: formPath };
-
+  const requestId = parseRequestId(formData.get(REQUEST_ID_FIELD));
+  if (!requestId.ok) return { error: requestId.error };
+  if (!projectId) return { error: PROJECT_REQUIRED };
+  if (!complaint) return { error: COMPLAINT_REQUIRED };
   const ticketType = ticketTypeOf(formData.get("ticket_type"), "adhoc");
+
+  /** What this very form already sent: its ticket, or why it cannot be sent again. */
+  const alreadySent = async (): Promise<Refusal | null> => {
+    const sent = requestId.data ? await ticketsRepository.byRequestId(requestId.data) : null;
+    if (!sent) return null;
+    if (
+      sent.project_id === projectId &&
+      sent.ticket_type === ticketType &&
+      sent.nature_of_complaint === complaint
+    ) {
+      redirect(withFlash(`/tickets/${sent.id}`, REQUEST_SENT));
+    }
+    return {
+      error: `This form was already sent as ${sent.ticket_no ?? "a request"}. Open it in Service Tickets, or start a new request.`,
+    };
+  };
+  const repeat = await alreadySent();
+  if (repeat) return repeat;
+
+  const own = await ticketsRepository.siteOption({ kind: "project", id: projectId });
+  if (!own) return { error: NOT_YOUR_CLIENT };
+
   const { id, error } = await ticketsRepository.create({
     project_id: projectId,
     service_plant_id: null,
@@ -341,29 +422,155 @@ async function raiseRequest(profile: Profile, formData: FormData): Promise<Refus
     scheduled_date: null,
     nature_of_complaint: complaint,
     created_by: profile.id,
+    ...(requestId.data ? { request_id: requestId.data } : {}),
   });
-  if (error || !id) return { error: error ?? "Failed to raise the ticket", path: formPath };
+  if (error || !id) {
+    // The first send landed while this one was on its way.
+    return (await alreadySent()) ?? { error: error ?? "The request could not be sent." };
+  }
 
   const [created, coordinatorIds] = await Promise.all([
     ticketsRepository.summary(id),
     ticketsRepository.coordinatorIdsFor(projectId),
   ]);
-  notify(
-    ticketCreatedEvent({
-      actor: profile,
-      ticketId: id,
-      ticketNo: created?.ticket_no ?? null,
-      clientName: created?.client_name ?? null,
-      ticketType,
-      coordinatorIds,
-    }),
-  );
+  notify({
+    type: "ticket.requested",
+    actorId: profile.id,
+    actorName: profile.full_name,
+    ticketId: id,
+    ticketNo: created?.ticket_no ?? null,
+    clientName: created?.client_name ?? own.client_name,
+    ticketType,
+    coordinatorIds,
+  });
 
   revalidatePath("/tickets");
   revalidatePath(`/projects/${projectId}`);
-  redirect(
-    withFlash(`/tickets/${id}`, "Ticket raised. The service desk will assign an engineer."),
+  redirect(withFlash(`/tickets/${id}`, REQUEST_SENT));
+}
+
+/** A request as an approver finds it, or why they may not decide it. */
+async function requestToDecide(
+  profile: Profile,
+  id: string,
+): Promise<ActionResult<TicketSummary>> {
+  const request = id ? await ticketsRepository.summary(id) : null;
+  if (!request) return fail("This request no longer exists.");
+  if (!canDecideRequest(profile, request.created_by)) return fail(OWN_REQUEST);
+  return ok(request);
+}
+
+/** Whoever raised the request, and everyone else on the client's sale. */
+async function requestAudience(request: TicketSummary): Promise<string[]> {
+  const team = await ticketsRepository.coordinatorIdsFor(request.project_id);
+  return [...new Set([...(request.created_by ? [request.created_by] : []), ...team])];
+}
+
+/** The pages a decision shows on. */
+function revalidateRequest(request: TicketSummary) {
+  revalidatePath("/");
+  revalidatePath("/tickets");
+  revalidatePath(`/tickets/${request.id}`);
+  revalidateSite({ projectId: request.project_id });
+}
+
+/**
+ * Approve a coordinator's request — a supervisor or the office — with who will
+ * go and when, if already known. It is an ordinary ticket from then on. The
+ * database decides who may and that it is decided once
+ * (`approve_ticket_request()`); its refusals are shown as they are. The
+ * coordinator is told, and the engineer when one was chosen.
+ */
+export async function approveRequest(
+  _prev: RequestFormState,
+  formData: FormData,
+): Promise<RequestFormState> {
+  const profile = await requireTicketManager();
+  const found = await requestToDecide(profile, text(formData.get("id")));
+  if (!found.ok) return found;
+  const request = found.data;
+
+  const chosen = str(formData.get("assigned_to"));
+  const assignedTo = chosen === NO_ENGINEER_YET ? null : chosen;
+  const scheduledDate = str(formData.get("scheduled_date"));
+  if (scheduledDate && !isIsoDate(scheduledDate)) return fail(INVALID_VISIT_DATE);
+  let engineerName: string | null = null;
+  if (assignedTo) {
+    const assignee = await checkAssignee(assignedTo);
+    if (assignee.error !== null) return fail(assignee.error);
+    engineerName = assignee.name;
+  }
+
+  const { error } = await ticketsRepository.approveRequest(request.id, {
+    assignedTo,
+    scheduledDate,
+    wasRejected: str(formData.get("was_rejected")) !== null,
+  });
+  if (error) return fail(error);
+
+  notify(
+    ...assignmentEvents({
+      actorId: profile.id,
+      ticketId: request.id,
+      ticketNo: request.ticket_no,
+      clientName: request.client_name,
+      scheduledDate,
+      status: initialTicketStatus(scheduledDate),
+      previousEngineerId: null,
+      engineerId: assignedTo,
+    }),
+    {
+      type: "ticket.request_approved",
+      actorId: profile.id,
+      actorName: profile.full_name,
+      ticketId: request.id,
+      ticketNo: request.ticket_no,
+      clientName: request.client_name,
+      coordinatorIds: await requestAudience(request),
+      engineerName,
+      scheduledDate,
+    },
   );
+  revalidateRequest(request);
+  const no = request.ticket_no ?? "Request";
+  return ok({
+    message: engineerName
+      ? `${no} approved and assigned to ${engineerName}.`
+      : `${no} approved. Assign an engineer when you know who will go.`,
+  });
+}
+
+/**
+ * Reject a coordinator's request — a supervisor or the office — with a reason,
+ * which the coordinator is sent and sees on the request. It is kept, and can be
+ * approved later.
+ */
+export async function rejectRequest(
+  _prev: RequestFormState,
+  formData: FormData,
+): Promise<RequestFormState> {
+  const profile = await requireTicketManager();
+  const reason = parseRejectionReason(formData.get("reason"));
+  if (!reason.ok) return reason;
+  const found = await requestToDecide(profile, text(formData.get("id")));
+  if (!found.ok) return found;
+  const request = found.data;
+
+  const { error } = await ticketsRepository.rejectRequest(request.id, reason.data);
+  if (error) return fail(error);
+
+  notify({
+    type: "ticket.request_rejected",
+    actorId: profile.id,
+    actorName: profile.full_name,
+    ticketId: request.id,
+    ticketNo: request.ticket_no,
+    clientName: request.client_name,
+    coordinatorIds: await requestAudience(request),
+    reason: reason.data,
+  });
+  revalidateRequest(request);
+  return ok({ message: `${request.ticket_no ?? "Request"} rejected. The coordinator will see the reason.` });
 }
 
 /**
@@ -380,6 +587,8 @@ export async function moveTicket(formData: FormData) {
 
   const before = await ticketsRepository.summary(id);
   if (!before) redirect(withFlash("/tickets", NOT_FOUND, "error"));
+  const locked = requestLockedReason(before);
+  if (locked) redirect(withFlash(`/tickets/${id}`, locked, "error"));
 
   const target = postedSite(formData);
   if (target === "both") backWithError(movePath, ONE_SITE);
@@ -406,16 +615,22 @@ export async function moveTicket(formData: FormData) {
   redirect(withFlash(`/tickets/${id}`, `Ticket moved to ${site.client_name}.`));
 }
 
-export async function updateTicket(formData: FormData) {
+/**
+ * Save the service sheet — the whole record, from the desk's edit page. A
+ * refusal is answered, not redirected to, so the form keeps every reading
+ * typed (`ResultForm`); a sheet saved redirects to its ticket.
+ */
+export async function updateTicket(formData: FormData): Promise<FormRefusal> {
   const profile = await requireTicketManager();
   const id = text(formData.get("id"));
-  const formPath = `/tickets/${id}/edit`;
 
   const [before, findingsBefore] = await Promise.all([
     ticketsRepository.summary(id),
     ticketsRepository.findings(id),
   ]);
   if (!before) redirect(withFlash("/tickets", NOT_FOUND, "error"));
+  const locked = requestLockedReason(before);
+  if (locked) redirect(withFlash(`/tickets/${id}`, locked, "error"));
 
   const rawStatus = formData.get("status");
   const status: TicketStatus = isTicketStatus(rawStatus) ? rawStatus : before.status;
@@ -423,19 +638,12 @@ export async function updateTicket(formData: FormData) {
   const scheduledDate = str(formData.get("scheduled_date"));
 
   if (!assignedTo && requiresAssignee(status)) {
-    backWithError(
-      formPath,
+    return refuse(
       "Assign a service engineer or a supervisor — every open ticket needs one. Close or cancel it to leave it unassigned.",
     );
   }
-  // Only a change is checked, so a legacy assignee can be kept while the rest of
-  // the sheet is edited (the DB trigger makes the same distinction).
-  let engineerName = assignedTo === before.assigned_to ? before.assignee_name : null;
-  if (assignedTo && assignedTo !== before.assigned_to) {
-    const assignee = await checkAssignee(assignedTo);
-    if (assignee.error !== null) backWithError(formPath, assignee.error);
-    engineerName = assignee.name;
-  }
+  const assignee = await assigneeAfter(before, assignedTo);
+  if (assignee.error !== null) return refuse(assignee.error);
 
   const spvReadings = json<SpvStringReading[]>(
     formData.get("spv_string_readings"),
@@ -493,35 +701,69 @@ export async function updateTicket(formData: FormData) {
     total: ticketTotal({ serviceCharge, costOfSpares, amcCharge }),
   });
 
-  if (error) backWithError(formPath, error);
+  if (error) return refuse(error);
 
-  const update: TicketUpdate = {
-    actorId: profile.id,
-    ticketId: id,
-    ticketNo: before.ticket_no,
-    clientName: before.client_name,
-    scheduledDate,
+  await announceUpdate(profile, before, {
     status,
-    previousEngineerId: before.assigned_to,
+    scheduledDate,
     engineerId: assignedTo,
-    previousStatus: before.status,
-    previousScheduledDate: before.scheduled_date,
+    engineerName: assignee.name,
     // The client's coordinators hear when the engineer's findings go on the
     // sheet. Unread before, they are not compared (no news rather than false news).
     ...(findingsBefore ? { findings: { before: findingsBefore, after: findings } } : {}),
-  };
-  notify(
-    ...ticketUpdateEvents(update),
-    ...(await progressEvents(update, {
-      actor: profile,
-      projectId: before.project_id,
-      engineerName,
-    })),
-  );
+  });
 
   revalidatePath(`/tickets/${id}`);
   revalidatePath("/tickets");
   redirect(withFlash(`/tickets/${id}`, "Service sheet saved."));
+}
+
+/**
+ * Who goes, and when, straight from the ticket's page — the service desk,
+ * without opening the service sheet. Only those two are written; the status and
+ * everything on the sheet stay as they are. The rules and what people are told
+ * are the sheet's. For open work only: a closed ticket's record is put right on
+ * its sheet, and a request is approved first.
+ */
+export async function assignTicket(
+  _prev: RequestFormState,
+  formData: FormData,
+): Promise<RequestFormState> {
+  const profile = await requireTicketManager();
+  const id = text(formData.get("id"));
+  const before = id ? await ticketsRepository.summary(id) : null;
+  if (!before) return fail(NOT_FOUND);
+  const locked = requestLockedReason(before);
+  if (locked) return fail(locked);
+  if (!isActiveTicket(before.status)) {
+    return fail("This ticket is closed. Edit its service sheet to change it.");
+  }
+
+  const assignedTo = str(formData.get("assigned_to"));
+  const scheduledDate = str(formData.get("scheduled_date"));
+  if (!assignedTo) return fail(ASSIGNEE_REQUIRED);
+  if (scheduledDate && !isIsoDate(scheduledDate)) return fail(INVALID_VISIT_DATE);
+  const assignee = await assigneeAfter(before, assignedTo);
+  if (assignee.error !== null) return fail(assignee.error);
+
+  const { error } = await ticketsRepository.assign(id, { assignedTo, scheduledDate });
+  if (error) return fail(error);
+
+  await announceUpdate(profile, before, {
+    status: before.status,
+    scheduledDate,
+    engineerId: assignedTo,
+    engineerName: assignee.name,
+  });
+  revalidatePath(`/tickets/${id}`);
+  revalidatePath("/tickets");
+  const no = before.ticket_no ?? "Ticket";
+  return ok({
+    message:
+      assignedTo === before.assigned_to
+        ? `${no} saved.`
+        : `${no} assigned to ${assignee.name ?? "the engineer"}.`,
+  });
 }
 
 /**
@@ -548,6 +790,8 @@ export async function setTicketStatus(
     return fail(isEngineer ? "This ticket is not assigned to you." : NOT_FOUND);
   }
 
+  const locked = "approval" in current ? requestLockedReason(current) : null;
+  if (locked) return fail(locked);
   const refusal = statusChangeError(profile.role, current.status, status);
   if (refusal) return fail(refusal);
 

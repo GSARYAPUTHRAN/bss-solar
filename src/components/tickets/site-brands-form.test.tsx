@@ -23,13 +23,13 @@ describe("SiteBrandsForm", () => {
     render(<SiteBrandsForm ticketId="t1" missing={["panel", "inverter"]} suggestions={SUGGESTIONS} />);
 
     const prompt = screen.getByRole("button", { name: "Brands not recorded — add them" });
-    expect(prompt).toHaveClass("h-10");
+    expect(prompt).toHaveClass("h-11");
     expect(screen.queryByLabelText(/panel brand/i)).toBeNull();
 
     await user.click(prompt);
     const panel = screen.getByLabelText(/^panel brand/i);
     expect(panel).toHaveAttribute("maxLength", "80");
-    expect(panel).toHaveClass("h-10");
+    expect(panel).toHaveClass("h-11");
     const options = [
       ...document.querySelectorAll(`#${CSS.escape(panel.getAttribute("list")!)} option`),
     ];

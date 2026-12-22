@@ -23,7 +23,7 @@ export function StatCard({
   href?: string;
 }) {
   const card = (
-    // min-w-0: in a grid, a long hint (one line, cut with an ellipsis) must
+    // min-w-0: in a grid, a long hint (two lines, then an ellipsis) must
     // not widen the tile, and so the page, past a phone's width.
     <Card className="h-full min-w-0 transition-shadow hover:shadow-md">
       <CardContent className="flex items-center justify-between gap-4 p-5">
@@ -33,7 +33,7 @@ export function StatCard({
           </p>
           <p className="mt-1 text-2xl font-bold">{value}</p>
           {hint && (
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+            <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
               {hint}
             </p>
           )}

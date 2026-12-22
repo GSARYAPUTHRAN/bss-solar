@@ -296,9 +296,9 @@ describe("the groups", () => {
     renderCleanup();
     expect(boxFor(ANIL)).toHaveClass("after:-inset-3");
     expect(within(rowOf(ANIL)).getByRole("link")).toHaveClass("min-h-10");
-    expect(deleteSelected()).toHaveClass("h-10");
-    expect(screen.getByRole("button", { name: /reset selection/i })).toHaveClass("h-10");
-    expect(screen.getByRole("button", { name: /clear selection/i })).toHaveClass("h-10");
+    expect(deleteSelected()).toHaveClass("h-11");
+    expect(screen.getByRole("button", { name: /reset selection/i })).toHaveClass("h-11");
+    expect(screen.getByRole("button", { name: /clear selection/i })).toHaveClass("h-11");
   });
 
   it("keeps the delete bar in view while the groups scroll", () => {
@@ -359,7 +359,7 @@ describe("the selection", () => {
     expect(deleteSelected()).toBeDisabled();
 
     const firstFour = screen.getByRole("button", { name: "Select the first 4" });
-    expect(firstFour).toHaveClass("h-10");
+    expect(firstFour).toHaveClass("h-11");
     await user.click(firstFour);
 
     expect(deleteSelected()).toHaveTextContent("Delete selected (4)");
@@ -653,7 +653,7 @@ describe("nothing to clean up", () => {
   it("says so, with the way back", () => {
     renderCleanup([]);
     expect(screen.getByText("No duplicate sales found.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Back to Work orders" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Back to Work Orders" })).toHaveAttribute(
       "href",
       "/work-orders",
     );

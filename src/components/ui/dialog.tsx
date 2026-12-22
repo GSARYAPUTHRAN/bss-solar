@@ -143,7 +143,7 @@ function DialogContent({
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button
               variant="ghost"
-              className="absolute top-2 right-2"
+              className="absolute top-1 right-1 md:top-2 md:right-2"
               size="icon-sm"
               disabled={held}
             >
@@ -162,7 +162,8 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      // Clear of the close button, which is a finger's width on a phone.
+      className={cn("flex flex-col gap-2 pr-8 md:pr-0", className)}
       {...props}
     />
   )

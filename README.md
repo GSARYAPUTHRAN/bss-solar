@@ -31,11 +31,13 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
   - `coordinator` (field sales) — sees only the sales they are on: their own, and ones
     they **share** with other coordinators (enforced by RLS). In **Service Tickets** they see
     their clients' tickets (no charges) and **raise a ticket** for one of their clients —
-    open and unassigned until the service desk assigns an engineer; they are notified as it
-    moves and when the engineer's findings are recorded, but cannot edit, reassign or close it.
+    a request that waits for a supervisor or the office to approve it (see
+    [Approving service requests](#approving-service-requests)); they are notified of the
+    decision, as the ticket moves and when the engineer's findings are recorded, but cannot
+    edit, reassign or close it.
   - `supervisor` (the service desk) — runs **Service Tickets** like the office: sees every
-    ticket, raises them with an engineer and a date, assigns, reschedules, edits the service
-    sheet and changes status, and reads the **Service report**. Not delete; no sales, money,
+    ticket, **approves or rejects coordinators' requests**, raises tickets with an engineer
+    and a date, assigns, reschedules, edits the service sheet and changes status, and reads the **Service report**. Not delete; no sales, money,
     projects, team or the monthly report. Supervisors never own sales.
   - `service_engineer` (field service) — sees **only the service tickets assigned to them**,
     and can move them to *in progress* or *completed*. Nothing else in the CRM.
@@ -152,14 +154,27 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
 - **Service Tickets** — routine 6-month or ad-hoc tickets capturing the full BSS service sheet
   (system, battery, SPV details, post-service SPV string / MPPT readings, resolution, financials).
   The service desk **assigns every ticket to a service engineer**, who works it from a phone-first worklist
-  with one-tap call / Google Maps links and the plant's panel and inverter brands. Each ticket
+  with one-tap call / Google Maps links and the plant's panel and inverter brands. The desk finds
+  its open work with *Assigned to me* and *Unassigned* above the list, and sets the engineer and
+  visit date from the ticket page (*Assign engineer*), without opening the service sheet. Each ticket
   shows its **age** — how long it has been open (amber after a day, red after three), or how
   long it took to close — and the service desk can filter the list by panel and inverter brand.
+
+  <a id="approving-service-requests"></a>**Approving service requests** — a coordinator only
+  asks: which client, what kind of visit, what the complaint is. The request is listed under
+  *Needs approval*, on top of the supervisors' and the office's Service Tickets, with who
+  raised it and when, the client's number to call, the plant's other latest tickets and how
+  many of that coordinator's requests were rejected before. *Approve* may name the engineer
+  and the day in the same step; *Reject* asks for a reason, which the coordinator is sent
+  and sees on the request. Until it is approved nobody can be assigned to it or work on it,
+  no engineer sees it, and it is counted in no open-ticket figure or report. A rejected
+  request is kept, and can be approved later. A supervisor who also works as a coordinator
+  cannot decide a request of their own. A ticket the service desk raises needs no approval.
 - **Service-only plants** — plants BSS services but did not install (or installed before
   the app). See [Service-only plants](#service-only-plants).
 - **Notifications** — a bell with an unread badge and a small panel on every page, a full
   `/notifications` inbox, live updates over Supabase Realtime, and **browser push** to phones
-  and PCs (new work order, approval, payment recorded, ticket raised / assigned / rescheduled /
+  and PCs (new work order, approval, payment recorded, service request to approve / approved / rejected, ticket raised / assigned / rescheduled /
   started / completed, feasibility expiring or expired, incentive set or paid, being added to
   a sale, a project cancelled, refunded or reinstated, its documents ready to hand over or
   handed over). Supervisors and the client's coordinators hear how each service ticket
@@ -294,7 +309,8 @@ pipeline, incentives and the *complaints by brand* rate leave them out.
 - **Raising a ticket** — the new-ticket form has one **site picker** for every viewer: search
   a client's name, phone or consumer number (typed any which way). The desk sees BSS
   projects and service-only plants; a coordinator only their own projects. Picking a site
-  that already has an open ticket shows a warning with a link to it. For a plant not on the
+  that already has an open ticket, or a request waiting for approval, shows a warning with a
+  link to it. For a plant not on the
   list, *Plant not installed by BSS — record it* opens the plant's fields in the same form:
   the plant is recorded, then the ticket (ad-hoc by default). A consumer number that belongs
   to a live BSS project, or to another plant, is refused with the name of that site.
@@ -495,7 +511,7 @@ public/brand/                  # Official logo assets from bsssolar.com
 | Feasibility | Set | Set | Enter it (today or earlier) on the work orders they log or are on; read-only once the office has reviewed the order (they may still add a missing one) | — | — |
 | Incentives | Set, record / edit / remove instalments, delete an incentive | Same, **delete an incentive**¹ | Read **their own** only, never a partner's | — | — |
 | Reports (monthly + services) | View + download | View + download | — | *Services* report only (view + CSV) | — |
-| Service Tickets | Full CRUD | Full CRUD | Read tickets on their sales' projects (the app shows them no charges); raise an open, unassigned ticket for one of them | Read all, raise, edit, assign, change status — no delete | Read + set *in progress* / *completed* on **their own** only |
+| Service Tickets | Full CRUD | Full CRUD | Read tickets on their sales' projects (the app shows them no charges); raise a request for one of them | Read all, approve / reject requests, raise, edit, assign, change status — no delete | Read + set *in progress* / *completed* on **their own** only |
 | Notifications | Own inbox | Own inbox | Own inbox | Own inbox | Own inbox |
 | Team / Profiles | Add + roles + edit anyone; delete coordinators, engineers, supervisors **and admins** (never the Super Admin seat or themself) | Add + roles (not another admin's role — that is the Super Admin's) + edit (not another admin's or the Super Admin's login); **delete coordinators, engineers and supervisors**¹ (never an admin, the Super Admin or themself) | Read own profile, the name, role and phone of whoever shares a sale with them, and every service engineer's | Read own profile, and every service engineer's name, role and phone | Read own profile only |
 | Deletion log (`deleted_records`) | Read (*Recently deleted*) | Read¹ | — | — | — |
@@ -724,7 +740,7 @@ Then make sure the team's accounts exist, **Check file**, and bulk-import. See
   (on a desktop and a 360px phone), the commissioned-but-unpaid dashboard KPI, and the
   team-feedback flows: the supervisor's service desk (every ticket with its age, assign
   and move, no delete), coordinators following and raising their clients' tickets (and
-  the bell it rings), a solar sale from its required KSEB feasibility date through
+  the bell it rings), their requests approved and rejected on a 360px phone and on a PC, a solar sale from its required KSEB feasibility date through
   approval at Material Dispatch, the board's days-in-stage chip, commissioning with the
   panel and inverter brands (and the ticket filters by brand), to the invoices and
   certificates handover and its WhatsApp message. The speed release adds: *Still to

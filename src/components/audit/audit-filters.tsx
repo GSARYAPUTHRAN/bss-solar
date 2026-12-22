@@ -120,6 +120,7 @@ export function AuditFilters({
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <input
             type="search"
+            enterKeyHint="search"
             name="q"
             aria-label="Search client, ticket, record id or value"
             placeholder="Client, ticket no., record id or value"

@@ -37,7 +37,7 @@ type TriggerVariant = VariantProps<typeof buttonVariants>["variant"];
 /** The submit button every form here ends with. */
 function SaveButton({ pending, label, loading }: { pending: boolean; label: string; loading: string }) {
   return (
-    <Button type="submit" className="h-10 md:h-8" disabled={pending}>
+    <Button type="submit" disabled={pending}>
       {pending ? (
         <>
           <Loader2 className="animate-spin" data-icon="inline-start" />
@@ -53,7 +53,7 @@ function SaveButton({ pending, label, loading }: { pending: boolean; label: stri
 function CancelButton() {
   return (
     <DialogClose asChild>
-      <Button type="button" variant="outline" className="h-10 md:h-8">
+      <Button type="button" variant="outline">
         Cancel
       </Button>
     </DialogClose>
@@ -110,7 +110,7 @@ export function CancellationDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button type="button" variant={triggerVariant} className="h-10 md:h-8">
+        <Button type="button" variant={triggerVariant}>
           {triggerLabel}
         </Button>
       </DialogTrigger>
@@ -187,7 +187,7 @@ function CancellationForm({
             <label
               key={value}
               className={cn(
-                "flex h-10 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm transition-colors",
+                "flex h-11 md:h-10 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm transition-colors",
                 kind === value ? "border-primary bg-primary/5" : "hover:bg-accent/50",
               )}
             >
@@ -227,7 +227,7 @@ function CancellationForm({
           max={today}
           value={date}
           onChange={(event) => setDate(event.target.value)}
-          className="h-10"
+          className="h-11 md:h-10"
         />
       </FormField>
 
@@ -296,7 +296,7 @@ export function ReinstateDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" className="h-10 md:h-8">
+        <Button type="button" variant="outline">
           Reinstate
         </Button>
       </DialogTrigger>
@@ -375,7 +375,7 @@ function ReinstateForm({
           <FormField
             label="New feasibility date"
             htmlFor="reinstate_feasibility_date"
-            hint="Set this if KSEB issued a fresh feasibility — its 30 days then count from the new date, exactly as when the date is changed under KSEB & feasibility."
+            hint="Set this if KSEB issued a fresh feasibility — its 30 days then count from the new date, exactly as when the date is changed under Project settings."
           >
             <Input
               id="reinstate_feasibility_date"
@@ -385,7 +385,7 @@ function ReinstateForm({
               max={today}
               value={newDate}
               onChange={(event) => setNewDate(event.target.value)}
-              className="h-10"
+              className="h-11 md:h-10"
             />
           </FormField>
         </>

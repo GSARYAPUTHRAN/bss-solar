@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { Plus, SearchX, Wrench } from "lucide-react";
-import { DataTable, ServerDataTable } from "@/components/data-table";
+import { DataTable, RowLink, ServerDataTable } from "@/components/data-table";
 import type { ColumnDef, FilterDef, SearchDef } from "@/components/data-table";
 import { EmptyState } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TicketStatusBadge } from "@/components/status-badges";
+import { InPlaceBody, InPlaceScope } from "@/components/layout/in-place";
 import { AssigneeLabel } from "@/components/tickets/assignee-label";
+import { QuickFilters } from "@/components/tickets/quick-filters";
 import { TicketAge } from "@/components/tickets/ticket-age";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
 import {
@@ -17,7 +19,15 @@ import {
   UNRECORDED_BRAND_LABEL,
 } from "@/lib/domain/equipment";
 import { TICKET_STATUS, statusOptions } from "@/lib/domain/status";
-import { UNASSIGNED_ENGINEER_FILTER } from "@/lib/domain/ticket-workflow";
+import {
+  REJECTED_FILTER,
+  REQUEST_FILTER_OPTIONS,
+  WAITING_FILTER,
+  isApprovedTicket,
+  isRejectedRequest,
+  isWaitingRequest,
+} from "@/lib/domain/ticket-approval";
+import { UNASSIGNED_ENGINEER_FILTER, isActiveTicket } from "@/lib/domain/ticket-workflow";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { TICKET_SEARCH, matchesSearch, searchHref } from "@/lib/search";
 import { ticketAssigneeLabel, type TicketAssignee } from "@/lib/domain/role";
@@ -39,6 +49,7 @@ function AgeChip({ ticket: t, now }: { ticket: TicketListRow; now: number }) {
         createdAt: t.created_at,
         closedAt: t.closed_at,
         serviceDate: t.service_date,
+        approval: t.approval,
       }}
       now={now}
       className="whitespace-nowrap"
@@ -54,6 +65,16 @@ function clientKey(t: TicketListRow): string | null {
   return t.consumer_number ?? t.client_phone ?? null;
 }
 
+/** Why a request was rejected, under its badge; nothing for any other ticket. */
+function RejectionReason({ ticket: t }: { ticket: TicketListRow }) {
+  if (t.approval !== "rejected" || !t.rejection_reason) return null;
+  return (
+    <p className="line-clamp-2 max-w-64 break-words whitespace-normal text-xs text-muted-foreground">
+      {t.rejection_reason}
+    </p>
+  );
+}
+
 /**
  * The ticket on a phone: the client, the kind of visit and who holds it, then
  * its status and age — what the hidden columns say on a wider screen.
@@ -66,12 +87,13 @@ function MobileSummary({ ticket: t, now }: { ticket: TicketListRow; now: number 
       {key && <p className="break-words text-xs text-muted-foreground">{key}</p>}
       <p className="break-words text-xs text-muted-foreground">
         {TICKET_TYPE_LABELS[t.ticket_type]} ·{" "}
-        <AssigneeLabel name={t.assignee_name} status={t.status} />
+        <AssigneeLabel name={t.assignee_name} status={t.status} approval={t.approval} />
       </p>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <TicketStatusBadge status={t.status} />
+        <TicketStatusBadge status={t.status} approval={t.approval} />
         <AgeChip ticket={t} now={now} />
       </div>
+      <RejectionReason ticket={t} />
     </div>
   );
 }
@@ -98,13 +120,15 @@ export function engineerOptions(
  * The ticket list for everyone but engineers (they get their own worklist).
  *
  *   manager      the office and supervisors: every ticket, the charges, the
- *                engineer and brand filters, "New Ticket".
- *   coordinator  their clients' tickets: no charges and no engineer filter;
+ *                engineer and brand filters, "New ticket".
+ *   coordinator  their clients' tickets, their requests waiting or rejected
+ *                among them: no charges and no engineer filter;
  *                "Raise a ticket".
  *
  * `now` is the server's time (epoch ms) for the live age column. `viewerId`:
  * the signed-in person — when tickets may be assigned to them (a supervisor),
- * the engineer filter offers "Assigned to me" first.
+ * the engineer filter offers "Assigned to me" first, and so do the quick
+ * filters above the desk's list.
  */
 export function TicketsTable({
   tickets,
@@ -134,9 +158,7 @@ export function TicketsTable({
       sortAccessor: (t) => t.ticket_no ?? "",
       cell: (t) => (
         <div className="min-w-0">
-          <span className="font-medium hover:underline">
-            {t.ticket_no ?? t.id.slice(0, 8)}
-          </span>
+          <RowLink href={`/tickets/${t.id}`}>{t.ticket_no ?? t.id.slice(0, 8)}</RowLink>
           <MobileSummary ticket={t} now={now} />
         </div>
       ),
@@ -161,7 +183,7 @@ export function TicketsTable({
       header: "Engineer",
       className: FROM_MD,
       headerClassName: FROM_MD,
-      cell: (t) => <AssigneeLabel name={t.assignee_name} status={t.status} />,
+      cell: (t) => <AssigneeLabel name={t.assignee_name} status={t.status} approval={t.approval} />,
     },
     {
       id: "type",
@@ -176,7 +198,7 @@ export function TicketsTable({
     },
     {
       id: "scheduled",
-      header: "Scheduled",
+      header: "Visit date",
       sortable: true,
       sortKey: "scheduled_date",
       sortAccessor: (t) => t.scheduled_date ?? "",
@@ -212,7 +234,12 @@ export function TicketsTable({
       header: "Status",
       className: FROM_MD,
       headerClassName: FROM_MD,
-      cell: (t) => <TicketStatusBadge status={t.status} />,
+      cell: (t) => (
+        <div className="space-y-1">
+          <TicketStatusBadge status={t.status} approval={t.approval} />
+          <RejectionReason ticket={t} />
+        </div>
+      ),
     },
   ];
 
@@ -255,8 +282,14 @@ export function TicketsTable({
       options: [
         { value: "all", label: "All statuses" },
         ...statusOptions(TICKET_STATUS),
+        ...REQUEST_FILTER_OPTIONS,
       ],
-      predicate: (t, v) => t.status === v,
+      predicate: (t, v) =>
+        v === WAITING_FILTER
+          ? isWaitingRequest(t)
+          : v === REJECTED_FILTER
+            ? isRejectedRequest(t)
+            : isApprovedTicket(t) && t.status === v,
     },
     {
       id: "engineer",
@@ -270,7 +303,9 @@ export function TicketsTable({
         ...engineerOptions(engineers, viewerId),
       ],
       predicate: (t, v) =>
-        v === UNASSIGNED_ENGINEER_FILTER ? t.assigned_to === null : t.assigned_to === v,
+        v === UNASSIGNED_ENGINEER_FILTER
+          ? t.assigned_to === null && isActiveTicket(t.status)
+          : t.assigned_to === v,
     },
     brandFilter("panel_brand"),
     brandFilter("inverter_brand"),
@@ -290,7 +325,7 @@ export function TicketsTable({
           manager ? "A new complaint?" : "A new problem for your client?"
         } Raise a ticket for it.`}
         action={
-          <Button asChild className="h-10 max-w-full md:h-8">
+          <Button asChild className="h-11 max-w-full md:h-8">
             <Link href={searchHref("/tickets/new", q)}>
               <Plus className="mr-2 h-4 w-4" />
               <span className="truncate">Raise a ticket for “{q}”</span>
@@ -307,9 +342,9 @@ export function TicketsTable({
       title="No service tickets yet"
       description="Raise a routine 6-month check or an ad-hoc service request and assign it to a service engineer."
       action={
-        <Button asChild className="h-10 md:h-8">
+        <Button asChild className="h-11 md:h-8">
           <Link href="/tickets/new">
-            <Plus className="mr-2 h-4 w-4" /> New Ticket
+            <Plus className="mr-2 h-4 w-4" /> New ticket
           </Link>
         </Button>
       }
@@ -318,9 +353,9 @@ export function TicketsTable({
     <EmptyState
       icon={Wrench}
       title="No service tickets for your clients yet"
-      description="When one of your clients reports a problem, raise a ticket and the service desk will send an engineer."
+      description="When one of your clients reports a problem, raise a ticket. A supervisor approves it before an engineer is sent."
       action={
-        <Button asChild className="h-10 md:h-8">
+        <Button asChild className="h-11 md:h-8">
           <Link href="/tickets/new">
             <Plus className="mr-2 h-4 w-4" /> Raise a ticket
           </Link>
@@ -330,7 +365,7 @@ export function TicketsTable({
   );
 
   if (server) {
-    return (
+    const table = (
       <ServerDataTable
         rows={tickets}
         total={server.total}
@@ -339,12 +374,22 @@ export function TicketsTable({
         columns={columns}
         filters={filters}
         search={search}
+        foldFilters
         noun="tickets"
         emptyMessage="No tickets found."
         emptyState={emptyState}
         defaultSort={{ key: "created_at", asc: false }}
         getRowHref={(t) => `/tickets/${t.id}`}
       />
+    );
+    if (!manager) return table;
+    return (
+      <InPlaceScope>
+        <div className="space-y-3">
+          <QuickFilters me={engineers.find((e) => e.id === viewerId)?.id} />
+          <InPlaceBody>{table}</InPlaceBody>
+        </div>
+      </InPlaceScope>
     );
   }
 
@@ -354,6 +399,7 @@ export function TicketsTable({
       columns={columns}
       filters={filters}
       search={search}
+      foldFilters
       noun="tickets"
       emptyMessage="No tickets found."
       emptyState={emptyState}

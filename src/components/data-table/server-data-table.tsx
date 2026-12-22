@@ -32,7 +32,10 @@ import { DataPagination } from "@/components/data-pagination";
 import { Button } from "@/components/ui/button";
 import { navigateInPlace } from "@/lib/loading/navigation-events";
 import { cn } from "@/lib/utils";
+import { FilterFold } from "./filter-fold";
 import { NoMatches } from "./no-matches";
+import { rowClicks } from "./row-link";
+import { useListTop } from "./use-list-top";
 import type { ColumnDef, FilterDef, SearchDef } from "./types";
 
 const ALL = "all";
@@ -56,6 +59,8 @@ export interface ServerDataTableProps<T> {
   getRowId?: (row: T) => string;
   getRowHref?: (row: T) => string;
   defaultSort?: { key: string; asc: boolean };
+  /** On a phone, keep the filters behind a "Filters" button (a list with many). */
+  foldFilters?: boolean;
 }
 
 /**
@@ -83,6 +88,7 @@ export function ServerDataTable<T>({
   getRowId = (row) => (row as { id: string }).id,
   getRowHref,
   defaultSort,
+  foldFilters = false,
 }: ServerDataTableProps<T>) {
   const router = useRouter();
   const pathname = usePathname();
@@ -131,13 +137,20 @@ export function ServerDataTable<T>({
     [pathname, router, setQuery],
   );
 
-  // Debounced free-text search.
+  const { listRef, turning } = useListTop(confirmed);
+
+  // Debounced free-text search; the keyboard's search key does not wait for it.
   const [term, setTerm] = useState(sp.get("q") ?? "");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   function onSearch(value: string) {
     setTerm(value);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => update({ q: value }), 350);
+  }
+
+  function searchNow(value: string) {
+    if (timer.current) clearTimeout(timer.current);
+    if (value !== (new URLSearchParams(latest.current).get("q") ?? "")) update({ q: value });
   }
 
   function toggleSort(col: ColumnDef<T>) {
@@ -161,6 +174,31 @@ export function ServerDataTable<T>({
     update(Object.fromEntries([...filterIds, "q"].map((id) => [id, null])));
   }
 
+  const filterControls = visibleFilters.map((filter) => (
+    <Select
+      key={filter.id}
+      value={shown.get(filter.id) ?? ALL}
+      onValueChange={(v) => update({ [filter.id]: v })}
+    >
+      <SelectTrigger
+        aria-label={filter.placeholder}
+        // Full width on phones; the row wraps on wider screens so many filters
+        // never get clipped.
+        className={cn("w-full sm:w-44", filter.widthClass)}
+      >
+        <SelectValue placeholder={filter.placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {filter.options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  ));
+  const filtersOn = visibleFilters.filter((f) => narrows(shown.get(f.id))).length;
+
   function emptyBody(): ReactNode {
     // A request is on its way: what was empty before says nothing about it.
     if (isPending) return <div className="h-24" aria-hidden />;
@@ -172,7 +210,6 @@ export function ServerDataTable<T>({
           <Button
             type="button"
             variant="outline"
-            className="h-10 md:h-8"
             onClick={() => update({ page: null }, false)}
           >
             Go to the first page
@@ -201,47 +238,31 @@ export function ServerDataTable<T>({
   }
 
   return (
-    <Card className="p-4">
+    <Card ref={listRef} className="scroll-mt-18 p-4">
       {hasToolbar && (
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           {search && (
             <div className="relative flex-1 sm:min-w-64">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
+                type="search"
+                enterKeyHint="search"
                 aria-label="Search"
                 placeholder={search.placeholder ?? "Search…"}
                 value={term}
                 onChange={(e) => onSearch(e.target.value)}
-                className="h-10 pl-8 sm:h-8"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") searchNow(e.currentTarget.value);
+                }}
+                className="pl-8"
               />
             </div>
           )}
-          {visibleFilters.map((filter) => (
-            <Select
-              key={filter.id}
-              value={shown.get(filter.id) ?? ALL}
-              onValueChange={(v) => update({ [filter.id]: v })}
-            >
-              <SelectTrigger
-                aria-label={filter.placeholder}
-                className={cn(
-                  // Phones get a full-width, 40px tap target; the row wraps
-                  // on wider screens so many filters never get clipped.
-                  "w-full data-[size=default]:h-10 sm:w-44 sm:data-[size=default]:h-8",
-                  filter.widthClass,
-                )}
-              >
-                <SelectValue placeholder={filter.placeholder} />
-              </SelectTrigger>
-              <SelectContent>
-                {filter.options.map((o) => (
-                  <SelectItem key={o.value} value={o.value}>
-                    {o.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ))}
+          {foldFilters && visibleFilters.length > 0 ? (
+            <FilterFold active={filtersOn}>{filterControls}</FilterFold>
+          ) : (
+            filterControls
+          )}
         </div>
       )}
 
@@ -263,7 +284,7 @@ export function ServerDataTable<T>({
                       <button
                         type="button"
                         onClick={() => toggleSort(col)}
-                        className="flex items-center gap-1 hover:text-foreground"
+                        className="flex min-h-11 items-center gap-1 hover:text-foreground md:min-h-0"
                         aria-label={`Sort by ${typeof col.header === "string" ? col.header : col.id}`}
                       >
                         {col.header}
@@ -297,14 +318,7 @@ export function ServerDataTable<T>({
                 <TableRow
                   key={getRowId(row)}
                   className={clickable ? "cursor-pointer" : undefined}
-                  onClick={
-                    clickable
-                      ? () => {
-                          const href = getRowHref?.(row);
-                          if (href) router.push(href);
-                        }
-                      : undefined
-                  }
+                  {...(getRowHref && rowClicks(getRowHref(row), (href) => router.push(href)))}
                 >
                   {visibleColumns.map((col) => (
                     <TableCell key={col.id} className={col.className}>
@@ -323,8 +337,14 @@ export function ServerDataTable<T>({
         pageSize={shownSize}
         total={total}
         noun={noun}
-        onPageChange={(p) => update({ page: String(p) }, false)}
-        onPageSizeChange={(s) => update({ size: String(s), page: null }, false)}
+        onPageChange={(p) => {
+          turning();
+          update({ page: String(p) }, false);
+        }}
+        onPageSizeChange={(s) => {
+          turning();
+          update({ size: String(s), page: null }, false);
+        }}
       />
     </Card>
   );

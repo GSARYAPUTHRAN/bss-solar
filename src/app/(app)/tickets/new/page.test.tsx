@@ -10,7 +10,7 @@ vi.mock("@/server/data", () => ({
 }));
 vi.mock("@/server/service-plants", () => ({ knownBrands: vi.fn() }));
 vi.mock("../actions", () => ({
-  createTicket: vi.fn(),
+  requestTicket: vi.fn(),
   submitTicket: vi.fn(),
   loadPickedSite: vi.fn(async () => ({ ok: false, error: "Not read in this test." })),
 }));
@@ -154,7 +154,7 @@ describe("the new-ticket page's reads", () => {
     expect(knownBrands).toHaveBeenCalledTimes(1);
     release({ sites: [ANAND], truncated: false });
     render(await page);
-    expect(screen.getByRole("heading", { name: "New Service Ticket" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "New service ticket" })).toBeInTheDocument();
   });
 });
 
@@ -163,9 +163,9 @@ describe("who raises what", () => {
     await render_();
     // Every site: two pages, asked for together.
     expect(ticketsRepository.siteOptions).toHaveBeenCalledWith({ pagesAtOnce: 2 });
-    expect(screen.getByRole("heading", { name: "New Service Ticket" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "New service ticket" })).toBeInTheDocument();
     expect(screen.getByText("Service engineer")).toBeInTheDocument();
-    expect(screen.getByLabelText(/scheduled date/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/visit date/i)).toBeInTheDocument();
   });
 
   it("a supervisor picks from the service desk's sites and assigns an engineer", async () => {
@@ -223,10 +223,11 @@ describe("who raises what", () => {
     expect(profilesRepository.ticketAssignees).not.toHaveBeenCalled();
     expect(knownBrands).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: "Raise a service ticket" })).toBeInTheDocument();
+    expect(screen.getByText(/goes to the supervisor for approval first/)).toBeInTheDocument();
     expect(screen.queryByText("Service engineer")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/scheduled date/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: /what does the client need/i })).toBeRequired();
-    expect(screen.getByRole("button", { name: "Raise ticket" })).toBeEnabled();
+    expect(screen.queryByLabelText(/visit date/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: /what is the complaint/i })).toBeRequired();
+    expect(screen.getByRole("button", { name: "Send request" })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: /project \/ site/i })).toHaveTextContent(
       "Anand Kumar — 3kW",
     );
@@ -248,16 +249,16 @@ describe("who raises what", () => {
     expect(screen.queryByRole("button", { name: /record it/i })).not.toBeInTheDocument();
   });
 
-  it("a coordinator's form is sized for a phone: 40px pickers and buttons", async () => {
+  it("a coordinator's form is sized for a phone: 44px pickers and buttons", async () => {
     as("coordinator");
     await render_({ project_id: "p1" });
-    expect(screen.getByRole("combobox", { name: /project \/ site/i })).toHaveClass("min-h-10");
+    expect(screen.getByRole("combobox", { name: /project \/ site/i })).toHaveClass("min-h-11");
     expect(screen.getByRole("combobox", { name: /ticket type/i })).toHaveClass(
-      "data-[size=default]:h-10",
-      "md:data-[size=default]:h-8",
+      "data-[size=default]:h-11",
+      "md:data-[size=default]:h-9",
     );
-    expect(screen.getByRole("link", { name: "Cancel" })).toHaveClass("h-10", "md:h-8");
-    expect(screen.getByRole("button", { name: "Raise ticket" })).toHaveClass("h-10", "md:h-8");
+    expect(screen.getByRole("link", { name: "Cancel" })).toHaveClass("h-11", "md:h-9");
+    expect(screen.getByRole("button", { name: "Send request" })).toHaveClass("h-11", "md:h-9");
   });
 
   it("a coordinator with no clients yet cannot raise one", async () => {
@@ -265,7 +266,7 @@ describe("who raises what", () => {
     sitesAre([]);
     await render_();
     expect(screen.getByText("None of your clients has a project yet.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Raise ticket" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send request" })).toBeDisabled();
   });
 
   it("shows a refusal carried back in the URL", async () => {

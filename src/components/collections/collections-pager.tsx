@@ -24,13 +24,13 @@ export function CollectionsPager({
     startTransition(() => navigateInPlace(() => router.push(hrefFor[to], { scroll: true })));
   return (
     <nav aria-label="Pages" className="flex items-center justify-between gap-2">
-      <Button type="button" variant="outline" className="h-11 md:h-8" disabled={page <= 1} onClick={() => go(page - 1)}>
+      <Button type="button" variant="outline" disabled={page <= 1} onClick={() => go(page - 1)}>
         <ChevronLeft className="mr-1 h-4 w-4" aria-hidden /> Previous
       </Button>
       <span className="text-sm text-muted-foreground">
         Page {page} of {pages}
       </span>
-      <Button type="button" variant="outline" className="h-11 md:h-8" disabled={page >= pages} onClick={() => go(page + 1)}>
+      <Button type="button" variant="outline" disabled={page >= pages} onClick={() => go(page + 1)}>
         Next <ChevronRight className="ml-1 h-4 w-4" aria-hidden />
       </Button>
     </nav>

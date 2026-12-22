@@ -39,7 +39,7 @@ test("an admin may delete sales, projects, coordinators and engineers — never 
   // Every member on one page: other specs add members, so the demo accounts must
   // not depend on where they fall in the list.
   await page.goto("/team?size=100");
-  await expect(page.getByRole("heading", { name: /team management/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   // Deletes are for Admin and Super Admin (DELETE_ROLES); an admin may delete a
   // coordinator or a service engineer.
   await expect(deleteMember(page, ACCOUNTS.rahul.fullName)).toBeVisible();

@@ -9,9 +9,10 @@ import {
   FormField,
   FormGrid,
   FormActions,
-  FormError,
 } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { PasswordInput } from "@/components/password-input";
+import { ResultForm } from "@/components/result-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Input } from "@/components/ui/input";
 import { RolesInput } from "@/components/roles-field";
@@ -27,25 +28,30 @@ export default async function NewTeamMemberPage({
   return (
     <Page size="tight">
       <PageHeader
-        title="Add Team Member"
+        title="Add Member"
         description="Create a staff account and choose the roles they work in."
         backHref="/team"
       />
 
       <Section>
-        <form action={createTeamMember} className="space-y-5">
-          <FormError message={error} />
-
+        <ResultForm action={createTeamMember} error={error} className="space-y-5">
           <FormField label="Full name" htmlFor="full_name" required>
-            <Input id="full_name" name="full_name" required />
+            <Input
+              id="full_name"
+              name="full_name"
+              // The new member's details, not the admin's own that Chrome offers.
+              autoComplete="off"
+              autoCapitalize="words"
+              required
+            />
           </FormField>
 
           <FormGrid>
             <FormField label="Email" htmlFor="email" required>
-              <Input id="email" name="email" type="email" required />
+              <Input id="email" name="email" type="email" autoComplete="off" required />
             </FormField>
             <FormField label="Phone" htmlFor="phone">
-              <Input id="phone" name="phone" type="tel" />
+              <Input id="phone" name="phone" type="tel" autoComplete="off" />
             </FormField>
           </FormGrid>
 
@@ -55,10 +61,10 @@ export default async function NewTeamMemberPage({
             required
             hint={`Minimum ${MIN_PASSWORD_LENGTH} characters. Share securely with the new member.`}
           >
-            <Input
+            <PasswordInput
               id="password"
               name="password"
-              type="password"
+              autoComplete="new-password"
               minLength={MIN_PASSWORD_LENGTH}
               required
             />
@@ -72,7 +78,7 @@ export default async function NewTeamMemberPage({
             </Button>
             <SubmitButton loadingText="Adding…">Add Member</SubmitButton>
           </FormActions>
-        </form>
+        </ResultForm>
       </Section>
     </Page>
   );

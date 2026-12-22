@@ -61,9 +61,9 @@ describe("PlantFields", () => {
     expect(screen.getByRole("combobox", { name: /inverter brand/i })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: /client name/i })).toBeRequired();
     expect(screen.getByLabelText(/installed on/i)).toHaveAttribute("max", "2026-12-17");
-    // 40px on a phone.
-    expect(screen.getByRole("textbox", { name: /client name/i })).toHaveClass("h-10", "md:h-8");
-    expect(screen.getByRole("combobox", { name: /panel brand/i })).toHaveClass("h-10", "md:h-8");
+    // 44px on a phone.
+    expect(screen.getByRole("textbox", { name: /client name/i })).toHaveClass("h-11", "md:h-8");
+    expect(screen.getByRole("combobox", { name: /panel brand/i })).toHaveClass("h-11", "md:h-8");
   });
 
   it("names the other installer only when it was another installer", async () => {

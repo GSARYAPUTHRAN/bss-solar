@@ -27,7 +27,7 @@ const ticketRow = (page: Page, ticketNo: string) =>
  * carries a phone summary with its own copy, hidden from md up.
  */
 const openAge = (page: Page, ticketNo: string) =>
-  ticketRow(page, ticketNo).locator('[title^="Open for"]').filter({ visible: true });
+  ticketRow(page, ticketNo).locator('[title^="Open for"], [title="Raised just now"]').filter({ visible: true });
 
 /** The value of one of the ticket page's read-only fields ("Engineer", "Client"…). */
 const field = (page: Page, label: string) =>
@@ -57,7 +57,7 @@ test.describe("supervisor", () => {
     for (const ticketNo of SEEDED_TICKETS) await expect(ticketRow(page, ticketNo)).toBeVisible();
     // An open ticket counts up from when it was raised; a closed one says how long it took.
     await expect(openAge(page, "BSS-2606-1002")).toHaveText(
-      /^(<1m|\d+m|\d+h( \d+m)?|\d+d( \d+h)?)$/,
+      /^(\d+m|\d+h( \d+m)?|\d+d( \d+h)?)$/,
     );
     await expect(ticketRow(page, "BSS-2606-1001")).toContainText(/closed (in|the same day)/i);
     // The desk's filters, brands included.
@@ -87,7 +87,7 @@ test.describe("supervisor", () => {
     await page.goto(`/tickets/new?project_id=${RAJESH_PROJECT_ID}`);
     await page.getByLabel(/service engineer/i).click();
     await page.getByRole("option", { name: /anil kumar/i }).click();
-    await page.getByLabel(/nature of complaint/i).fill(`E2E supervisor visit ${Date.now()}`);
+    await page.getByLabel(/^complaint/i).fill(`E2E supervisor visit ${Date.now()}`);
     await page.getByRole("button", { name: /create ticket/i }).click();
     await expectFlash(page, "Ticket created and assigned.");
     const heading = await page.getByRole("heading", { name: TICKET_NO }).first().textContent();
@@ -96,10 +96,10 @@ test.describe("supervisor", () => {
     await expect(field(page, "Engineer")).toHaveText("Anil Kumar");
     await expect(field(page, "Client")).toHaveText("Rajesh Babu");
     // Its age, from the moment it was raised.
-    await expect(page.getByText(/^Open for (<1m|\d+m)$/)).toBeVisible();
+    await expect(page.getByText(/^(Raised just now|Open for \d+m)$/)).toBeVisible();
 
     // Reassigned to Vineeth and under way.
-    await page.getByRole("link", { name: /^edit$/i }).click();
+    await page.getByRole("link", { name: /^edit service sheet$/i }).click();
     await expect(page.getByRole("heading", { name: new RegExp(`service sheet — ${ticketNo}`, "i") })).toBeVisible();
     await page.getByLabel(/service engineer/i).click();
     await page.getByRole("option", { name: /vineeth nair/i }).click();
@@ -123,12 +123,12 @@ test.describe("supervisor", () => {
     // Closed: the timer stops and says how long it took (and Vineeth's list is
     // left as it was).
     await ticketRow(page, ticketNo).click();
-    await page.getByRole("link", { name: /^edit$/i }).click();
+    await page.getByRole("link", { name: /^edit service sheet$/i }).click();
     await page.getByRole("combobox", { name: "Status", exact: true }).click();
     await page.getByRole("option", { name: "Completed", exact: true }).click();
     await page.getByRole("button", { name: /save service sheet/i }).click();
     await expectFlash(page, "Service sheet saved.");
     await expect(page.getByText(/^Closed in (<1m|\d+m)$/)).toBeVisible();
-    await expect(page.getByText(/^Open for /)).toHaveCount(0);
+    await expect(page.getByText(/^(Open for |Raised just now)/)).toHaveCount(0);
   });
 });

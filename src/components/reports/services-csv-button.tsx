@@ -30,7 +30,7 @@ export function ServicesCsvButton({ csv, filename }: { csv: string; filename: st
     <Button
       type="button"
       variant="outline"
-      className="h-10 w-full sm:w-auto"
+      className="h-11 md:h-10 w-full sm:w-auto"
       onClick={() => saveCsv(filename, csv)}
     >
       <Download className="mr-2 h-4 w-4" />

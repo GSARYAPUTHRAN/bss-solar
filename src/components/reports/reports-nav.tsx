@@ -42,7 +42,7 @@ export function ReportsNav() {
               href={tab.href}
               aria-current={current ? "page" : undefined}
               className={cn(
-                "inline-flex h-10 items-center justify-center whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors",
+                "inline-flex h-11 md:h-10 items-center justify-center whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors",
                 "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                 current
                   ? "bg-background text-foreground shadow-sm dark:bg-input/30"

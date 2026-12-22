@@ -39,12 +39,12 @@ export default async function ServicePlantsPage({
   return (
     <Page>
       <PageHeader title={SERVICE_PLANTS_TITLE} description={SERVICE_PLANTS_DESCRIPTION}>
-        <Button variant="outline" className="h-10 md:h-8" asChild>
+        <Button variant="outline" asChild>
           <Link href={`${SERVICE_PLANTS_PATH}/new`}>
             <Plus className="mr-2 h-4 w-4" /> Record a plant
           </Link>
         </Button>
-        <Button className="h-10 md:h-8" asChild>
+        <Button asChild>
           <Link href="/tickets/new">
             <Plus className="mr-2 h-4 w-4" /> New Ticket
           </Link>

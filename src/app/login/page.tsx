@@ -1,7 +1,9 @@
 import { LogIn } from "lucide-react";
 import { login } from "./actions";
 import { LoginShell } from "@/components/login-shell";
-import { FormError, FormField } from "@/components/layout";
+import { FormField } from "@/components/layout";
+import { PasswordInput } from "@/components/password-input";
+import { ResultForm } from "@/components/result-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Input } from "@/components/ui/input";
 import { loginErrorMessage } from "@/lib/domain/login-error";
@@ -25,38 +27,36 @@ export default async function LoginPage({
           </p>
         </div>
 
-        <form action={login} className="space-y-5">
-          <FormError message={loginErrorMessage(error)} />
-
+        <ResultForm action={login} error={loginErrorMessage(error)} className="space-y-5">
           <FormField label="Email address" htmlFor="email">
             <Input
               id="email"
               name="email"
               type="email"
-              autoComplete="email"
+              autoComplete="username"
+              autoCapitalize="none"
               placeholder="you@bsssolar.in"
-              className="h-11"
+              className="h-11 md:h-11"
               required
             />
           </FormField>
 
           <FormField label="Password" htmlFor="password">
-            <Input
+            <PasswordInput
               id="password"
               name="password"
-              type="password"
               autoComplete="current-password"
               placeholder="Enter your password"
-              className="h-11"
+              className="h-11 md:h-11"
               required
             />
           </FormField>
 
-          <SubmitButton size="lg" className="h-11 w-full gap-2" loadingText="Signing in…">
+          <SubmitButton size="lg" className="h-11 w-full gap-2 md:h-11" loadingText="Signing in…">
             <LogIn className="h-4 w-4" />
             Sign in
           </SubmitButton>
-        </form>
+        </ResultForm>
 
         <p className="text-center text-xs text-muted-foreground">
           Staff accounts are created by your administrator.

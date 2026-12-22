@@ -1115,6 +1115,30 @@ describe("the Meter Installation step — the one a coordinator of the sale upda
     expect(screen.queryByLabelText(/^Notes for/)).not.toBeInTheDocument();
   });
 
+  it("is announced at the top to the coordinator whose step it is, with a way down to it", async () => {
+    await renderPage(RAVI_PROFILE, asSeenByRavi(AT_METER()));
+    const due = screen.getByTestId("meter-step-due");
+    expect(due).toHaveTextContent("Your step now: Meter Installation.");
+    const link = within(due).getByRole("link", { name: "Update this step" });
+    const step = document.querySelector(link.getAttribute("href")!)!;
+    expect(within(step as HTMLElement).getByLabelText("Status for Meter Installation")).toBeInTheDocument();
+  });
+
+  it("is not announced to the office, before its turn, or when done", async () => {
+    await renderPage(ADMIN, AT_METER());
+    expect(screen.queryByTestId("meter-step-due")).toBeNull();
+    for (const statuses of [
+      ["in_progress", "pending"],
+      ["completed", "completed"],
+    ] as const) {
+      cleanupRender();
+      const at = AT_METER();
+      const milestones = at.milestones.map((m, i) => (i < 2 ? { ...m, status: statuses[i] } : m));
+      await renderPage(RAVI_PROFILE, asSeenByRavi({ ...at, milestones }));
+      expect(screen.queryByTestId("meter-step-due")).toBeNull();
+    }
+  });
+
   it("the office has every step", async () => {
     await renderPage(ADMIN, AT_METER());
     expect(screen.getAllByLabelText(/^Status for/)).toHaveLength(4);

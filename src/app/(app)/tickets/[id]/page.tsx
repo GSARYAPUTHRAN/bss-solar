@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowRightLeft, ClipboardList, ExternalLink, Pencil } from "lucide-react";
 import { requireTicketRole } from "@/lib/auth";
-import { ticketsRepository } from "@/server/data";
+import { profilesRepository, ticketsRepository } from "@/server/data";
 import { knownBrands } from "@/server/service-plants";
 import { deleteTicket } from "../actions";
 import {
@@ -17,19 +17,25 @@ import { Button } from "@/components/ui/button";
 import { ConfirmSubmit } from "@/components/confirm-submit";
 import { TicketStatusBadge } from "@/components/status-badges";
 import { AssigneeLabel } from "@/components/tickets/assignee-label";
+import { AssignDialog } from "@/components/tickets/assign-dialog";
 import { PreviousVisits } from "@/components/tickets/previous-visits";
 import { ScheduleHint } from "@/components/tickets/schedule-hint";
 import { ServiceReportButton } from "@/components/tickets/service-report-button";
 import { ServiceSheetView } from "@/components/tickets/service-sheet-view";
 import { SiteCard, type SiteDetails } from "@/components/tickets/site-card";
 import { plantDetailsOf } from "@/lib/domain/plant-details";
+import { RequestDecision } from "@/components/tickets/request-decision";
+import { DecisionNote, RaisedBy } from "@/components/tickets/waiting-requests";
+import { OWN_REQUEST, canDecideRequest, isApprovedTicket } from "@/lib/domain/ticket-approval";
 import { TicketAge } from "@/components/tickets/ticket-age";
+import { TicketMoreMenu } from "@/components/tickets/ticket-more-menu";
 import { TicketStatusActions } from "@/components/tickets/ticket-status-actions";
 import {
   canManageTickets,
   holdsRole,
   isOfficeRole,
   isServiceEngineerRole,
+  type TicketAssignee,
 } from "@/lib/domain/role";
 import { switchHref } from "@/lib/domain/role-switch";
 import { KNOWN_BRANDS } from "@/lib/domain/equipment";
@@ -61,7 +67,7 @@ export default async function TicketDetailPage({
         error={error}
         canDelete={office}
         office={office}
-        viewerId={profile.id}
+        viewer={profile}
       />
     );
   }
@@ -95,10 +101,12 @@ function HeaderAge({ ticket }: { ticket: ServiceTicket }) {
         createdAt: ticket.created_at,
         closedAt: ticket.closed_at,
         serviceDate: ticket.service_date,
+        approval: ticket.approval,
       }}
       now={nowEpochMs()}
       verbose
-      className="mr-2"
+      // Its own line on a phone, so the buttons stay together under it.
+      className="w-full sm:mr-2 sm:w-auto"
     />
   );
 }
@@ -180,7 +188,7 @@ async function EngineerTicketDetail({
             address: job.address,
             client_phone: job.client_phone,
           }}
-          className="h-10"
+          className="h-11 md:h-8"
         />
       </PageHeader>
 
@@ -195,7 +203,7 @@ async function EngineerTicketDetail({
         >
           <FieldGrid cols={2}>
             <Field
-              label="Scheduled"
+              label="Visit date"
               value={
                 <ScheduleHint
                   status={job.status}
@@ -206,7 +214,7 @@ async function EngineerTicketDetail({
             />
             <Field label="Service date" value={formatDate(job.service_date)} />
           </FieldGrid>
-          <Field label="Complaint / reason" value={job.nature_of_complaint} />
+          <Field label="Complaint" value={job.nature_of_complaint} />
           {isActiveTicket(job.status) ? (
             <TicketStatusActions
               ticketId={job.id}
@@ -254,27 +262,43 @@ async function EngineerTicketDetail({
  * project" is the office's (supervisors cannot open a project); "Open plant"
  * is the whole desk's. Deleting stays the office's (`deleteTicket`). A
  * supervisor sent on the job (the ticket is assigned to them) also gets the
- * engineer's Start work / Mark completed buttons.
+ * engineer's Start work / Mark completed buttons. On a phone the header keeps
+ * the service sheet and puts the rest under "More".
  */
 async function ManagerTicketDetail({
   id,
   error,
   canDelete,
   office,
-  viewerId,
+  viewer,
 }: {
   id: string;
   error?: string;
   canDelete: boolean;
   office: boolean;
-  viewerId: string;
+  viewer: Pick<Profile, "id" | "role">;
 }) {
-  const [ticket, visits, suggestions] = await Promise.all([
+  const [ticket, visits, suggestions, engineers] = await Promise.all([
     ticketsRepository.byId(id),
     siteHistory(id),
     knownBrands(),
+    profilesRepository.ticketAssignees(),
   ]);
   if (!ticket) notFound();
+  if (ticket.approval === "pending" || ticket.approval === "rejected") {
+    return (
+      <RequestDetail
+        ticket={ticket}
+        approval={ticket.approval}
+        engineers={engineers}
+        visits={visits}
+        error={error}
+        office={office}
+        canDelete={canDelete}
+        viewer={viewer}
+      />
+    );
+  }
 
   const client = ticket.site;
   const plantId = ticket.service_plant_id;
@@ -288,31 +312,36 @@ async function ManagerTicketDetail({
       >
         <HeaderAge ticket={ticket} />
         {office && ticket.project_id && (
-          <Button variant="outline" className="h-10 md:h-8" asChild>
+          <Button variant="outline" className="hidden md:inline-flex" asChild>
             <Link href={`/projects/${ticket.project_id}`}>
               <ExternalLink className="mr-2 h-4 w-4" /> Open project
             </Link>
           </Button>
         )}
         {plantId && (
-          <Button variant="outline" className="h-10 md:h-8" asChild>
+          <Button variant="outline" className="hidden md:inline-flex" asChild>
             <Link href={servicePlantPath(plantId)}>
               <ExternalLink className="mr-2 h-4 w-4" /> Open plant
             </Link>
           </Button>
         )}
-        <Button variant="outline" className="h-10 md:h-8" asChild>
+        <Button variant="outline" className="hidden md:inline-flex" asChild>
           <Link href={`/tickets/${ticket.id}/move`}>
             <ArrowRightLeft className="mr-2 h-4 w-4" /> Move to another site
           </Link>
         </Button>
-        <Button variant="outline" className="h-10 md:h-8" asChild>
+        <Button variant="outline" className="h-11 md:h-8" asChild>
           <Link href={`/tickets/${ticket.id}/edit`}>
-            <Pencil className="mr-2 h-4 w-4" /> Edit
+            <Pencil className="mr-2 h-4 w-4" /> Edit service sheet
           </Link>
         </Button>
         {/* The client comes from the ticket's site (its project's or plant's). */}
-        <ServiceReportButton ticket={ticket} className="h-10 md:h-8" />
+        <ServiceReportButton ticket={ticket} className="hidden md:inline-flex" />
+        <TicketMoreMenu
+          ticket={ticket}
+          projectHref={office && ticket.project_id ? `/projects/${ticket.project_id}` : null}
+          plantHref={plantId ? servicePlantPath(plantId) : null}
+        />
       </PageHeader>
 
       <FormError message={error} />
@@ -333,11 +362,17 @@ async function ManagerTicketDetail({
                   />
                 }
               />
-              <Field label="Scheduled" value={formatDate(ticket.scheduled_date)} />
-              <Field label="Service Date" value={formatDate(ticket.service_date)} />
+              <Field label="Visit date" value={formatDate(ticket.scheduled_date)} />
+              <Field label="Service date" value={formatDate(ticket.service_date)} />
               <Field label="Raised" value={raisedLabel(ticket)} />
+              {ticket.approval_at && <Field label="Approved" value={approvedLabel(ticket)} />}
             </FieldGrid>
-            {ticket.assigned_to === viewerId && isActiveTicket(ticket.status) && (
+            {isActiveTicket(ticket.status) && (
+              <div className="mt-5">
+                <AssignDialog ticket={ticket} engineers={engineers} canAddEngineer={office} />
+              </div>
+            )}
+            {ticket.assigned_to === viewer.id && isActiveTicket(ticket.status) && (
               <div className="mt-5 space-y-2">
                 <p className="text-sm font-medium">This job is assigned to you</p>
                 <TicketStatusActions
@@ -361,23 +396,125 @@ async function ManagerTicketDetail({
 
         <PreviousVisits visits={visits} linkable hasSite={Boolean(client?.site_kind)} />
 
-        {canDelete && (
-          <div className="flex justify-end">
-            <ConfirmSubmit
-              action={deleteTicket}
-              fields={{ id: ticket.id }}
-              triggerLabel="Delete Ticket"
-              triggerVariant="ghost"
-              triggerClassName="text-destructive hover:text-destructive"
-              title="Delete this service ticket?"
-              description="This permanently removes the ticket and its service sheet. This cannot be undone."
-              confirmLabel="Delete ticket"
-              loadingText="Deleting…"
-            />
-          </div>
-        )}
+        {canDelete && <DeleteTicket id={ticket.id} />}
       </div>
     </Page>
+  );
+}
+
+/**
+ * A coordinator's request, for whoever decides it: the complaint, who raised it
+ * and when, how many of theirs were rejected before, the client to call and
+ * the plant's other tickets, with Approve and Reject on top. Nothing to edit,
+ * assign or print until it is approved. A rejected one shows why, by whom, and
+ * can be approved after all.
+ */
+async function RequestDetail({
+  ticket,
+  approval,
+  engineers,
+  visits,
+  error,
+  office,
+  canDelete,
+  viewer,
+}: {
+  ticket: ServiceTicket;
+  approval: "pending" | "rejected";
+  engineers: TicketAssignee[];
+  visits: SiteVisit[] | null;
+  error?: string;
+  office: boolean;
+  canDelete: boolean;
+  viewer: Pick<Profile, "id" | "role">;
+}) {
+  const rejected = await ticketsRepository.rejectedRequestsBy(ticket.created_by);
+  // "Before" does not count this one.
+  const rejectedBefore = approval === "rejected" ? Math.max(0, rejected - 1) : rejected;
+  const client = ticket.site;
+
+  return (
+    <Page size="wide">
+      <PageHeader
+        title={ticket.ticket_no ?? "Service request"}
+        description={`${TICKET_TYPE_LABELS[ticket.ticket_type]} · ${client?.client_name ?? "No project linked"}`}
+        backHref="/tickets"
+      >
+        <HeaderAge ticket={ticket} />
+        {office && ticket.project_id && (
+          <Button variant="outline" className="h-11 md:h-8" asChild>
+            <Link href={`/projects/${ticket.project_id}`}>
+              <ExternalLink className="mr-2 h-4 w-4" /> Open project
+            </Link>
+          </Button>
+        )}
+      </PageHeader>
+
+      <FormError message={error} />
+
+      <div className="space-y-4">
+        {approval === "rejected" && (
+          <DecisionNote
+            approval="rejected"
+            by={client?.approval_by_name}
+            at={ticket.approval_at}
+            reason={ticket.rejection_reason}
+          />
+        )}
+        <div className="grid gap-4 md:grid-cols-2">
+          <Section
+            title="Service request"
+            actions={<TicketStatusBadge status={ticket.status} approval={approval} />}
+            contentClassName="space-y-5"
+          >
+            <Field label="Complaint" value={ticket.nature_of_complaint} />
+            <RaisedBy
+              name={client?.created_by_name ?? null}
+              at={ticket.created_at}
+              rejectedBefore={rejectedBefore}
+            />
+            {canDecideRequest(viewer, ticket.created_by) ? (
+              <RequestDecision
+                request={{
+                  id: ticket.id,
+                  ticketNo: ticket.ticket_no,
+                  clientName: client?.client_name ?? null,
+                }}
+                engineers={engineers}
+                rejected={approval === "rejected"}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">{OWN_REQUEST}</p>
+            )}
+          </Section>
+
+          <SiteCard site={siteFacts(client)} today={todayISO()} />
+        </div>
+
+        <PreviousVisits visits={visits} linkable hasSite={Boolean(client?.site_kind)} />
+
+        {canDelete && <DeleteTicket id={ticket.id} />}
+      </div>
+    </Page>
+  );
+}
+
+/** The office's "Delete ticket", confirmed first. */
+function DeleteTicket({ id }: { id: string }) {
+  return (
+    <div className="flex justify-end">
+      <ConfirmSubmit
+        action={deleteTicket}
+        fields={{ id }}
+        triggerLabel="Delete ticket"
+        triggerVariant="ghost"
+        triggerClassName="text-destructive hover:text-destructive"
+        title="Delete this service ticket?"
+        description="This permanently removes the ticket and its service sheet. This cannot be undone."
+        confirmLabel="Delete ticket"
+        loadingText="Deleting…"
+      />
+    </div>
   );
 }
 
@@ -416,27 +553,51 @@ async function CoordinatorTicketDetail({
       <FormError message={error} />
 
       <div className="space-y-4">
+        {(ticket.approval === "pending" || ticket.approval === "rejected") && (
+          <DecisionNote
+            approval={ticket.approval}
+            by={site?.approval_by_name}
+            at={ticket.approval_at}
+            reason={ticket.rejection_reason}
+          />
+        )}
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-4">
             <Section
               title="Overview"
-              actions={<TicketStatusBadge status={ticket.status} />}
+              actions={<TicketStatusBadge status={ticket.status} approval={ticket.approval} />}
             >
               <FieldGrid cols={2}>
                 <Field
                   label="Engineer"
-                  value={<AssigneeLabel name={site?.assignee_name} status={ticket.status} />}
+                  value={
+                    <AssigneeLabel
+                      name={site?.assignee_name}
+                      status={ticket.status}
+                      approval={ticket.approval}
+                    />
+                  }
                 />
-                <Field label="Scheduled" value={formatDate(ticket.scheduled_date)} />
+                <Field label="Visit date" value={formatDate(ticket.scheduled_date)} />
                 <Field label="Service date" value={formatDate(ticket.service_date)} />
                 <Field label="Raised" value={raisedLabel(ticket)} />
+                {ticket.approval_at && ticket.approval !== "rejected" && (
+                  <Field label="Approved" value={approvedLabel(ticket)} />
+                )}
               </FieldGrid>
             </Section>
 
-            <Section title="Complaint and findings" contentClassName="space-y-4">
-              <Field label="Nature of complaint" value={ticket.nature_of_complaint} />
-              <Field label="Defects found" value={ticket.defects_found} />
-              <Field label="Action taken" value={ticket.action_taken} />
+            <Section
+              title={isApprovedTicket(ticket) ? "Complaint and findings" : "Complaint"}
+              contentClassName="space-y-4"
+            >
+              <Field label="Complaint" value={ticket.nature_of_complaint} />
+              {isApprovedTicket(ticket) && (
+                <>
+                  <Field label="Defects found" value={ticket.defects_found} />
+                  <Field label="Action taken" value={ticket.action_taken} />
+                </>
+              )}
             </Section>
           </div>
 
@@ -446,12 +607,14 @@ async function CoordinatorTicketDetail({
 
         <PreviousVisits visits={visits} linkable hasSite={Boolean(site?.site_kind)} />
 
-        <p className="text-sm text-muted-foreground">
-          The service desk assigns the engineer and keeps this ticket up to date. You are
-          notified when an engineer is assigned, when the visit is scheduled or moved, when
-          work starts, is completed, cancelled or reopened, and when the engineer&apos;s
-          findings are recorded. Ask the desk if anything needs to change.
-        </p>
+        {isApprovedTicket(ticket) && (
+          <p className="text-sm text-muted-foreground">
+            The service desk assigns the engineer and keeps this ticket up to date. You are
+            notified when an engineer is assigned, when the visit is scheduled or moved, when
+            work starts, is completed, cancelled or reopened, and when the engineer&apos;s
+            findings are recorded. Ask the desk if anything needs to change.
+          </p>
+        )}
       </div>
     </Page>
   );
@@ -461,4 +624,11 @@ async function CoordinatorTicketDetail({
 function raisedLabel(ticket: ServiceTicket): string {
   const by = ticket.site?.created_by_name;
   return by ? `${formatDateTime(ticket.created_at)} by ${by}` : formatDateTime(ticket.created_at);
+}
+
+/** "22 Dec 2026, 10:30 by Shyam", or just the time when the name is unknown. */
+function approvedLabel(ticket: ServiceTicket): string {
+  const by = ticket.site?.approval_by_name;
+  const at = formatDateTime(ticket.approval_at);
+  return by ? `${at} by ${by}` : at;
 }

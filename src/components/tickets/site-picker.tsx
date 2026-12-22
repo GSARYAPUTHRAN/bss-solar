@@ -29,7 +29,8 @@ export const SITE_RENDER_LIMIT = 50;
  * It posts the pick as `project_id` or `service_plant_id` (the other empty), so
  * the actions read it as before. Once a site is picked it says what else is
  * known of it, and warns when it already has an open ticket — with a link to
- * it — so one complaint is not raised twice.
+ * it — so one complaint is not raised twice. The same for a coordinator's
+ * request still waiting for approval.
  *
  * `onRecordPlant` (the service desk) ends the list with "Plant not installed by
  * BSS — record it": the form then shows the plant's own fields (`recording`),
@@ -116,7 +117,7 @@ export function SitePicker({
       aria-invalid={missing || undefined}
       aria-describedby={selected || missing ? detailsId : undefined}
       className={cn(
-        "h-auto min-h-10 w-full justify-between gap-2 px-3 py-2 text-left font-normal whitespace-normal md:min-h-8 md:py-1",
+        "h-auto min-h-11 w-full justify-between gap-2 px-3 py-2 text-left font-normal whitespace-normal md:min-h-8 md:py-1",
         !selected && !recording && "text-muted-foreground",
         className,
       )}
@@ -210,7 +211,7 @@ export function SitePicker({
   );
 }
 
-/** What the picked site is, and its open tickets. */
+/** What the picked site is, its open tickets, and a request still waiting for approval. */
 function PickedSite({ site, detailsId }: { site: SiteOption; detailsId: string }) {
   const details = siteDetails(site);
   const open = openTicketsLabel(site);
@@ -236,6 +237,24 @@ function PickedSite({ site, detailsId }: { site: SiteOption; detailsId: string }
                 View {site.open_ticket_no}
               </Link>
             )}
+          </span>
+        </p>
+      )}
+      {site.pending_ticket_id && (
+        <p
+          role="status"
+          className="flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <span>
+            {site.client_name} already has a request waiting for approval. Check it before raising
+            another for the same fault.{" "}
+            <Link
+              href={`/tickets/${site.pending_ticket_id}`}
+              className="inline-flex min-h-11 items-center font-medium underline underline-offset-4 md:min-h-0"
+            >
+              View {site.pending_ticket_no ?? "the request"}
+            </Link>
           </span>
         </p>
       )}
@@ -270,7 +289,7 @@ function SearchedHint({
         <button
           type="button"
           onClick={onOpen}
-          className="inline-flex min-h-10 items-center font-medium text-primary underline-offset-4 hover:underline md:min-h-0"
+          className="inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline md:min-h-0"
         >
           Choose one
         </button>
@@ -288,7 +307,7 @@ function SearchedHint({
         <Button
           type="button"
           variant="outline"
-          className="h-10 md:h-8"
+          className="h-11 md:h-8"
           onClick={onRecordPlant}
         >
           <Plus data-icon="inline-start" /> Plant not installed by BSS — record it

@@ -50,7 +50,7 @@ describe("the switch page", () => {
     expect(posted()).toEqual({ role: "coordinator", next: "/work-orders/abc?tab=payments" });
     const button = screen.getByRole("button", { name: "Switch to Coordinator" });
     expect(button).toHaveAttribute("type", "submit");
-    expect(button).toHaveClass("h-10");
+    expect(button).toHaveClass("h-11");
   });
 
   it("offers to stay, going home in the role worked in", async () => {

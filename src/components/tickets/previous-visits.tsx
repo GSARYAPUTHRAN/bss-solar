@@ -121,7 +121,7 @@ function VisitCard({ visit, linkable }: { visit: SiteVisit; linkable: boolean })
             {visit.engineer_name ? ` · ${visit.engineer_name}` : ""}
           </p>
         </div>
-        <TicketStatusBadge status={visit.status} />
+        <TicketStatusBadge status={visit.status} approval={visit.approval} />
       </div>
       {shown.length > 0 && (
         <dl className="grid gap-1 text-sm sm:grid-cols-[auto_1fr] sm:gap-x-3">

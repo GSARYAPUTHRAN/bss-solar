@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeAll, describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { formatDate } from "@/lib/format";
 import { AdvanceDetailsFields } from "./advance-details-fields";
@@ -15,16 +15,38 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => {};
 });
 
-function setup(props: Partial<Parameters<typeof AdvanceDetailsFields>[0]> = {}) {
+/** The fields beside the form's advance (ContractTermsFields' field). */
+function setup(props: Partial<Parameters<typeof AdvanceDetailsFields>[0]> = {}, advance = 20000) {
   const { container } = render(
     <form>
-      <AdvanceDetailsFields today={TODAY} {...props} />
+      <input aria-label="advance" name="advance_amount" defaultValue={advance} />
+      <AdvanceDetailsFields defaultAdvance={advance} today={TODAY} {...props} />
     </form>,
   );
   return container.querySelector("form") as HTMLFormElement;
 }
 
 describe("AdvanceDetailsFields", () => {
+  it("asks nothing until an advance is typed, and keeps the answers if it goes away again", () => {
+    const form = setup({}, 0);
+    const reference = () => screen.getByLabelText(/advance reference/i);
+    const group = reference().closest("fieldset")!;
+    expect(group).toHaveClass("hidden");
+    expect(new FormData(form).has("advance_method")).toBe(false);
+
+    fireEvent.input(screen.getByLabelText("advance"), { target: { value: "25000" } });
+    expect(group).not.toHaveClass("hidden");
+    fireEvent.change(reference(), { target: { value: "UTR 1" } });
+    expect(new FormData(form).get("advance_reference")).toBe("UTR 1");
+
+    // Back to nothing: not posted, so the server never sees details of no advance.
+    fireEvent.input(screen.getByLabelText("advance"), { target: { value: "" } });
+    expect(group).toHaveClass("hidden");
+    expect(new FormData(form).has("advance_reference")).toBe(false);
+    fireEvent.input(screen.getByLabelText("advance"), { target: { value: "25000" } });
+    expect(new FormData(form).get("advance_reference")).toBe("UTR 1");
+  });
+
   it("is optional all the way: a new order posts 'not recorded', no date, no reference", () => {
     const form = setup();
     const data = new FormData(form);

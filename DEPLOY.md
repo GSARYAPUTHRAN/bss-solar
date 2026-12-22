@@ -396,6 +396,21 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
       and triggers, `CREATE OR REPLACE` with the same signatures; no table changes, no
       backfill. The previous build already sends the caller's own id and writes none of the
       protected columns.
+41. `20261226120000_ticket_approval.sql` — **a coordinator's ticket needs approval.**
+    - `service_tickets` gains `approval` (pending / approved / rejected), who decided and
+      when, the reason of a rejection, and `request_id` (one ticket per submitted form).
+      **Every existing ticket counts as approved.** A CHECK keeps a waiting or rejected
+      request open or cancelled, with no engineer and no date.
+    - `guard_ticket_approval()`: a coordinator's insert always waits; nobody signed in — the
+      office included — writes the decision, or anything on a request that is not approved,
+      except through `approve_ticket_request()` / `reject_ticket_request()`.
+    - `ticket_requests_waiting()` (the *Needs approval* list); `service_tickets_list`,
+      `ticket_site_options`, `ticket_site_history()`, `ticket_site_tickets()` and
+      `dashboard_metrics()` append columns, and leave requests out of the open tickets.
+    - **Safe to apply on live data:** one transaction, 10-second lock timeout, constant
+      defaults (no table rewrite), no backfill. **While the previous build is still live**, a
+      coordinator's ticket becomes a request; that build shows it as an unassigned open
+      ticket, and assigning it is refused in words until the new build is up.
 
 #### Pending: only accounts the office made become staff (the next release)
 
@@ -998,7 +1013,7 @@ If trial accounts must go too, use the reset instead of the wipe:
 | Incentive | Office sets an incentive; the coordinator sees it but cannot edit it |
 | Service engineer | Assign a ticket; the engineer sees only it, can Start / Complete, nothing else |
 | Supervisor | Add a *Supervisor* on Team; they sign in and land on `/tickets` with every ticket and its age, and their menu has only *Service Tickets* and *Service report*; they assign an engineer and change a ticket's status, but get no *Delete Ticket*, and `/`, `/work-orders`, `/projects` and `/team` send them back to `/tickets` |
-| Coordinator raises a ticket | A coordinator opens one of their projects → *Raise a ticket*: it is *Open* and *Unassigned*, read-only to them; the supervisor's and the office's bells have it, and the coordinator is told when an engineer is assigned |
+| Coordinator raises a ticket | A coordinator opens one of their projects → *Raise a ticket*: it is *Awaiting approval*, read-only to them, and no engineer sees it; the supervisor's and the office's bells have it, and it is under *Needs approval* on Service Tickets. *Approve* with an engineer: the engineer sees the job and the coordinator is told. *Reject* another: the coordinator sees the reason |
 | Brands at commissioning | *Complete next milestone* on a solar plant's last step asks for the panel and inverter brands; *Plant equipment* shows them and the ticket list filters by them |
 | Documents handover | A commissioned, fully paid project shows *Ready to hand over*; *Mark as handed over* records who and when, and offers a WhatsApp message for the customer |
 | Notifications | The bell counts new items; *Enable push* on a phone, approve a work order, the phone buzzes |

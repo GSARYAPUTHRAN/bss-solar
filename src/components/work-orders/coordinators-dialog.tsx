@@ -70,7 +70,7 @@ export function CoordinatorsDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm" className="h-10 md:h-7">
+        <Button type="button" variant="outline" size="sm">
           {mode === "add" && <Plus data-icon="inline-start" />}
           {copy.trigger}
         </Button>
@@ -95,11 +95,11 @@ export function CoordinatorsDialog({
           />
           <DialogFooter>
             <DialogClose asChild>
-              <Button type="button" variant="outline" className="h-10 md:h-8">
+              <Button type="button" variant="outline">
                 Cancel
               </Button>
             </DialogClose>
-            <SubmitButton className="h-10 md:h-8" loadingText="Saving…">
+            <SubmitButton loadingText="Saving…">
               {copy.submit}
             </SubmitButton>
           </DialogFooter>

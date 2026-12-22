@@ -139,6 +139,6 @@ describe("ReportDownloads", () => {
 
   it("makes every button a 40px tap target on a phone", () => {
     render(<ReportDownloads report={REPORT} />);
-    for (const button of screen.getAllByRole("button")) expect(button.className).toContain("h-10");
+    for (const button of screen.getAllByRole("button")) expect(button.className).toContain("h-11");
   });
 });

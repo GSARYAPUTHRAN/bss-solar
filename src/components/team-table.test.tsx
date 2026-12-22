@@ -193,7 +193,7 @@ describe("TeamTable — roles", () => {
 
   it("makes the editor big enough to tap", () => {
     renderTable(ADMIN);
-    expect(editorIn("Ravee Kumar")).toHaveClass("size-10");
+    expect(editorIn("Ravee Kumar")).toHaveClass("size-11");
   });
 });
 
@@ -239,7 +239,7 @@ describe("TeamTable — the Delete control", () => {
     const row = within(rowOf("Ravee Kumar"));
     const [first] = row.getAllByRole("cell");
     expect(within(first).queryByRole("button", { name: /^delete /i })).toBeNull();
-    expect(row.getByRole("button", { name: "Delete Ravee Kumar" })).toHaveClass("size-10");
+    expect(row.getByRole("button", { name: "Delete Ravee Kumar" })).toHaveClass("size-11");
   });
 
   it("asks first, saying what deleting a member does", async () => {

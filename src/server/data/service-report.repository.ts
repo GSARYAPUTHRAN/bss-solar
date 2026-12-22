@@ -105,13 +105,15 @@ export function toTicketFact(row: TicketRow): ServiceTicketFact {
 }
 
 export const serviceReportRepository = {
-  /** Every service ticket, whatever its status or date. */
+  /** Every approved service ticket, whatever its status or date. */
   async tickets(): Promise<ServiceTicketFact[]> {
     const supabase = await createClient();
     const rows = await fetchAllPages<TicketRow>("service tickets", async (from, to) => {
       const { data, error } = await supabase
         .from("service_tickets_list")
         .select(TICKET_COLUMNS)
+        // A coordinator's request that waits or was rejected is not a service job.
+        .eq("approval", "approved")
         .order("id", { ascending: true })
         .range(from, to);
       return { data: data as unknown as TicketRow[] | null, error };
