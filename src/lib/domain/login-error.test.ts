@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { NO_PROFILE, SIGN_IN_FAILED, loginErrorMessage, tooManyAttempts } from "./login-error";
+import { NO_PROFILE, SIGN_IN_FAILED, WRONG_PASSWORD, loginErrorMessage, tooManyAttempts } from "./login-error";
 
 describe("loginErrorMessage", () => {
   it.each([undefined, "", []])("says nothing when there is no error (%j)", (value) => {
     expect(loginErrorMessage(value)).toBeUndefined();
   });
 
-  it.each(["Invalid login credentials", NO_PROFILE, tooManyAttempts(1), tooManyAttempts(15)])(
+  it("says a wrong password in plain words", () => {
+    expect(loginErrorMessage("Invalid login credentials")).toBe(WRONG_PASSWORD);
+  });
+
+  it.each([WRONG_PASSWORD, NO_PROFILE, tooManyAttempts(1), tooManyAttempts(15)])(
     "shows what the sign-in itself says: %s",
     (message) => {
       expect(loginErrorMessage(message)).toBe(message);

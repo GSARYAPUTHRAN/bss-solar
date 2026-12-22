@@ -42,7 +42,7 @@ const SOLAR = {
 function renderForm(props: Partial<React.ComponentProps<typeof WorkOrderForm>> = {}) {
   return render(
     <WorkOrderForm
-      action={() => {}}
+      action={async () => {}}
       cancelHref="/work-orders"
       submitLabel="Create Work Order"
       loadingText="Creating…"
@@ -259,7 +259,7 @@ describe("WorkOrderForm — the site's Google Maps link", () => {
     expect(link).toHaveAttribute("name", "location_url");
     expect(link).toHaveAttribute("pattern", "https://\\S+");
     expect(link).toHaveAttribute("maxLength", "2000");
-    expect(link).toHaveClass("h-10");
+    expect(link).toHaveClass("h-11");
     expect(screen.getByText(/drop a pin on the house, tap Share and paste the link/)).toBeInTheDocument();
   });
 

@@ -38,7 +38,7 @@ describe("SectionError", () => {
       </SectionError>,
     );
     expect(screen.getByRole("alert")).not.toHaveTextContent("Reference");
-    expect(screen.getByRole("button", { name: "Try again" })).toHaveClass("h-10");
+    expect(screen.getByRole("button", { name: "Try again" })).toHaveClass("h-11");
   });
 
   it("shows the section when nothing went wrong", () => {

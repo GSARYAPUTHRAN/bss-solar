@@ -13,6 +13,7 @@ import { paymentsRepository } from "@/server/data/payments.repository";
 import { approveWorkOrder, rejectWorkOrder } from "../actions";
 import { Page, PageHeader, Section, Field, FieldGrid, FormError } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { ConfirmSubmit } from "@/components/confirm-submit";
 import { SubmitButton } from "@/components/submit-button";
 import { Separator } from "@/components/ui/separator";
 import { CoordinatorNames } from "@/components/coordinator-names";
@@ -32,6 +33,7 @@ import { PAYMENTS_ANCHOR } from "@/components/payments/project-payments-section"
 import { CancellationBanner } from "@/components/work-orders/cancellation-banner";
 import { CoordinatorsDialog } from "@/components/work-orders/coordinators-dialog";
 import { DeleteSaleButton } from "@/components/work-orders/delete-sale-button";
+import { LoanHandlerDialog } from "@/components/work-orders/loan-handler-dialog";
 import { KsebFeesEstimate } from "@/components/work-orders/kseb-fees-estimate";
 import { ClientUpdateCallout, WhatsAppClientButton } from "@/components/whatsapp/whatsapp-buttons";
 import { cn } from "@/lib/utils";
@@ -41,16 +43,24 @@ import { clientUpdateLinks, startedUpdate } from "@/lib/domain/client-updates";
 import { isSaleCoordinator, teamAuthority } from "@/lib/domain/coordinators";
 import { amount, ledgerTotals, withLedger } from "@/lib/domain/payment";
 import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
-import { loanHandlerLabel } from "@/lib/domain/loan-handler";
+import { canSetLoanHandler, loanHandlerLabel } from "@/lib/domain/loan-handler";
 import { systemTypeLabel } from "@/lib/domain/plant-details";
 import { linkedProjectNote } from "@/lib/domain/work-order-list";
 import {
   approvalBlockedMessage,
   approvalMissing,
+  missingLabel,
   workOrderFeasibility,
+  type ApprovalMissing,
 } from "@/lib/domain/work-order-feasibility";
 
 export const metadata = { title: "Work Order" };
+
+/** The edit form's field for each date an approval waits for. */
+const DATE_FIELD: Record<ApprovalMissing, string> = {
+  site_survey: "site_survey_on",
+  feasibility: "feasibility_date",
+};
 
 export default async function WorkOrderDetailPage({
   params,
@@ -94,6 +104,8 @@ export default async function WorkOrderDetailPage({
     authority === "none"
       ? []
       : (officeDirectory ?? (await profilesRepository.coordinatorDirectory()));
+  const setsHandler = wo.financing_type === "loan" && canSetLoanHandler(profile.role);
+  const handlerNames = setsHandler ? await workOrdersRepository.loanHandlerNames() : [];
   const totals = ledgerTotals(payments);
   const paymentSource = withLedger(wo, payments);
   const projectNote = project ? linkedProjectNote(project, wo.plan_type) : null;
@@ -120,7 +132,7 @@ export default async function WorkOrderDetailPage({
       : null;
   const startedWhatsApp = clientUpdateLinks(wo.client_phone, started ? [started] : []);
   const nudgeLink = wa === "started" ? startedWhatsApp.links[0] : undefined;
-  // Who in the office looks after the loan (the office sets it under Edit).
+  // Who in the office looks after the loan (the office sets it here or under Edit).
   const handledBy = loanHandlerLabel(wo);
 
   return (
@@ -131,7 +143,7 @@ export default async function WorkOrderDetailPage({
         backHref="/work-orders"
       >
         {canEdit && (
-          <Button variant="outline" className="h-10 md:h-8" asChild>
+          <Button variant="outline" asChild>
             <Link href={`/work-orders/${wo.id}/edit`}>
               <Pencil className="mr-2 h-4 w-4" /> Edit
             </Link>
@@ -147,6 +159,71 @@ export default async function WorkOrderDetailPage({
           link={nudgeLink}
           dismissHref={`/work-orders/${wo.id}`}
         />
+      )}
+
+      {/* The decision, or what it waits for, before the details. */}
+      {(isAdmin ? wo.status !== "approved" : wo.status === "pending" && blocked !== null) && (
+        <div className="space-y-3">
+          {blocked && (
+            <p
+              id="approve-blocked"
+              data-testid="approve-blocked"
+              className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
+            >
+              {isAdmin ? (
+                <>
+                  {blocked} Add {missing.length === 1 ? "it" : "them"} under{" "}
+                  <Link href={`/work-orders/${wo.id}/edit`} className="font-medium underline">
+                    Edit
+                  </Link>{" "}
+                  (the sale&apos;s coordinators can too).
+                </>
+              ) : (
+                <>
+                  The office can approve this once {missingLabel(missing)}{" "}
+                  {missing.length === 1 ? "is" : "are"} recorded.{" "}
+                  <Link
+                    href={`/work-orders/${wo.id}/edit#${DATE_FIELD[missing[0]]}`}
+                    className="inline-flex min-h-11 items-center font-medium underline md:min-h-0"
+                  >
+                    Add {missing.length === 1 ? "the date" : "the dates"}
+                  </Link>
+                </>
+              )}
+            </p>
+          )}
+          {isAdmin && (
+            <div className="flex flex-wrap items-center gap-2">
+              <form action={approveWorkOrder} className="flex-1 sm:flex-none">
+                <input type="hidden" name="id" value={wo.id} />
+                <SubmitButton
+                  className="w-full"
+                  loadingText="Approving…"
+                  disabled={blocked !== null}
+                  aria-describedby={blocked ? "approve-blocked" : undefined}
+                >
+                  <CheckCircle2 className="mr-2 h-4 w-4" /> Approve & Create Project
+                </SubmitButton>
+              </form>
+              {wo.status === "pending" && (
+                <ConfirmSubmit
+                  action={rejectWorkOrder}
+                  fields={{ id: wo.id }}
+                  triggerLabel={
+                    <>
+                      <XCircle className="mr-2 h-4 w-4" /> Reject
+                    </>
+                  }
+                  triggerVariant="outline"
+                  title="Reject this work order?"
+                  description={`${wo.client_name}'s work order is marked rejected and its coordinators are told. It can still be approved later.`}
+                  confirmLabel="Reject"
+                  loadingText="Rejecting…"
+                />
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       <Section
@@ -257,7 +334,25 @@ export default async function WorkOrderDetailPage({
                 : "Self-financed"
             }
           />
-          {handledBy !== null && <Field label="Loan handled by" value={handledBy} />}
+          {handledBy !== null && (
+            <Field
+              label="Loan handled by"
+              value={
+                setsHandler ? (
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>{handledBy}</span>
+                    <LoanHandlerDialog
+                      workOrderId={wo.id}
+                      handler={wo.loan_handled_by ?? null}
+                      names={handlerNames}
+                    />
+                  </span>
+                ) : (
+                  handledBy
+                )
+              }
+            />
+          )}
           {wo.plan_type === "solar" && (
             <Field
               label="System type"
@@ -309,7 +404,7 @@ export default async function WorkOrderDetailPage({
           {project && (
             <Link
               href={`/projects/${project.id}#${PAYMENTS_ANCHOR}`}
-              className="inline-flex min-h-10 items-center gap-1 text-sm font-medium text-primary hover:underline"
+              className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-primary hover:underline"
             >
               {isAdmin ? "Record or correct payments on the project" : "Open the payments ledger"}
               <ArrowRight className="h-3.5 w-3.5" />
@@ -345,7 +440,7 @@ export default async function WorkOrderDetailPage({
                   reasonId="whatsapp-started-reason"
                   size="sm"
                 />
-                <Button size="sm" variant="outline" className="h-10 md:h-7" asChild>
+                <Button size="sm" variant="outline" asChild>
                   <Link href={`/projects/${project.id}`}>
                     <KanbanSquare className="mr-2 h-4 w-4" /> View Project
                   </Link>
@@ -355,60 +450,18 @@ export default async function WorkOrderDetailPage({
           </>
         )}
 
-        {isAdmin && (
+        {canDelete && (
           <>
             <Separator />
-            {wo.status !== "approved" && blocked && (
-              <p
-                id="approve-blocked"
-                data-testid="approve-blocked"
-                className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
-              >
-                {blocked} Add {missing.length === 1 ? "it" : "them"} under{" "}
-                <Link href={`/work-orders/${wo.id}/edit`} className="font-medium underline">
-                  Edit
-                </Link>{" "}
-                (the sale&apos;s coordinators can too).
-              </p>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              {wo.status !== "approved" && (
-                <form action={approveWorkOrder}>
-                  <input type="hidden" name="id" value={wo.id} />
-                  <SubmitButton
-                    className="h-11 md:h-8"
-                    loadingText="Approving…"
-                    disabled={blocked !== null}
-                    aria-describedby={blocked ? "approve-blocked" : undefined}
-                  >
-                    <CheckCircle2 className="mr-2 h-4 w-4" /> Approve & Create
-                    Project
-                  </SubmitButton>
-                </form>
-              )}
-              {wo.status === "pending" && (
-                <form action={rejectWorkOrder}>
-                  <input type="hidden" name="id" value={wo.id} />
-                  <SubmitButton
-                    variant="outline"
-                    className="h-10 md:h-8"
-                    loadingText="Rejecting…"
-                  >
-                    <XCircle className="mr-2 h-4 w-4" /> Reject
-                  </SubmitButton>
-                </form>
-              )}
-              <div className="flex-1" />
-              {canDelete && (
-                <DeleteSaleButton
-                  sale={{
-                    id: wo.id,
-                    clientName: wo.client_name,
-                    hasProject: Boolean(project),
-                    ledgerEntries: payments.length,
-                  }}
-                />
-              )}
+            <div className="flex justify-end">
+              <DeleteSaleButton
+                sale={{
+                  id: wo.id,
+                  clientName: wo.client_name,
+                  hasProject: Boolean(project),
+                  ledgerEntries: payments.length,
+                }}
+              />
             </div>
           </>
         )}
