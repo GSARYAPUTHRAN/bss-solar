@@ -57,8 +57,7 @@ test.describe("a supervisor as a ticket's assignee, on a phone", () => {
 
     // And finds it on the list with "Assigned to me".
     await page.goto("/tickets");
-    await page.getByRole("combobox", { name: "Engineer", exact: true }).click();
-    await page.getByRole("option", { name: "Assigned to me", exact: true }).click();
+    await page.getByRole("button", { name: "Assigned to me", exact: true }).click();
     await expect(page).toHaveURL(/engineer=/);
     await expect(ticketRow(page, ticketNo)).toBeVisible();
     await ticketRow(page, ticketNo).click();
