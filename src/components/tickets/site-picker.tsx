@@ -6,16 +6,7 @@ import { AlertTriangle, ChevronsUpDown, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
-import { useIsDesktop } from "@/components/work-orders/use-desktop";
+import { PickerPanel } from "@/components/picker-panel";
 import {
   openTicketsLabel,
   siteDetails,
@@ -85,7 +76,6 @@ export function SitePicker({
   noun?: string;
   className?: string;
 }) {
-  const desktop = useIsDesktop();
   const [open, setOpen] = useState(false);
   const [own, setOwn] = useState<SiteOption | null>(defaultValue);
   const [query, setQuery] = useState(initialQuery);
@@ -152,24 +142,18 @@ export function SitePicker({
     />
   );
 
-  const opened = desktop ? (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) min-w-80 p-2">
-        {list}
-      </PopoverContent>
-    </Popover>
-  ) : (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>{trigger}</SheetTrigger>
-      <SheetContent side="bottom" className="max-h-[90dvh] rounded-t-xl">
-        <SheetHeader>
-          <SheetTitle>Choose the {noun}</SheetTitle>
-          <SheetDescription>Search by name, phone or consumer number.</SheetDescription>
-        </SheetHeader>
-        <div className="px-4 pb-4">{list}</div>
-      </SheetContent>
-    </Sheet>
+  const opened = (
+    <PickerPanel
+      open={open}
+      onOpenChange={setOpen}
+      trigger={trigger}
+      title={`Choose the ${noun}`}
+      description="Search by name, phone or consumer number."
+      popoverClassName="w-(--radix-popover-trigger-width) min-w-80 p-2"
+      sheetClassName="max-h-[90dvh] rounded-t-xl"
+    >
+      {list}
+    </PickerPanel>
   );
 
   const searched = initialQuery.trim();

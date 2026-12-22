@@ -5,15 +5,7 @@ import { ArrowUp, Plus, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
+import { PickerPanel } from "@/components/picker-panel";
 import {
   COORDINATOR_ERRORS,
   MAX_SALE_COORDINATORS,
@@ -22,7 +14,6 @@ import {
 import { isOfficeRole } from "@/lib/domain/role";
 import { cn } from "@/lib/utils";
 import type { UserRole } from "@/lib/types";
-import { useIsDesktop } from "./use-desktop";
 
 /** Someone on the sale (or about to be). */
 export interface CoordinatorPerson {
@@ -197,7 +188,6 @@ function PartnerPicker({
   disabled: boolean;
   onPick: (person: DirectoryPerson) => void;
 }) {
-  const desktop = useIsDesktop();
   const [open, setOpen] = useState(false);
 
   const trigger = (
@@ -215,27 +205,18 @@ function PartnerPicker({
     />
   );
 
-  if (desktop) {
-    return (
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-        <PopoverContent align="start" className="w-80 p-2">
-          {list}
-        </PopoverContent>
-      </Popover>
-    );
-  }
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>{trigger}</SheetTrigger>
-      <SheetContent side="bottom" className="max-h-[85dvh] rounded-t-xl">
-        <SheetHeader>
-          <SheetTitle>{addLabel}</SheetTitle>
-          <SheetDescription>Choose who shares this sale.</SheetDescription>
-        </SheetHeader>
-        <div className="px-4 pb-4">{list}</div>
-      </SheetContent>
-    </Sheet>
+    <PickerPanel
+      open={open}
+      onOpenChange={setOpen}
+      trigger={trigger}
+      title={addLabel}
+      description="Choose who shares this sale."
+      popoverClassName="w-80 p-2"
+      sheetClassName="max-h-[85dvh] rounded-t-xl"
+    >
+      {list}
+    </PickerPanel>
   );
 }
 

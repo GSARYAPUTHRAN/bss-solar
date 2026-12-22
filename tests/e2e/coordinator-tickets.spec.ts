@@ -142,3 +142,17 @@ test("a coordinator cannot raise a ticket for another coordinator's client", asy
   await expect(rahul.getByRole("option", { name: /rajesh babu/i })).toHaveCount(0);
   await rahul.context().close();
 });
+
+test("the client picker opens on a slow computer, clicked as soon as the page is there", async ({
+  browser,
+}) => {
+  // The page starts in the phone layout and moves to the desktop one: a click
+  // made meanwhile used to be lost (GitHub's runner is slow enough to show it).
+  const rahul = await signedInPage(browser, ACCOUNTS.rahul);
+  const cdp = await rahul.context().newCDPSession(rahul);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  await rahul.goto("/tickets/new", { waitUntil: "commit" });
+  await rahul.getByRole("combobox", { name: /project \/ site/i }).click();
+  await expect(rahul.getByRole("option", { name: /anand kumar/i })).toBeVisible();
+  await rahul.context().close();
+});
