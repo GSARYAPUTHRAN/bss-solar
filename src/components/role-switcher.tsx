@@ -60,13 +60,13 @@ export function RoleSwitcher({ role, roles }: { role: UserRole; roles: readonly 
         <DropdownMenuTrigger asChild>
           <Button
             variant="outline"
-            className="h-11 gap-1.5 px-2.5 md:h-9"
+            className="h-11 min-w-0 shrink gap-1.5 px-2.5 md:h-9"
             aria-label={`Working as ${label}. Switch role`}
           >
             {/* Left out below 400px: a 360px phone has no room for it beside the bell. */}
             <Repeat className="size-4 text-muted-foreground max-[400px]:hidden" aria-hidden />
             <span className="hidden text-muted-foreground lg:inline">Working as</span>
-            <span className="font-medium sm:hidden">{SHORT_LABELS[role]}</span>
+            <span className="truncate font-medium sm:hidden">{SHORT_LABELS[role]}</span>
             <span className="hidden font-medium sm:inline">{label}</span>
             <ChevronDown className="size-4 text-muted-foreground" aria-hidden />
           </Button>
