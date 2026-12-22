@@ -18,7 +18,11 @@ export function AssigneeLabel({
 }) {
   if (name) return <>{name}</>;
   if (!isApprovedTicket({ approval })) {
-    return <span className="text-muted-foreground">No engineer yet</span>;
+    return (
+      <span className="text-muted-foreground">
+        {approval === "rejected" ? "No engineer" : "No engineer yet"}
+      </span>
+    );
   }
   return (
     <span

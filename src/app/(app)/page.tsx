@@ -165,7 +165,7 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
           value={metrics.ticketRequestsPending}
           icon={ShieldCheck}
           accent={ACCENT.amber}
-          hint="Raised by coordinators, not counted as open tickets"
+          hint="Raised by coordinators"
           href="/tickets"
         />
         {/* Commissioned and handed over, but the money is not fully in. */}
