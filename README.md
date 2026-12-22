@@ -154,7 +154,9 @@ Super Admin mostly use it on a **PC**. Every screen is built for both.
 - **Service Tickets** — routine 6-month or ad-hoc tickets capturing the full BSS service sheet
   (system, battery, SPV details, post-service SPV string / MPPT readings, resolution, financials).
   The service desk **assigns every ticket to a service engineer**, who works it from a phone-first worklist
-  with one-tap call / Google Maps links and the plant's panel and inverter brands. Each ticket
+  with one-tap call / Google Maps links and the plant's panel and inverter brands. The desk finds
+  its open work with *Assigned to me* and *Unassigned* above the list, and sets the engineer and
+  visit date from the ticket page (*Assign engineer*), without opening the service sheet. Each ticket
   shows its **age** — how long it has been open (amber after a day, red after three), or how
   long it took to close — and the service desk can filter the list by panel and inverter brand.
 
