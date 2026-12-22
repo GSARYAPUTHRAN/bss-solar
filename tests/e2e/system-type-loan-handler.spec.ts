@@ -94,6 +94,17 @@ test("a coordinator logs a Hybrid sale on a phone; the office names the loan han
 
   await test.step("the office names who handles the loan", async () => {
     await openSale(admin, client);
+    // Straight from the page …
+    const assign = admin.getByRole("button", { name: "Assign loan handler" });
+    await expectTapTarget(assign);
+    await assign.click();
+    const dialog = admin.getByRole("dialog", { name: "Loan handled by" });
+    await dialog.getByLabel("Name").fill("Somebody Else");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(field(admin, "Loan handled by")).toContainText("Somebody Else");
+
+    // … or on the edit form.
     await admin.getByRole("link", { name: /^edit$/i }).click();
     const input = admin.getByLabel("Loan handled by");
     await expect(input).toBeVisible();
@@ -107,6 +118,7 @@ test("a coordinator logs a Hybrid sale on a phone; the office names the loan han
 
   await test.step("the office filters the list by that person", async () => {
     await admin.goto(`/work-orders?q=${encodeURIComponent(client)}`);
+    await admin.getByRole("button", { name: "Filters", exact: true }).click();
     const filter = admin.getByRole("combobox", { name: "Loan handled by" });
     await expectTapTarget(filter);
 
