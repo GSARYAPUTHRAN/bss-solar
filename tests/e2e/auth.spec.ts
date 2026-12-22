@@ -39,3 +39,17 @@ test("invalid credentials show an error and stay on login", async ({ page }) => 
   await expect(page).toHaveURL(/\/login/);
   await expect(page.getByText(/invalid|credential/i)).toBeVisible();
 });
+
+test("a link cannot put its own words on the sign-in page, or in a toast", async ({ page }) => {
+  const bait = "Your account is locked. Call +91 90000 00000";
+  await page.goto(`/login?error=${encodeURIComponent(bait)}`);
+  await expect(page.getByText("Could not sign you in. Please try again.")).toBeVisible();
+  await expect(page.getByText(/90000/)).toHaveCount(0);
+
+  await signIn(page, COORD.email, COORD.password);
+  await expect(page).toHaveURL(/\/work-orders/);
+  await page.goto(`/work-orders?flash=${encodeURIComponent(bait)}&flashType=error`);
+  // The address is tidied once the page has dealt with the flash.
+  await expect(page).toHaveURL(/\/work-orders$/);
+  await expect(page.getByText(/90000/)).toHaveCount(0);
+});
