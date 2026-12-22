@@ -94,7 +94,7 @@ function Heading({ back = false, action = false }: { back?: boolean; action?: bo
           <Skeleton className="h-8 w-56 max-w-full" />
           <Skeleton className="h-4 w-80 max-w-full" />
         </div>
-        {action && <Skeleton className="h-10 w-32 shrink-0 rounded-lg md:h-8" />}
+        {action && <Skeleton className="h-11 w-32 shrink-0 rounded-lg md:h-8" />}
       </div>
     </div>
   );
@@ -113,9 +113,9 @@ function Tiles({ count = 4, cols = 4 }: { count?: number; cols?: 3 | 4 }) {
 function Toolbar({ selects = 2 }: { selects?: number }) {
   return (
     <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-      <Skeleton className="h-10 w-full rounded-lg sm:h-8 sm:w-64" />
+      <Skeleton className="h-11 w-full rounded-lg sm:h-8 sm:w-64" />
       {Array.from({ length: selects }, (_, i) => (
-        <Skeleton key={i} className="h-10 w-full rounded-lg sm:h-8 sm:w-44" />
+        <Skeleton key={i} className="h-11 w-full rounded-lg sm:h-8 sm:w-44" />
       ))}
     </div>
   );
@@ -161,8 +161,8 @@ function ReportBody() {
   return (
     <>
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <Skeleton className="h-10 w-full rounded-lg sm:w-60" />
-        <Skeleton className="h-10 w-full rounded-lg sm:w-48" />
+        <Skeleton className="h-11 md:h-10 w-full rounded-lg sm:w-60" />
+        <Skeleton className="h-11 md:h-10 w-full rounded-lg sm:w-48" />
       </div>
       <Skeleton className="h-4 w-96 max-w-full" />
       <Tiles />
@@ -185,14 +185,14 @@ const SHAPES: Record<SkeletonShape, () => React.ReactNode> = {
           <Tiles count={6} cols={3} />
         </div>
       ))}
-      <Skeleton className="h-10 w-full max-w-sm rounded-lg" />
+      <Skeleton className="h-11 md:h-10 w-full max-w-sm rounded-lg" />
       <TableCard rows={6} />
     </>
   ),
   tracker: () => (
     <>
       <Heading action />
-      <Skeleton className="h-10 w-40 rounded-lg" />
+      <Skeleton className="h-11 md:h-10 w-40 rounded-lg" />
       <Toolbar selects={3} />
       <div className="flex gap-4 overflow-hidden">
         {Array.from({ length: 4 }, (_, lane) => (
@@ -232,12 +232,12 @@ const SHAPES: Record<SkeletonShape, () => React.ReactNode> = {
         {Array.from({ length: 5 }, (_, i) => (
           <div key={i} className="space-y-2">
             <Skeleton className="h-4 w-28" />
-            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-11 md:h-10 w-full rounded-lg" />
           </div>
         ))}
         <div className="flex justify-end gap-2 border-t pt-4">
-          <Skeleton className="h-10 w-24 rounded-lg md:h-8" />
-          <Skeleton className="h-10 w-32 rounded-lg md:h-8" />
+          <Skeleton className="h-11 w-24 rounded-lg md:h-8" />
+          <Skeleton className="h-11 w-32 rounded-lg md:h-8" />
         </div>
       </div>
     </>
@@ -245,7 +245,7 @@ const SHAPES: Record<SkeletonShape, () => React.ReactNode> = {
   report: () => (
     <>
       <Heading />
-      <Skeleton className="h-10 w-64 max-w-full rounded-lg" />
+      <Skeleton className="h-11 md:h-10 w-64 max-w-full rounded-lg" />
       <ReportBody />
     </>
   ),

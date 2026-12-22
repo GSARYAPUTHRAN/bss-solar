@@ -8,9 +8,7 @@ import { SITE_SURVEY_LOCKED_ERROR } from "@/lib/domain/work-order-feasibility";
 import { formatDate } from "@/lib/format";
 import type { PlanType } from "@/lib/types";
 
-/** Phone-first: 44 px tall, 16 px text (no zoom on focus). */
-const FIELD = "h-11 text-base md:h-8 md:text-sm";
-const LOCKED = `${FIELD} bg-muted/50`;
+const LOCKED = "bg-muted/50";
 
 const HINT =
   "The day the site survey was done. Save it on its own if the KSEB feasibility date is not in yet — the office approves a solar sale only with both.";
@@ -83,7 +81,6 @@ export function SiteSurveyDateField({
           type="date"
           max={today}
           defaultValue={defaultValue ?? ""}
-          className={FIELD}
           disabled={!solar}
         />
       </FormField>

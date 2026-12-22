@@ -27,7 +27,7 @@ function SectionErrorFallback({ what }: { what: string }, { error, retry }: Erro
           </p>
         </div>
       </div>
-      <Button type="button" variant="outline" className="h-10 shrink-0 md:h-8" onClick={retry}>
+      <Button type="button" variant="outline" className="h-11 shrink-0 md:h-8" onClick={retry}>
         Try again
       </Button>
     </div>

@@ -25,6 +25,7 @@ vi.mock("@/server/data/work-orders.repository", () => ({
     setStatus: vi.fn(),
     reject: vi.fn(),
     setCoordinators: vi.fn(),
+    setLoanHandler: vi.fn(),
     remove: vi.fn(),
     removeMany: vi.fn(),
     existingIds: vi.fn(),
@@ -57,6 +58,7 @@ import {
   workOrdersRepository,
 } from "@/server/data";
 import { CAPACITY_PROBLEM } from "@/lib/domain/capacity";
+import { refuse } from "@/lib/result";
 import { CONTRACT_TERMS_LOCKED_ERROR, PLAN_FIXED_ERROR } from "@/server/forms/work-order";
 import {
   FEASIBILITY_LOCKED_ERROR,
@@ -69,6 +71,7 @@ import {
   deleteWorkOrder,
   deleteWorkOrders,
   rejectWorkOrder,
+  setLoanHandler,
   setWorkOrderCoordinators,
   updateWorkOrder,
 } from "./actions";
@@ -195,9 +198,7 @@ describe("createWorkOrder", () => {
     vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
     await expect(
       createWorkOrder(form({ ...BODY, plant_capacity: "1 panel" })),
-    ).rejects.toThrow(
-      `REDIRECT:/work-orders/new?error=${encodeURIComponent(CAPACITY_PROBLEM)}`,
-    );
+    ).resolves.toEqual(refuse(CAPACITY_PROBLEM));
     expect(workOrders.create).not.toHaveBeenCalled();
   });
 
@@ -356,9 +357,7 @@ describe("createWorkOrder", () => {
     it("refuses someone who cannot share a sale before anything is written", async () => {
       await expect(
         createWorkOrder(form({ ...BODY, coordinator_ids: [RAHUL, ENGINEER] })),
-      ).rejects.toThrow(
-        `REDIRECT:/work-orders/new?error=${encodeURIComponent("Only coordinator or office accounts can share a sale.")}`,
-      );
+      ).resolves.toEqual(refuse("Only coordinator or office accounts can share a sale."));
       expect(workOrders.create).not.toHaveBeenCalled();
       expect(notify).not.toHaveBeenCalled();
     });
@@ -369,9 +368,7 @@ describe("createWorkOrder", () => {
     ])("refuses %s as a partner before anything is written: only the office adds office accounts", async (_who, id) => {
       await expect(
         createWorkOrder(form({ ...BODY, coordinator_ids: [RAHUL, PRIYA, id] })),
-      ).rejects.toThrow(
-        `REDIRECT:/work-orders/new?error=${encodeURIComponent("Only the office can add an office account to a sale.")}`,
-      );
+      ).resolves.toEqual(refuse("Only the office can add an office account to a sale."));
       expect(workOrders.create).not.toHaveBeenCalled();
       expect(workOrders.setCoordinators).not.toHaveBeenCalled();
       expect(notify).not.toHaveBeenCalled();
@@ -382,9 +379,7 @@ describe("createWorkOrder", () => {
         createWorkOrder(
           form({ ...BODY, coordinator_ids: [RAHUL, PRIYA, ARUN, MANU, ADMIN2_ID, ADMIN_ID] }),
         ),
-      ).rejects.toThrow(
-        `REDIRECT:/work-orders/new?error=${encodeURIComponent("A sale can have at most 5 coordinators.")}`,
-      );
+      ).resolves.toEqual(refuse("A sale can have at most 5 coordinators."));
       expect(workOrders.create).not.toHaveBeenCalled();
     });
   });
@@ -488,7 +483,7 @@ describe("createWorkOrder", () => {
     workOrders.create.mockResolvedValue({ id: null, error: "violates row-level security" });
     await expect(
       createWorkOrder(form({ ...BODY, coordinator_ids: [RAHUL, PRIYA] })),
-    ).rejects.toThrow(/^REDIRECT:\/work-orders\/new\?error=/);
+    ).resolves.toEqual({ ok: false, error: expect.any(String) });
     expect(notify).not.toHaveBeenCalled();
     expect(workOrders.setCoordinators).not.toHaveBeenCalled();
   });
@@ -561,9 +556,7 @@ describe("updateWorkOrder", () => {
     it("a coordinator may not: nothing is written", async () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
       workOrders.byId.mockResolvedValue(pendingOrder({ financing_type: "loan", loan_handled_by: "Anu" }));
-      await expect(updateWorkOrder(form({ ...LOAN, loan_handled_by: "Rahul" }))).rejects.toThrow(
-        /^REDIRECT:\/work-orders\/wo-1\/edit\?error=Only%20the%20office/,
-      );
+      await expect(updateWorkOrder(form({ ...LOAN, loan_handled_by: "Rahul" }))).resolves.toEqual({ ok: false, error: expect.stringMatching(/^Only the office/) });
       expect(workOrders.update).not.toHaveBeenCalled();
     });
 
@@ -579,7 +572,7 @@ describe("updateWorkOrder", () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
       await expect(
         createWorkOrder(form({ ...BODY, financing_type: "loan", loan_handled_by: "Rahul" })),
-      ).rejects.toThrow(/^REDIRECT:\/work-orders\/new\?error=Only%20the%20office/);
+      ).resolves.toEqual({ ok: false, error: expect.stringMatching(/^Only the office/) });
       expect(workOrders.create).not.toHaveBeenCalled();
     });
   });
@@ -588,9 +581,7 @@ describe("updateWorkOrder", () => {
     it("a new solar sale must say On-grid or Hybrid", async () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
       const withoutType = without(BODY, "system_type");
-      await expect(createWorkOrder(form(withoutType))).rejects.toThrow(
-        /^REDIRECT:\/work-orders\/new\?error=Choose%20whether/,
-      );
+      await expect(createWorkOrder(form(withoutType))).resolves.toEqual({ ok: false, error: expect.stringMatching(/^Choose whether/) });
       expect(workOrders.create).not.toHaveBeenCalled();
     });
 
@@ -615,9 +606,7 @@ describe("updateWorkOrder", () => {
       workOrders.byId.mockResolvedValue(pendingOrder({ status: "approved", system_type: "on_grid" }));
       // The reviewed order's form leaves the locked money out.
       const details = without(BODY, "total_cost", "advance_amount");
-      await expect(updateWorkOrder(form({ ...details, id: "wo-1", system_type: "hybrid" }))).rejects.toThrow(
-        /^REDIRECT:\/work-orders\/wo-1\/edit\?error=Ask%20the%20office/,
-      );
+      await expect(updateWorkOrder(form({ ...details, id: "wo-1", system_type: "hybrid" }))).resolves.toEqual({ ok: false, error: expect.stringMatching(/^Ask the office/) });
       expect(workOrders.update).not.toHaveBeenCalled();
     });
   });
@@ -645,9 +634,7 @@ describe("updateWorkOrder", () => {
       );
       await expect(
         updateWorkOrder(form({ ...BODY, id: "wo-1", plan_type: "solar" })),
-      ).rejects.toThrow(
-        `REDIRECT:/work-orders/wo-1/edit?error=${encodeURIComponent(PLAN_FIXED_ERROR)}`,
-      );
+      ).resolves.toEqual(refuse(PLAN_FIXED_ERROR));
       expect(workOrders.update).not.toHaveBeenCalled();
     });
 
@@ -697,9 +684,7 @@ describe("updateWorkOrder", () => {
         void _f;
         await expect(
           updateWorkOrder(form({ ...withoutDate, ...date, id: "wo-1", plan_type: "solar" })),
-        ).rejects.toThrow(
-          `REDIRECT:/work-orders/wo-1/edit?error=${encodeURIComponent(FEASIBILITY_REQUIRED_ERROR)}`,
-        );
+        ).resolves.toEqual(refuse(FEASIBILITY_REQUIRED_ERROR));
       }
       expect(workOrders.update).not.toHaveBeenCalled();
 
@@ -744,15 +729,12 @@ describe("updateWorkOrder", () => {
         updateWorkOrder(
           form({ ...BODY, id: "wo-1", plan_type: "solar", plant_capacity: "1 panel" }),
         ),
-      ).rejects.toThrow(
-        `REDIRECT:/work-orders/wo-1/edit?error=${encodeURIComponent(CAPACITY_PROBLEM)}`,
-      );
+      ).resolves.toEqual(refuse(CAPACITY_PROBLEM));
       expect(workOrders.update).not.toHaveBeenCalled();
     });
   });
 
   describe("contract terms", () => {
-    const EDIT_ERROR = "REDIRECT:/work-orders/wo-1/edit?error=";
     // ₹3,10,000 contract, ₹30,000 advance, ₹2,00,000 collected through the
     // ledger → ₹80,000 due.
     const approved = pendingOrder({
@@ -794,7 +776,7 @@ describe("updateWorkOrder", () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
       await expect(
         updateWorkOrder(form({ ...BODY, ...patch, id: "wo-1" })),
-      ).rejects.toThrow(`${EDIT_ERROR}${encodeURIComponent(CONTRACT_TERMS_LOCKED_ERROR)}`);
+      ).resolves.toEqual(refuse(CONTRACT_TERMS_LOCKED_ERROR));
       expect(workOrders.update).not.toHaveBeenCalled();
       expect(notify).not.toHaveBeenCalled();
     });
@@ -807,7 +789,7 @@ describe("updateWorkOrder", () => {
       });
       await expect(
         updateWorkOrder(form({ ...BODY, total_cost: "230000", id: "wo-1" })),
-      ).rejects.toThrow(`${EDIT_ERROR}${encodeURIComponent(CONTRACT_TERMS_LOCKED_ERROR)}`);
+      ).resolves.toEqual(refuse(CONTRACT_TERMS_LOCKED_ERROR));
       expect(workOrders.update).not.toHaveBeenCalled();
     });
 
@@ -877,9 +859,12 @@ describe("updateWorkOrder", () => {
       // 1,50,000 advance + 2,00,000 ledger against a 3,10,000 contract.
       await expect(
         updateWorkOrder(form({ ...BODY, id: "wo-1", advance_amount: "150000" })),
-      ).rejects.toThrow(
-        `${EDIT_ERROR}${encodeURIComponent("The advance and the contract payments recorded come to ₹3,50,000.00")}`,
-      );
+      ).resolves.toEqual({
+        ok: false,
+        error: expect.stringContaining(
+          "The advance and the contract payments recorded come to ₹3,50,000.00",
+        ),
+      });
       expect(workOrders.update).not.toHaveBeenCalled();
     });
 
@@ -888,32 +873,27 @@ describe("updateWorkOrder", () => {
       workOrders.byId.mockResolvedValue({ ...approved, status: "pending" });
       await expect(
         updateWorkOrder(form({ ...BODY, id: "wo-1", total_cost: "200000" })),
-      ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\/edit\?error=.*overpaid/);
+      ).resolves.toEqual({ ok: false, error: expect.stringMatching(/overpaid/) });
       expect(workOrders.update).not.toHaveBeenCalled();
     });
 
     it("refuses the edit when the ledger cannot be read", async () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
       payments.listForWorkOrder.mockRejectedValue(new Error("connection reset"));
-      await expect(updateWorkOrder(form({ ...BODY, id: "wo-1" }))).rejects.toThrow(
-        `${EDIT_ERROR}${encodeURIComponent("Could not read the payment ledger — please try again.")}`,
-      );
+      await expect(updateWorkOrder(form({ ...BODY, id: "wo-1" }))).resolves.toEqual(refuse("Could not read the payment ledger — please try again."));
       expect(workOrders.update).not.toHaveBeenCalled();
     });
 
     it("reports a work order that is gone", async () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
       workOrders.byId.mockResolvedValue(null);
-      await expect(updateWorkOrder(form({ ...BODY, id: "wo-1" }))).rejects.toThrow(
-        `${EDIT_ERROR}${encodeURIComponent("Work order not found, or you cannot edit it.")}`,
-      );
+      await expect(updateWorkOrder(form({ ...BODY, id: "wo-1" }))).resolves.toEqual(refuse("Work order not found, or you cannot edit it."));
       expect(workOrders.update).not.toHaveBeenCalled();
     });
   });
 });
 
 describe("advance details", () => {
-  const EDIT_ERROR = "REDIRECT:/work-orders/wo-1/edit?error=";
   const DETAILS = {
     advance_method: "upi",
     advance_paid_on: "2026-09-02",
@@ -960,9 +940,7 @@ describe("advance details", () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
       await expect(
         createWorkOrder(form({ ...BODY, advance_paid_on: "2999-01-01" })),
-      ).rejects.toThrow(
-        `REDIRECT:/work-orders/new?error=${encodeURIComponent("The advance date cannot be in the future.")}`,
-      );
+      ).resolves.toEqual(refuse("The advance date cannot be in the future."));
       expect(workOrders.create).not.toHaveBeenCalled();
     });
 
@@ -970,7 +948,7 @@ describe("advance details", () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
       await expect(
         createWorkOrder(form({ ...BODY, advance_amount: "0", advance_method: "upi" })),
-      ).rejects.toThrow(/^REDIRECT:\/work-orders\/new\?error=/);
+      ).resolves.toEqual({ ok: false, error: expect.any(String) });
       expect(workOrders.create).not.toHaveBeenCalled();
     });
   });
@@ -1004,7 +982,7 @@ describe("advance details", () => {
         updateWorkOrder(
           form({ ...detailsOnly, id: "wo-1", advance_method: "cash", advance_paid_on: "2026-09-01", advance_reference: "CHQ 3003" }),
         ),
-      ).rejects.toThrow(`${EDIT_ERROR}${encodeURIComponent(CONTRACT_TERMS_LOCKED_ERROR)}`);
+      ).resolves.toEqual(refuse(CONTRACT_TERMS_LOCKED_ERROR));
       expect(workOrders.update).not.toHaveBeenCalled();
       expect(notify).not.toHaveBeenCalled();
     });
@@ -1017,7 +995,7 @@ describe("advance details", () => {
       });
       await expect(
         updateWorkOrder(form({ ...detailsOnly, id: "wo-1", advance_reference: "CHQ 0000" })),
-      ).rejects.toThrow(`${EDIT_ERROR}${encodeURIComponent(CONTRACT_TERMS_LOCKED_ERROR)}`);
+      ).resolves.toEqual(refuse(CONTRACT_TERMS_LOCKED_ERROR));
       expect(workOrders.update).not.toHaveBeenCalled();
     });
 
@@ -1344,8 +1322,7 @@ describe("setWorkOrderCoordinators", () => {
 describe("the KSEB feasibility date", () => {
   const flashOf = (error: unknown) =>
     decodeURIComponent(String((error as Error).message).split("flash=")[1]?.split("&")[0] ?? "");
-  const errorOf = (error: unknown) =>
-    decodeURIComponent(String((error as Error).message).split("error=")[1] ?? "");
+  const errorOf = (answer: unknown) => (answer as { error?: string })?.error ?? "";
   const approved = (over: Record<string, unknown> = {}) =>
     pendingOrder({
       status: "approved",
@@ -1374,9 +1351,7 @@ describe("the KSEB feasibility date", () => {
       const { feasibility_date: _f, ...withoutDate } = BODY;
       void _f;
       for (const body of [withoutDate, { ...BODY, feasibility_date: "" }]) {
-        await expect(createWorkOrder(form(body))).rejects.toThrow(
-          `REDIRECT:/work-orders/new?error=${encodeURIComponent(FEASIBILITY_REQUIRED_ERROR)}`,
-        );
+        await expect(createWorkOrder(form(body))).resolves.toEqual(refuse(FEASIBILITY_REQUIRED_ERROR));
       }
       expect(workOrders.create).not.toHaveBeenCalled();
     });
@@ -1385,14 +1360,10 @@ describe("the KSEB feasibility date", () => {
       vi.mocked(requireWorkOrderRole).mockResolvedValue(COORD);
       await expect(
         createWorkOrder(form({ ...BODY, feasibility_date: "2999-01-01" })),
-      ).rejects.toThrow(
-        `REDIRECT:/work-orders/new?error=${encodeURIComponent("Feasibility date cannot be in the future.")}`,
-      );
+      ).resolves.toEqual(refuse("Feasibility date cannot be in the future."));
       await expect(
         createWorkOrder(form({ ...BODY, feasibility_date: "28/01/2025" })),
-      ).rejects.toThrow(
-        `REDIRECT:/work-orders/new?error=${encodeURIComponent("Feasibility date must be a valid date.")}`,
-      );
+      ).resolves.toEqual(refuse("Feasibility date must be a valid date."));
       expect(workOrders.create).not.toHaveBeenCalled();
     });
 
@@ -1485,7 +1456,7 @@ describe("the KSEB feasibility date", () => {
         workOrders.byId.mockResolvedValue(pendingOrder());
         await expect(
           updateWorkOrder(form({ ...BODY, id: "wo-1", site_survey_on: value })),
-        ).rejects.toThrow(/^REDIRECT:\/work-orders\/wo-1\/edit\?error=/);
+        ).resolves.toEqual({ ok: false, error: expect.any(String) });
         expect(workOrders.update).not.toHaveBeenCalled();
       });
 
@@ -1498,9 +1469,7 @@ describe("the KSEB feasibility date", () => {
           );
           await expect(
             updateWorkOrder(form({ ...DETAILS_ONLY, id: "wo-1", site_survey_on: "2025-02-03" })),
-          ).rejects.toThrow(
-            `REDIRECT:/work-orders/wo-1/edit?error=${encodeURIComponent(SITE_SURVEY_LOCKED_ERROR)}`,
-          );
+          ).resolves.toEqual(refuse(SITE_SURVEY_LOCKED_ERROR));
           expect(workOrders.update).not.toHaveBeenCalled();
 
           vi.mocked(requireWorkOrderRole).mockResolvedValue(ADMIN);
@@ -1544,9 +1513,7 @@ describe("the KSEB feasibility date", () => {
         for (const date of ["2025-02-03", ""]) {
           await expect(
             updateWorkOrder(form({ ...DETAILS_ONLY, id: "wo-1", feasibility_date: date })),
-          ).rejects.toThrow(
-            `REDIRECT:/work-orders/wo-1/edit?error=${encodeURIComponent(FEASIBILITY_LOCKED_ERROR)}`,
-          );
+          ).resolves.toEqual(refuse(FEASIBILITY_LOCKED_ERROR));
         }
         expect(workOrders.update).not.toHaveBeenCalled();
       },
@@ -1601,7 +1568,6 @@ describe("the KSEB feasibility date", () => {
         }),
       );
       const error = await updateWorkOrder(form({ ...BODY, id: "wo-1" })).catch((e) => e);
-      expect(String(error.message)).toMatch(/^REDIRECT:\/work-orders\/wo-1\/edit\?error=/);
       expect(errorOf(error)).toMatch(/^Record the date it was cancelled first/);
       expect(workOrders.update).not.toHaveBeenCalled();
     });
@@ -1679,6 +1645,61 @@ describe("the KSEB feasibility date", () => {
       const flash = flashOf(await approveWorkOrder(form({ id: "wo-1" })).catch((e) => e));
       expect(flash).toBe("Work order approved — project created.");
     });
+  });
+});
+
+describe("setLoanHandler — from the work order's page", () => {
+  const loan = (over: Partial<WorkOrder> = {}) => pendingOrder({ financing_type: "loan", ...over });
+  beforeEach(() => {
+    vi.mocked(requireAdmin).mockResolvedValue(ADMIN);
+    workOrders.setLoanHandler.mockResolvedValue({ error: null });
+  });
+
+  it("names the person, tidied, and writes nothing else", async () => {
+    workOrders.byId.mockResolvedValue(loan({ status: "approved" }));
+    await expect(
+      setLoanHandler(null, form({ id: "wo-1", loan_handled_by: "  Anu   Thomas " })),
+    ).resolves.toEqual({ ok: true, data: { message: "Loan handled by Anu Thomas." } });
+    expect(workOrders.setLoanHandler).toHaveBeenCalledExactlyOnceWith("wo-1", "Anu Thomas");
+    expect(workOrders.update).not.toHaveBeenCalled();
+    expect(revalidatePath).toHaveBeenCalledWith("/work-orders/wo-1");
+  });
+
+  it("a blank name clears it", async () => {
+    workOrders.byId.mockResolvedValue(loan({ loan_handled_by: "Anu" }));
+    await expect(setLoanHandler(null, form({ id: "wo-1", loan_handled_by: " " }))).resolves.toEqual({
+      ok: true,
+      data: { message: "Loan handler cleared." },
+    });
+    expect(workOrders.setLoanHandler).toHaveBeenCalledWith("wo-1", null);
+  });
+
+  it("is the office's: a refused guard writes nothing", async () => {
+    vi.mocked(requireAdmin).mockRejectedValue(new Error("REDIRECT:/work-orders"));
+    await expect(setLoanHandler(null, form({ id: "wo-1", loan_handled_by: "Anu" }))).rejects.toThrow("REDIRECT");
+    expect(workOrders.setLoanHandler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a self-financed sale", pendingOrder({ financing_type: "self" }), "Anu", /bank loan/],
+    ["a sale that is gone", null, "Anu", /not found/],
+    ["a name too long", loan(), "x".repeat(101), /100 characters or fewer/],
+  ])("refuses %s", async (_what, order, name, message) => {
+    workOrders.byId.mockResolvedValue(order);
+    await expect(setLoanHandler(null, form({ id: "wo-1", loan_handled_by: name }))).resolves.toEqual({
+      ok: false,
+      error: expect.stringMatching(message),
+    });
+    expect(workOrders.setLoanHandler).not.toHaveBeenCalled();
+  });
+
+  it("passes on what the database says", async () => {
+    workOrders.byId.mockResolvedValue(loan());
+    workOrders.setLoanHandler.mockResolvedValue({ error: "Not saved." });
+    await expect(setLoanHandler(null, form({ id: "wo-1", loan_handled_by: "Anu" }))).resolves.toEqual(
+      refuse("Not saved."),
+    );
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 });
 
