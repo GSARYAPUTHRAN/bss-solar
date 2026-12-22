@@ -1593,6 +1593,7 @@ export type Database = {
         Args: { p_exclude?: string[]; p_reason?: string; p_table: string };
         Returns: undefined;
       };
+      audit_caller_ip: { Args: { p_headers: Json }; Returns: string };
       audit_conflict_entries: {
         Args: {
           p_from: string;
@@ -1661,6 +1662,10 @@ export type Database = {
           isOneToOne: false;
           isSetofReturn: true;
         };
+      };
+      audit_request_address: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
       };
       audit_row_hash: {
         Args: {
@@ -1775,6 +1780,7 @@ export type Database = {
       };
       delete_work_orders: { Args: { p_ids: string[] }; Returns: string[] };
       digits_only: { Args: { p_value: string }; Returns: string };
+      end_user_sessions: { Args: { p_user: string }; Returns: number };
       engineer_tickets: {
         Args: Record<PropertyKey, never>;
         Returns: {
