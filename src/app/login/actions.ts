@@ -8,11 +8,21 @@ import { homeForRole } from "@/config/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { clearRateLimit, rateLimit } from "@/lib/rate-limit";
 import { LOGIN_RATE_LIMIT } from "@/lib/constants";
-import { NO_PROFILE, tooManyAttempts } from "@/lib/domain/login-error";
+import {
+  NO_PROFILE,
+  SIGN_IN_FAILED,
+  loginErrorMessage,
+  tooManyAttempts,
+} from "@/lib/domain/login-error";
+import { refuse, type FormRefusal } from "@/lib/result";
 import type { UserRole } from "@/lib/types";
 import { currentClient, logAuditEvent } from "@/server/audit-events";
 
-export async function login(formData: FormData) {
+/**
+ * Sign in. A failure is answered, not redirected to, so the page keeps the email
+ * and password that were typed (`ResultForm`).
+ */
+export async function login(formData: FormData): Promise<FormRefusal> {
   const supabase = await createClient();
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
@@ -35,14 +45,12 @@ export async function login(formData: FormData) {
   );
   if (!rl.allowed) {
     const mins = Math.ceil(rl.retryAfterSeconds / 60);
-    redirect(
-      `/login?error=${encodeURIComponent(tooManyAttempts(mins))}`,
-    );
+    return refuse(tooManyAttempts(mins));
   }
 
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   // A failure stays counted: the attempt was reserved above.
-  if (error) redirect(`/login?error=${encodeURIComponent(error.message)}`);
+  if (error) return refuse(loginErrorMessage(error.message) ?? SIGN_IN_FAILED);
   clearRateLimit(key);
 
   // The Auth server has just vouched for this user: no second round trip to
@@ -62,7 +70,7 @@ export async function login(formData: FormData) {
       // so here, signed out, rather than leave them on a sign-in page that
       // seems to ignore them. (A failed read just falls through to a home.)
       await supabase.auth.signOut({ scope: "local" });
-      redirect(`/login?error=${encodeURIComponent(NO_PROFILE)}`);
+      return refuse(NO_PROFILE);
     }
   }
 

@@ -46,6 +46,15 @@ export function ConfirmSubmit({
 }) {
   const [open, setOpen] = useState(false);
 
+  // A refusal comes back as a message on this same page: close, so it is seen.
+  async function run(formData: FormData) {
+    try {
+      await action(formData);
+    } finally {
+      setOpen(false);
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -69,7 +78,7 @@ export function ConfirmSubmit({
               Cancel
             </Button>
           </DialogClose>
-          <form action={action}>
+          <form action={run} className="grid sm:block">
             {Object.entries(fields).map(([name, value]) => (
               <input key={name} type="hidden" name={name} value={value} />
             ))}

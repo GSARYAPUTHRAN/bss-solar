@@ -480,7 +480,7 @@ describe("ProjectsBoard — long lanes", () => {
     expect(more).toHaveTextContent("Show all 30");
     // A phone-sized tap target (44 px), and never under 40 px on a wider screen.
     expect(more.className).toMatch(/\bh-11\b/);
-    expect(more.className).toMatch(/\bsm:h-10\b/);
+    expect(more.className).toMatch(/\bmd:h-10\b/);
 
     await userEvent.setup().click(more);
     expect(cardsIn("KSEB Portal Registration / PM Surya Ghar")).toHaveLength(30);

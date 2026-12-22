@@ -47,7 +47,7 @@ describe("the work orders page", () => {
     await renderPage(profile);
     const link = screen.getByRole("link", { name: /find duplicates/i });
     expect(link).toHaveAttribute("href", "/work-orders/duplicates");
-    expect(link).toHaveClass("h-10");
+    expect(link).toHaveClass("h-11");
     expect(screen.getByRole("link", { name: /new work order/i })).toBeInTheDocument();
   });
 

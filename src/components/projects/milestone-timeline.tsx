@@ -18,6 +18,9 @@ const STATUS_ICON: Record<MilestoneStatus, React.ReactNode> = {
   pending: <Circle className="h-5 w-5 text-muted-foreground" aria-hidden />,
 };
 
+/** Where the page's "update the meter step" link lands. */
+export const METER_STEP_ID = "meter-step";
+
 /**
  * A project's milestones as a vertical timeline: the eight steps of a solar
  * plant, or the single Handover step of a custom plan. Each says when it was
@@ -75,7 +78,11 @@ export function MilestoneTimeline({
         const stamp = milestoneStamp(m);
         const mode = canEdit ? "office" : meterEditable && m.stage === COORDINATOR_STAGE ? "meter" : null;
         return (
-          <li key={m.id} className="relative pl-8">
+          <li
+            key={m.id}
+            id={m.stage === COORDINATOR_STAGE ? METER_STEP_ID : undefined}
+            className="relative scroll-mt-20 pl-8"
+          >
             {i < milestones.length - 1 && (
               <span
                 aria-hidden

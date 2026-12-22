@@ -219,10 +219,10 @@ function AgreedAmountForm({
             step="0.01"
             placeholder="e.g. 2500"
             defaultValue={coordinator.incentive?.amount ?? ""}
-            className="h-10"
+            className="h-11 md:h-10"
           />
         </FormField>
-        <Button type="submit" className="h-10 w-full sm:w-auto" disabled={pending}>
+        <Button type="submit" className="h-11 md:h-10 w-full sm:w-auto" disabled={pending}>
           {pending ? (
             <>
               <Loader2 className="animate-spin" data-icon="inline-start" />

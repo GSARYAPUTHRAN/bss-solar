@@ -535,6 +535,8 @@ describe("ticket_site_options", () => {
     "kseb_section",
     "open_ticket_no",
     "open_tickets",
+    "pending_ticket_id",
+    "pending_ticket_no",
     "plant_capacity",
   ];
 
@@ -750,6 +752,7 @@ describe("ticket_site_history()", () => {
     expect(rows.map((r) => r.id)).toEqual([second, first]);
     expect(Object.keys(rows[0]).sort()).toEqual([
       "action_taken",
+      "approval",
       "closed_at",
       "created_at",
       "defects_found",

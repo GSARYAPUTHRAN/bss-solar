@@ -10,6 +10,7 @@ import {
   Wallet,
   Wrench,
   IndianRupee,
+  ShieldCheck,
   ArrowRight,
   CalendarClock,
   CalendarX,
@@ -29,6 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { WorkOrdersTable } from "@/components/work-orders-table";
 import { ProjectsTable } from "@/components/projects-table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SHOW_ALL_REQUESTS } from "@/components/tickets/waiting-requests";
 import { formatCurrency } from "@/lib/format";
 import { DASHBOARD_RECENT } from "@/lib/constants";
 import type { DashboardMetrics } from "@/server/data";
@@ -126,18 +128,23 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
           icon={KanbanSquare}
           accent={ACCENT.indigo}
           hint="Excludes cancelled and refunded"
+          href="/projects?view=list&status=active"
         />
         <StatCard
           label="Commissioned"
           value={metrics.commissioned}
           icon={CheckCircle2}
           accent={ACCENT.emerald}
+          href="/projects?view=list&status=completed"
         />
         <StatCard
           label="Open Tickets"
           value={metrics.openTickets}
           icon={Wrench}
           accent={ACCENT.blue}
+          // The list filters by one status; this counts all three still to do.
+          hint="Open, scheduled and in progress"
+          href="/tickets"
         />
         <StatCard
           label="Approved Pipeline"
@@ -145,6 +152,7 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
           icon={IndianRupee}
           accent={ACCENT.emerald}
           hint="Excludes cancelled and refunded projects"
+          href="/work-orders?status=approved"
         />
         {/* Out of every count above; the list holds them for the record. */}
         <StatCard
@@ -158,6 +166,16 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
       </KpiGroup>
 
       <KpiGroup title="Needs attention">
+        {/* A coordinator's request: no engineer is sent until it is approved. */}
+        <StatCard
+          label="Service requests to approve"
+          value={metrics.ticketRequestsPending}
+          icon={ShieldCheck}
+          accent={ACCENT.amber}
+          hint="Raised by coordinators"
+          // Not the list's status filter: that view leaves out Approve and Reject.
+          href={`/tickets?${SHOW_ALL_REQUESTS}=all`}
+        />
         {/* Commissioned and handed over, but the money is not fully in. */}
         <StatCard
           label="Commissioned · Unpaid"
@@ -173,7 +191,7 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
           icon={Wallet}
           accent={ACCENT.red}
           hint="Balance due on commissioned plants"
-          href="/projects?view=list&status=payment_pending"
+          href="/collections"
         />
         {/* KSEB never renews a feasibility: commission before the deadline. */}
         <StatCard
@@ -309,7 +327,7 @@ function KpiSkeleton() {
   return (
     <div role="status" aria-busy="true" className="space-y-6">
       <span className="sr-only">Loading the figures…</span>
-      {[7, 6].map((count, group) => (
+      {[7, 7].map((count, group) => (
         <div key={group} aria-hidden className="space-y-3">
           <Skeleton className="h-3 w-32" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -364,7 +382,7 @@ function ViewAllLink({ href, label }: { href: string; label: string }) {
     <div className="flex justify-end">
       <Link
         href={href}
-        className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+        className="inline-flex min-h-11 items-center gap-1 text-sm md:min-h-0 font-medium text-primary hover:underline"
       >
         {label}
         <ArrowRight className="h-3.5 w-3.5" />

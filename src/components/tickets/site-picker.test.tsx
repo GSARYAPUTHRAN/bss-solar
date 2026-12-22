@@ -131,6 +131,18 @@ describe("SitePicker", () => {
     expect(screen.getByText(/Service-only plant · Cons\. no\. 11456 7890-1234/)).toBeInTheDocument();
   });
 
+  it("warns that a request for the client is still waiting for approval, with a link to it", () => {
+    renderPicker({
+      defaultValue: site({ pending_ticket_id: "t7", pending_ticket_no: "BSS-2612-1007" }),
+    });
+    const warning = screen.getByRole("status");
+    expect(warning).toHaveTextContent("Anand Kumar already has a request waiting for approval");
+    expect(within(warning).getByRole("link", { name: "View BSS-2612-1007" })).toHaveAttribute(
+      "href",
+      "/tickets/t7",
+    );
+  });
+
   it("says when the list was cut short, and how to find one not on it", async () => {
     const user = userEvent.setup();
     renderPicker({ truncated: true });

@@ -39,10 +39,15 @@ import {
   parseSaleIds,
 } from "@/lib/domain/duplicate-sales";
 import { canEditContractTerms } from "@/lib/domain/payment";
-import { canSetLoanHandler } from "@/lib/domain/loan-handler";
+import {
+  LOAN_HANDLER_OFFICE_ONLY_ERROR,
+  canSetLoanHandler,
+  parseLoanHandler,
+} from "@/lib/domain/loan-handler";
 import { feasibilityDateRefusal } from "@/lib/domain/project-settings";
 import { systemTypeLocked } from "@/lib/domain/work-order-system-type";
 import { isOfficeRole } from "@/lib/domain/role";
+import { fail, ok, refuse, type ActionResult, type FormRefusal } from "@/lib/result";
 import {
   approvalBlockedMessage,
   approvalMessage,
@@ -91,8 +96,11 @@ function coordinatorFailure({ error, code }: { error: string; code?: string }): 
  * rare; when it does, the work order exists and the person is told exactly what
  * to redo. Notifications are built from the team the database reports, never the
  * planned one — nobody is told they were added to a sale they are not on.
+ *
+ * A refusal is answered, not redirected to, so the form keeps what was typed
+ * (`ResultForm`); so is `updateWorkOrder`'s.
  */
-export async function createWorkOrder(formData: FormData) {
+export async function createWorkOrder(formData: FormData): Promise<FormRefusal> {
   const profile = await requireWorkOrderRole();
 
   // A solar sale comes with its KSEB feasibility date (the 30 days start
@@ -103,7 +111,7 @@ export async function createWorkOrder(formData: FormData) {
     requireSystemType: true,
     canSetLoanHandler: canSetLoanHandler(profile.role),
   });
-  if (!parsed.ok) redirect(withError("/work-orders/new", parsed.error));
+  if (!parsed.ok) return refuse(parsed.error);
 
   const directory = await profilesRepository.coordinatorDirectory();
   const planned = planNewSaleTeam({
@@ -111,7 +119,7 @@ export async function createWorkOrder(formData: FormData) {
     requested: readCoordinatorIds(formData),
     directory,
   });
-  if (!planned.ok) redirect(withError("/work-orders/new", planned.error));
+  if (!planned.ok) return refuse(planned.error);
   const [first, ...partners] = planned.data;
 
   const names = new Map(directory.map((member) => [member.id, member.full_name]));
@@ -122,9 +130,7 @@ export async function createWorkOrder(formData: FormData) {
     ...parsed.data,
     coordinator_id: first,
   });
-  if (error || !id) {
-    redirect(withError("/work-orders/new", error ?? "Work order was not created."));
-  }
+  if (error || !id) return refuse(error ?? "Work order was not created.");
 
   let added: string[] = [];
   let partnersFailed: string | null = null;
@@ -229,13 +235,12 @@ export async function createWorkOrder(formData: FormData) {
  * immediately visible on the project — the project routes are revalidated so no
  * stale render survives the save.
  */
-export async function updateWorkOrder(formData: FormData) {
+export async function updateWorkOrder(formData: FormData): Promise<FormRefusal> {
   const profile = await requireWorkOrderRole();
   const id = text(formData.get("id"));
-  const editPath = `/work-orders/${id}/edit`;
 
   const contract = await loadContract(id, "Work order not found, or you cannot edit it.");
-  if (!contract.ok) redirect(withError(editPath, contract.error));
+  if (!contract.ok) return refuse(contract.error);
   const { workOrder, ledger } = contract;
 
   const parsed = parseWorkOrderForm(formData, todayISO(), {
@@ -258,7 +263,7 @@ export async function updateWorkOrder(formData: FormData) {
     canSetLoanHandler: canSetLoanHandler(profile.role),
     previousLoanHandler: workOrder.loan_handled_by ?? null,
   });
-  if (!parsed.ok) redirect(withError(editPath, parsed.error));
+  if (!parsed.ok) return refuse(parsed.error);
 
   const project = workOrder.project;
   if (project && parsed.data.feasibility_date !== workOrder.feasibility_date) {
@@ -272,14 +277,14 @@ export async function updateWorkOrder(formData: FormData) {
       },
       parsed.data.feasibility_date,
     );
-    if (refusal) redirect(withError(editPath, refusal));
+    if (refusal) return refuse(refusal);
   }
 
   const terms = checkContractTerms({ current: workOrder, terms: parsed.data, ledger });
-  if (!terms.ok) redirect(withError(editPath, terms.error));
+  if (!terms.ok) return refuse(terms.error);
 
   const { error } = await workOrdersRepository.update(id, parsed.data);
-  if (error) redirect(withError(editPath, error));
+  if (error) return refuse(error);
 
   // New terms can settle a commissioned plant (a lower total, a larger advance):
   // its invoices and certificates are then due.
@@ -300,6 +305,38 @@ export async function updateWorkOrder(formData: FormData) {
 
   revalidateWorkOrder(id, workOrder.project?.id);
   redirect(withFlash(`/work-orders/${id}`, "Work order updated."));
+}
+
+/** What the loan-handler dialog gets back: its toast, or what to fix. */
+export type LoanHandlerState = ActionResult<{ message: string }> | null;
+
+/**
+ * Name who in the office looks after a sale's loan, straight from the work
+ * order's page (the edit form still can). The office's to set, on a loan sale
+ * only — the database guards both; a blank name clears it.
+ */
+export async function setLoanHandler(
+  _prev: LoanHandlerState,
+  formData: FormData,
+): Promise<LoanHandlerState> {
+  const profile = await requireAdmin();
+  if (!canSetLoanHandler(profile.role)) return fail(LOAN_HANDLER_OFFICE_ONLY_ERROR);
+
+  const id = text(formData.get("id"));
+  const wo = await workOrdersRepository.byId(id);
+  if (!wo) return fail("Work order not found.");
+  if (wo.financing_type !== "loan") return fail("Only a sale on a bank loan has a loan handler.");
+
+  const name = parseLoanHandler(formData.get("loan_handled_by"));
+  if (!name.ok) return name;
+
+  const { error } = await workOrdersRepository.setLoanHandler(id, name.data);
+  if (error) return fail(error);
+
+  revalidateWorkOrder(id, wo.project?.id);
+  return ok({
+    message: name.data ? `Loan handled by ${name.data}.` : "Loan handler cleared.",
+  });
 }
 
 /**

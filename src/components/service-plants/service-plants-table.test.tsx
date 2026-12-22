@@ -82,7 +82,9 @@ describe("ServicePlantsTable", () => {
   it("opens a plant from its row", async () => {
     const user = userEvent.setup();
     render(<ServicePlantsTable plants={[plant()]} server={SERVER} />);
-    await user.click(screen.getByText("Babu Raj"));
+    const row = screen.getByRole("link", { name: "Babu Raj" });
+    expect(row).toHaveAttribute("href", "/projects/service-plants/sp1");
+    await user.click(row.closest("tr")!.lastElementChild!);
     expect(push).toHaveBeenCalledWith("/projects/service-plants/sp1");
   });
 

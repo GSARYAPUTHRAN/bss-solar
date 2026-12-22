@@ -11,11 +11,13 @@ vi.mock("next/navigation", () => ({
     throw new Error("NOT_FOUND");
   }),
   redirect: vi.fn(),
+  unstable_rethrow: vi.fn(),
 }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/auth", () => ({ requireWorkOrderRole: vi.fn() }));
 vi.mock("@/server/data", () => ({
   profilesRepository: { coordinatorDirectory: vi.fn() },
-  workOrdersRepository: { byId: vi.fn() },
+  workOrdersRepository: { byId: vi.fn(), loanHandlerNames: vi.fn() },
 }));
 vi.mock("@/server/data/payments.repository", () => ({
   paymentsRepository: { listForWorkOrder: vi.fn() },
@@ -26,6 +28,7 @@ vi.mock("../actions", () => ({
   deleteWorkOrder: vi.fn(),
   deleteWorkOrders: vi.fn(),
   setWorkOrderCoordinators: vi.fn(),
+  setLoanHandler: vi.fn(),
 }));
 vi.mock("@/app/(app)/payments/actions", () => ({
   recordPayment: vi.fn(),
@@ -41,6 +44,7 @@ import { formatCurrency, formatDate, todayISO } from "@/lib/format";
 import { addDays } from "@/lib/domain/dates";
 import type { Payment, Profile } from "@/lib/types";
 import type { WorkOrderDetail } from "@/server/data/work-orders.repository";
+import { rejectWorkOrder, setLoanHandler } from "../actions";
 import WorkOrderDetailPage from "./page";
 
 const ADMIN = { id: "admin-1", role: "admin", full_name: "BSS Admin" } as Profile;
@@ -146,6 +150,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(paymentsRepository.listForWorkOrder).mockResolvedValue(LEDGER);
   vi.mocked(profilesRepository.coordinatorDirectory).mockResolvedValue([]);
+  vi.mocked(workOrdersRepository.loanHandlerNames).mockResolvedValue(["Anu Thomas", "Biju"]);
 });
 
 describe("the work order's page — reads", () => {
@@ -424,6 +429,53 @@ describe("the work order's page — the site survey date and the approval gate",
     expect(approveButton()).toBeEnabled();
   });
 
+  it.each([
+    [{ site_survey_on: null }, "the site survey date is recorded", "Add the date", "site_survey_on"],
+    [{ feasibility_date: null }, "the KSEB feasibility date is recorded", "Add the date", "feasibility_date"],
+    [
+      { site_survey_on: null, feasibility_date: null },
+      "the site survey date and the KSEB feasibility date are recorded",
+      "Add the dates",
+      "site_survey_on",
+    ],
+  ])("tells the sale's coordinator what the approval waits for (%j)", async (missing, words, link, field) => {
+    await renderPage(RAHUL, pending(missing));
+    const note = screen.getByTestId("approve-blocked");
+    expect(note).toHaveTextContent(`The office can approve this once ${words}.`);
+    expect(within(note).getByRole("link", { name: link })).toHaveAttribute(
+      "href",
+      `/work-orders/wo-1/edit#${field}`,
+    );
+  });
+
+  it("says nothing to the coordinator once both are in, or once the order was rejected", async () => {
+    await renderPage(RAHUL, pending());
+    expect(screen.queryByTestId("approve-blocked")).toBeNull();
+    cleanup();
+    // The dates are the office's by then: there is nothing for them to add.
+    await renderPage(RAHUL, pending({ status: "rejected", site_survey_on: null }));
+    expect(screen.queryByTestId("approve-blocked")).toBeNull();
+  });
+
+  it("puts the decision before the details", async () => {
+    await renderPage(ADMIN, pending());
+    const details = screen.getByText("Order Information");
+    expect(
+      approveButton().compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("asks before rejecting", async () => {
+    const user = userEvent.setup();
+    await renderPage(ADMIN, pending());
+    await user.click(screen.getByRole("button", { name: "Reject" }));
+    const dialog = await screen.findByRole("dialog", { name: "Reject this work order?" });
+    expect(rejectWorkOrder).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Reject" }));
+    expect(rejectWorkOrder).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(rejectWorkOrder).mock.calls[0][0].get("id")).toBe("wo-1");
+  });
+
   it("a coordinator gets no Approve at all", async () => {
     await renderPage(RAHUL, pending({ site_survey_on: null }));
     expect(screen.queryByRole("button", { name: /approve & create project/i })).toBeNull();
@@ -494,5 +546,49 @@ describe("the work order's page — telling the client the work has started", ()
   it("no callout for any other key", async () => {
     await renderPage(ADMIN, UNDER_WAY, { wa: "commissioned" });
     expect(callout()).toBeNull();
+  });
+});
+
+describe("the work order's page — who handles the loan", () => {
+  const loan = (over: Record<string, unknown> = {}) =>
+    ({ ...WORK_ORDER, financing_type: "loan", loan_handled_by: null, ...over }) as unknown as WorkOrderDetail;
+
+  it("lets the office name the person here, with the names in use suggested", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLoanHandler).mockResolvedValue({ ok: true, data: { message: "Loan handled by Biju." } });
+    await renderPage(ADMIN, loan());
+    await user.click(screen.getByRole("button", { name: "Assign loan handler" }));
+    const dialog = await screen.findByRole("dialog", { name: "Loan handled by" });
+    expect([...dialog.querySelectorAll("datalist option")].map((o) => o.getAttribute("value"))).toEqual([
+      "Anu Thomas",
+      "Biju",
+    ]);
+    await user.type(within(dialog).getByLabelText("Name"), "Biju");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const sent = vi.mocked(setLoanHandler).mock.calls[0][1];
+    expect([sent.get("id"), sent.get("loan_handled_by")]).toEqual(["wo-1", "Biju"]);
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps the name typed when the save is refused", async () => {
+    const user = userEvent.setup();
+    vi.mocked(setLoanHandler).mockResolvedValue({ ok: false, error: "No longer on a bank loan." });
+    await renderPage(ADMIN, loan({ loan_handled_by: "Biju" }));
+    await user.click(screen.getByRole("button", { name: "Change loan handler" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), " K");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("No longer on a bank loan.");
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("Biju K");
+  });
+
+  it("is only read by a coordinator, and is not there without a loan", async () => {
+    await renderPage(RAHUL, loan({ loan_handled_by: "Biju" }));
+    expect(valueOf("Loan handled by")).toHaveTextContent("Biju");
+    expect(screen.queryByRole("button", { name: /loan handler/i })).toBeNull();
+    expect(workOrdersRepository.loanHandlerNames).not.toHaveBeenCalled();
+    cleanup();
+    await renderPage(ADMIN);
+    expect(screen.queryByText("Loan handled by")).toBeNull();
   });
 });

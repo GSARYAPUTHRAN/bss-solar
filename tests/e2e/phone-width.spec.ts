@@ -36,6 +36,11 @@ test("the office's screens fit a phone, with 40 px targets for the new controls"
   await test.step("projects list: the Payment filter", async () => {
     await settled(page, "/projects?view=list");
     await expect(page.getByRole("table")).toBeVisible();
+    // The filters are folded away, so the first project is not pushed off the screen.
+    await expect(page.getByRole("combobox", { name: "Payment", exact: true })).toBeHidden();
+    const filters = page.getByRole("button", { name: "Filters", exact: true });
+    await expectTapTarget(filters);
+    await filters.click();
     await expectTapTarget(page.getByRole("combobox", { name: "Payment", exact: true }));
     for (const tab of ["Board", "List"]) {
       await expect(page.getByRole("tab", { name: tab })).toBeVisible();
@@ -46,6 +51,7 @@ test("the office's screens fit a phone, with 40 px targets for the new controls"
   await test.step("projects list: No matches and its way out", async () => {
     await settled(page, "/projects?view=list&q=zz-nobody-matches-this&payment=settled");
     await expect(page.getByText("No matches")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Filters, 1 on" })).toBeVisible();
     await expectTapTarget(page.getByRole("button", { name: "Clear filters" }));
     await expectNoSidewaysScroll(page);
   });
@@ -101,5 +107,6 @@ test("a coordinator's projects and new ticket fit a phone", async ({ page }) => 
     });
   }
   await settled(page, "/projects?view=list");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expectTapTarget(page.getByRole("combobox", { name: "Payment", exact: true }));
 });

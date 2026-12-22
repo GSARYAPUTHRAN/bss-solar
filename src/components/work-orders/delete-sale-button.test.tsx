@@ -107,6 +107,6 @@ describe("DeleteSaleButton", () => {
 
   it("is big enough to tap", () => {
     render(<DeleteSaleButton sale={SALE} />);
-    expect(screen.getByRole("button", { name: "Delete" })).toHaveClass("h-10");
+    expect(screen.getByRole("button", { name: "Delete" })).toHaveClass("h-11");
   });
 });

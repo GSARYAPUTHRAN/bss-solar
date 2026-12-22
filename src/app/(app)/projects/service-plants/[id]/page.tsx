@@ -56,12 +56,12 @@ export default async function ServicePlantPage({
         description={`Service-only plant${plant.plant_capacity ? ` · ${plant.plant_capacity}` : ""} — installed by ${installerLabel(plant.installer)}.`}
         backHref={SERVICE_PLANTS_PATH}
       >
-        <Button variant="outline" className="h-10 md:h-8" asChild>
+        <Button variant="outline" asChild>
           <Link href={`${servicePlantPath(plant.id)}/edit`}>
             <Pencil className="mr-2 h-4 w-4" /> Edit plant
           </Link>
         </Button>
-        <Button className="h-10 md:h-8" asChild>
+        <Button asChild>
           <Link href={newTicketHref({ kind: "service_plant", id: plant.id })}>
             <Plus className="mr-2 h-4 w-4" /> Raise a ticket
           </Link>
@@ -132,7 +132,7 @@ export default async function ServicePlantPage({
               fields={{ id: plant.id }}
               triggerLabel="Delete plant"
               triggerVariant="ghost"
-              triggerClassName="h-10 text-destructive hover:text-destructive md:h-8"
+              triggerClassName="h-11 text-destructive hover:text-destructive md:h-8"
               title="Delete this plant?"
               description="For a plant recorded by mistake. It is removed from the list and the deletion is logged. This cannot be undone."
               confirmLabel="Delete plant"

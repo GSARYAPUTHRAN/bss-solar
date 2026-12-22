@@ -153,7 +153,6 @@ function DuplicateWarning({
               type="button"
               variant="outline"
               onClick={onClose}
-              className="h-10 md:h-8"
             >
               {skip ? "Cancel" : "Close"}
             </Button>
@@ -169,7 +168,7 @@ function DuplicateWarning({
             )}
           </>
         ) : (
-          <Button ref={safeRef} type="button" onClick={onClose} className="h-10 md:h-8">
+          <Button ref={safeRef} type="button" onClick={onClose}>
             OK
           </Button>
         )}

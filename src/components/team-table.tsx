@@ -114,7 +114,7 @@ export function TeamTable({
             triggerLabel={<Trash2 className="h-4 w-4" />}
             triggerAriaLabel={`Delete ${p.full_name}`}
             triggerVariant="ghost"
-            triggerClassName="size-10 p-0 text-destructive hover:text-destructive md:size-8"
+            triggerClassName="size-11 p-0 text-destructive hover:text-destructive md:size-8"
             title={`Delete ${p.full_name}?`}
             description="This permanently removes the staff account and its sign-in. A member who still owns or shares work orders or projects, or still holds open service tickets, cannot be deleted — take them off those sales (Change coordinators on each work order) or reassign the tickets first. This cannot be undone."
             confirmLabel="Delete member"

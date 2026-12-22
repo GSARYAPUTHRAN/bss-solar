@@ -4,9 +4,10 @@ import { expectFlash } from "./support/flash";
 
 /**
  * Coordinators in the Service section (2026-12-17): they follow every ticket
- * of their own clients (no charges), raise one for a client — open and
- * unassigned, for the service desk to assign — and the desk (the office and
- * the supervisor) is told; the coordinator is told of the desk's moves.
+ * of their own clients (no charges), and ask for a visit to one — a request
+ * the service desk (the office and the supervisor) is told of, approves
+ * (2026-12-26) and then assigns; the coordinator is told of the desk's moves.
+ * The rest of approving and rejecting is ticket-approval.spec.ts.
  *
  * Seed (supabase/seed.sql): Rahul's clients hold BSS-2606-1001 (Anand Kumar) and
  * BSS-2606-1003 (Mary Jose); BSS-2606-1002 is Arun's client's and BSS-2606-1004
@@ -63,47 +64,53 @@ test("a coordinator sees only their clients' tickets, raises one, and the servic
   });
 
   let ticketNo = "";
-  await test.step("they raise one from the client's project: open, and nobody on it yet", async () => {
+  await test.step("they raise one from the client's project: it waits for approval, and nobody is on it", async () => {
     await rahul.goto(`/projects/${ANAND_PROJECT_ID}`);
     await rahul.getByRole("link", { name: /^raise a ticket$/i }).click();
     await expect(rahul).toHaveURL(new RegExp(`/tickets/new\\?project_id=${ANAND_PROJECT_ID}`));
     await expect(rahul.getByRole("heading", { name: /raise a service ticket/i })).toBeVisible();
     // A request carries the client, the kind of visit and what is wrong — no engineer or date.
     await expect(rahul.getByLabel(/service engineer/i)).toHaveCount(0);
-    await expect(rahul.getByLabel(/scheduled date/i)).toHaveCount(0);
+    await expect(rahul.getByLabel(/visit date/i)).toHaveCount(0);
     await rahul
-      .getByLabel(/what does the client need/i)
+      .getByLabel(/what is the complaint/i)
       .fill(`E2E inverter shows a grid fault ${Date.now()}`);
-    await rahul.getByRole("button", { name: /^raise ticket$/i }).click();
-    await expectFlash(rahul, "Ticket raised. The service desk will assign an engineer.");
+    await rahul.getByRole("button", { name: /^send request$/i }).click();
+    await expectFlash(rahul, /Request sent\. A supervisor will approve it/);
 
     const heading = await rahul.getByRole("heading", { name: TICKET_NO }).first().textContent();
     ticketNo = heading?.match(TICKET_NO)?.[0] ?? "";
     if (!ticketNo) throw new Error(`No ticket number in the heading "${heading}"`);
     await expect(field(rahul, "Client")).toHaveText("Anand Kumar");
-    await expect(field(rahul, "Engineer")).toHaveText("Unassigned");
+    await expect(field(rahul, "Engineer")).toHaveText("No engineer yet");
     await expect(
-      rahul.locator('[data-slot="badge"]').filter({ hasText: /^Open$/ }).first(),
+      rahul.locator('[data-slot="badge"]').filter({ hasText: /^Awaiting approval$/ }).first(),
     ).toBeVisible();
     await expect(field(rahul, "Raised")).toContainText(ACCOUNTS.rahul.fullName);
     // Read-only: the desk runs it.
-    await expect(rahul.getByRole("link", { name: /^edit$/i })).toHaveCount(0);
+    await expect(rahul.getByRole("link", { name: /^edit service sheet$/i })).toHaveCount(0);
     await expect(rahul.getByRole("button", { name: /delete ticket/i })).toHaveCount(0);
     await expect(rahul.getByRole("button", { name: /start work|mark completed/i })).toHaveCount(0);
 
     // It is in their list.
     await rahul.goto(`/tickets?q=${ticketNo}`);
     await expect(ticketRow(rahul, ticketNo)).toContainText("Anand Kumar");
-    await expect(ticketRow(rahul, ticketNo)).toContainText("Unassigned");
+    await expect(ticketRow(rahul, ticketNo)).toContainText("Awaiting approval");
   });
 
-  await test.step("the supervisor's bell has it, and they assign an engineer", async () => {
+  await test.step("the supervisor's bell has it; they approve it, then assign an engineer", async () => {
     const supervisor = await signedInPage(browser, ACCOUNTS.supervisor);
-    const alert = await openBellAlert(supervisor, new RegExp(`new service ticket ${ticketNo}`, "i"));
+    const alert = await openBellAlert(supervisor, new RegExp(`service request ${ticketNo} needs approval`, "i"));
     await alert.click();
     await expect(supervisor.getByRole("heading", { name: new RegExp(ticketNo) })).toBeVisible();
 
-    await supervisor.getByRole("link", { name: /^edit$/i }).click();
+    // Nothing to edit until it is approved.
+    await expect(supervisor.getByRole("link", { name: /^edit service sheet$/i })).toHaveCount(0);
+    await supervisor.getByRole("button", { name: `Approve: ${ticketNo}` }).click();
+    await supervisor.getByRole("dialog").getByRole("button", { name: "Approve", exact: true }).click();
+    await expectFlash(supervisor, new RegExp(`${ticketNo} approved`));
+
+    await supervisor.getByRole("link", { name: /^edit service sheet$/i }).click();
     await supervisor.getByLabel(/service engineer/i).click();
     await supervisor.getByRole("option", { name: /anil kumar/i }).click();
     await supervisor.getByRole("button", { name: /save service sheet/i }).click();
@@ -114,7 +121,7 @@ test("a coordinator sees only their clients' tickets, raises one, and the servic
 
   await test.step("the office's bell has it too", async () => {
     const office = await signedInPage(browser, ACCOUNTS.admin);
-    await openBellAlert(office, new RegExp(`new service ticket ${ticketNo}`, "i"));
+    await openBellAlert(office, new RegExp(`service request ${ticketNo} needs approval`, "i"));
     await office.context().close();
   });
 

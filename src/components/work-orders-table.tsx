@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ClipboardList, Plus } from "lucide-react";
-import { DataTable, ServerDataTable } from "@/components/data-table";
+import { DataTable, RowLink, ServerDataTable } from "@/components/data-table";
 import type { ColumnDef, FilterDef, SearchDef } from "@/components/data-table";
 import { CoordinatorNames } from "@/components/coordinator-names";
 import { EmptyState } from "@/components/layout";
@@ -84,7 +84,7 @@ export function WorkOrdersTable({
         const team = teamNote(w, { id: viewerId ?? "", office: isAdmin });
         return (
           <>
-            <span className="font-medium hover:underline">{w.client_name}</span>
+            <RowLink href={`/work-orders/${w.id}`}>{w.client_name}</RowLink>
             <div className="text-xs text-muted-foreground">
               <span className="md:hidden">{w.plant_capacity} · </span>
               {w.consumer_number ?? w.client_phone ?? "—"}
@@ -279,7 +279,7 @@ export function WorkOrdersTable({
     <EmptyState
       icon={ClipboardList}
       title="No work orders yet"
-      description="Log business captured in the field to start the KSEB/ANERT pipeline."
+      description="Log a sale made in the field to start its KSEB / ANERT work."
       action={
         <Button asChild>
           <Link href="/work-orders/new">
@@ -304,6 +304,7 @@ export function WorkOrdersTable({
         emptyMessage="No work orders found."
         emptyState={emptyState}
         defaultSort={{ key: "order_date", asc: false }}
+        foldFilters
         getRowHref={(w) => `/work-orders/${w.id}`}
       />
     );
@@ -320,6 +321,7 @@ export function WorkOrdersTable({
       noun={noun}
       emptyMessage="No work orders found."
       emptyState={emptyState}
+      foldFilters
       getRowHref={(w) => `/work-orders/${w.id}`}
     />
   );

@@ -95,10 +95,10 @@ test.describe("services report — office", () => {
 
     // The office raises a visit for Vineeth, due today.
     await page.goto(`/tickets/new?project_id=${RAJESH_PROJECT_ID}`);
-    await page.getByLabel(/scheduled date/i).fill(today);
+    await page.getByLabel(/visit date/i).fill(today);
     await page.getByLabel(/service engineer/i).click();
     await page.getByRole("option", { name: /vineeth nair/i }).click();
-    await page.getByLabel(/nature of complaint/i).fill(`E2E services report ${Date.now()}`);
+    await page.getByLabel(/^complaint/i).fill(`E2E services report ${Date.now()}`);
     await page.getByRole("button", { name: /create ticket/i }).click();
     await expectFlash(page, "Ticket created and assigned.");
     const ticketId = new URL(page.url()).pathname.split("/").at(-1) ?? "";

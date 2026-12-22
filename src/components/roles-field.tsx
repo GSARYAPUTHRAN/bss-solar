@@ -36,7 +36,7 @@ function RoleOption({
   return (
     <div
       className={cn(
-        "flex min-h-10 items-start gap-3 rounded-lg border p-3 transition-colors",
+        "flex min-h-11 items-start gap-3 rounded-lg border p-3 transition-colors",
         checked && "border-primary/50 bg-primary/5",
       )}
     >
@@ -85,10 +85,18 @@ export function RolesField({
     <fieldset className="space-y-2" aria-describedby={`${id}-help`}>
       <legend className="text-sm font-medium">{legend}</legend>
       <p id={`${id}-help`} className="text-xs text-muted-foreground">
-        Tick every role they work in. Coordinator, Service Engineer and Supervisor can be
-        held together — the member then switches between them from the header. Admin is held
-        on its own. Super Admin is not assignable here — it is set on the database.
+        Tick every role they work in. Admin is held on its own.
       </p>
+      <details className="text-xs text-muted-foreground">
+        <summary className="inline-flex min-h-11 cursor-pointer items-center font-medium underline underline-offset-4 md:min-h-0">
+          How roles work
+        </summary>
+        <p className="pb-1">
+          Coordinator, Service Engineer and Supervisor can be held together — the member
+          then switches between them from the header. Super Admin is not assignable here — it
+          is set on the database.
+        </p>
+      </details>
       <div className="grid gap-2 sm:grid-cols-2">
         {FIELD_ROLES.map((role) => (
           <RoleOption

@@ -28,7 +28,6 @@ export function NoMatches({
     <Button
       type="button"
       variant={answer ? "outline" : "default"}
-      className="h-10 md:h-8"
       onClick={onClear}
     >
       {filtered ? "Clear filters" : "Clear search"}

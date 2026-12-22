@@ -7,7 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { logAuditEvent } from "@/server/audit-events";
 import { profilesRepository } from "@/server/data";
 import { str, text } from "@/server/form";
-import { fail, ok, type ActionResult } from "@/lib/result";
+import { fail, ok, refuse, type ActionResult, type FormRefusal } from "@/lib/result";
 import { withFlash } from "@/lib/flash";
 import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
 import { heldRolesLabel, holdsRole } from "@/lib/domain/role";
@@ -43,8 +43,9 @@ import type { UserRole } from "@/lib/types";
  * come from the form's checkbox group: field roles in any combination, or
  * Admin alone (`parseHeldRoles`). A new account starts as a coordinator
  * (`handle_new_user`); with other roles it works in the highest of them.
+ * A refusal is answered, not redirected to: the form keeps what was typed.
  */
-export async function createTeamMember(formData: FormData) {
+export async function createTeamMember(formData: FormData): Promise<FormRefusal> {
   const me = await requireAdmin();
   // The account is created with the service role: no RLS behind this check.
   await assertLiveSession(me.id);
@@ -59,21 +60,17 @@ export async function createTeamMember(formData: FormData) {
   const posted = formData.getAll("roles");
   const roles = parseHeldRoles(posted.length > 0 ? posted : formData.getAll("role"));
   if (!roles.ok) {
-    redirect(`/team/new?error=${encodeURIComponent(roles.error)}`);
+    return refuse(roles.error);
   }
   if (password.length < MIN_PASSWORD_LENGTH) {
-    redirect(
-      `/team/new?error=${encodeURIComponent(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`)}`,
-    );
+    return refuse(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
   }
 
   let admin;
   try {
     admin = createAdminClient();
   } catch (e) {
-    redirect(
-      `/team/new?error=${encodeURIComponent(e instanceof Error ? e.message : "Admin client unavailable")}`,
-    );
+    return refuse(e instanceof Error ? e.message : "Admin client unavailable");
   }
 
   const { data, error } = await admin.auth.admin.createUser({
@@ -88,9 +85,7 @@ export async function createTeamMember(formData: FormData) {
   });
 
   if (error || !data.user) {
-    redirect(
-      `/team/new?error=${encodeURIComponent(error?.message ?? "Could not create user")}`,
-    );
+    return refuse(error?.message ?? "Could not create user");
   }
 
   // The account itself is made by the sign-in service, outside the row
@@ -118,9 +113,7 @@ export async function createTeamMember(formData: FormData) {
       // Roll back the just-created auth user so it isn't orphaned and the
       // email can be reused on retry.
       await admin.auth.admin.deleteUser(data.user.id);
-      redirect(
-        `/team/new?error=${encodeURIComponent(`Could not add the member: ${profileError}`)}`,
-      );
+      return refuse(`Could not add the member: ${profileError}`);
     }
   }
 

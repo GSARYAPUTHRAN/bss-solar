@@ -352,7 +352,7 @@ describe("DeleteIncentiveDialog", () => {
 
   it("is an icon button named for the person, big enough to tap", () => {
     renderDialog();
-    expect(screen.getByRole("button", { name: triggerName })).toHaveClass("size-10");
+    expect(screen.getByRole("button", { name: triggerName })).toHaveClass("size-11");
   });
 
   it("says what goes, then deletes the person's incentive on this project", async () => {

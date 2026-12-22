@@ -179,10 +179,10 @@ test.describe.serial("a plant BSS did not install", () => {
 
       // A plant BSS did not install is an ad-hoc visit unless told otherwise.
       await expect(page.getByRole("combobox", { name: "Ticket type" })).toHaveText(/ad-hoc/i);
-      await page.getByLabel(/scheduled date/i).fill(istDaysFromNow(2));
+      await page.getByLabel(/visit date/i).fill(istDaysFromNow(2));
       await page.getByLabel(/service engineer/i).click();
       await page.getByRole("option", { name: /anil kumar/i }).click();
-      await page.getByLabel(/nature of complaint/i).fill(firstComplaint);
+      await page.getByLabel(/^complaint/i).fill(firstComplaint);
       await page.getByRole("button", { name: /create ticket/i }).click();
       await expectFlash(page, "Plant recorded, and the ticket created and assigned.");
     });
@@ -236,10 +236,10 @@ test.describe.serial("a plant BSS did not install", () => {
     await expect(page.getByRole("combobox", { name: /project \/ site/i })).toHaveText(
       new RegExp(`${client} — 4kW`),
     );
-    await page.getByLabel(/scheduled date/i).fill(istDaysFromNow(3));
+    await page.getByLabel(/visit date/i).fill(istDaysFromNow(3));
     await page.getByLabel(/service engineer/i).click();
     await page.getByRole("option", { name: /anil kumar/i }).click();
-    await page.getByLabel(/nature of complaint/i).fill(`E2E second visit ${token}`);
+    await page.getByLabel(/^complaint/i).fill(`E2E second visit ${token}`);
     await page.getByRole("button", { name: /create ticket/i }).click();
     await expectFlash(page, "Ticket created and assigned.");
     const ticketPath = new URL(page.url()).pathname;

@@ -60,14 +60,15 @@ export function AppHeader({
   }
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur sm:gap-3">
+    // Tight on a phone: four 44px controls and a role name share 360px.
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
       {/* Mobile menu */}
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger asChild>
           <Button
             variant="ghost"
             size="icon"
-            className="size-10 md:hidden"
+            className="md:hidden"
             aria-label="Open menu"
           >
             <Menu className="h-5 w-5" />
@@ -100,7 +101,7 @@ export function AppHeader({
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="flex items-center gap-2 px-2">
+          <Button variant="ghost" className="flex items-center gap-2 px-1.5 sm:px-2">
             <Avatar className="h-8 w-8">
               <AvatarFallback className="bg-primary/10 text-primary text-xs font-semibold">
                 {initials(profile.full_name)}

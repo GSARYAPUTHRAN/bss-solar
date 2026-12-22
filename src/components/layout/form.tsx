@@ -2,28 +2,13 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
 /**
- * Inline error banner for server-action form failures.
- */
-export function FormError({ message }: { message?: string }) {
-  if (!message) return null;
-  return (
-    <p
-      role="alert"
-      aria-live="assertive"
-      className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
-    >
-      {message}
-    </p>
-  );
-}
-
-/**
  * A labelled form control. Wrap any input/select/textarea as children.
  */
 export function FormField({
   label,
   htmlFor,
   required,
+  hideLabel,
   hint,
   className,
   children,
@@ -31,19 +16,33 @@ export function FormField({
   label: string;
   htmlFor?: string;
   required?: boolean;
+  /** Keep the label for screen readers only (a heading above says the same). */
+  hideLabel?: boolean;
   hint?: React.ReactNode;
   className?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className={cn("space-y-2", className)}>
-      <Label htmlFor={htmlFor}>
+      <Label htmlFor={htmlFor} className={hideLabel ? "sr-only" : undefined}>
         {label}
         {required && <span className="ml-0.5 text-destructive">*</span>}
       </Label>
       {children}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
+  );
+}
+
+/**
+ * A titled part of a long form, ruled off from the part before it.
+ */
+export function FormSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-5 not-first:border-t not-first:pt-5">
+      <h2 className="text-base font-semibold">{title}</h2>
+      {children}
+    </section>
   );
 }
 
@@ -63,10 +62,13 @@ export function FormGrid({
 }
 
 /**
- * Right-aligned footer for form action buttons.
+ * Footer for form action buttons: right-aligned, and on a phone full-width with
+ * the main button (the last one) first, where the thumb already is.
  */
 export function FormActions({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex justify-end gap-2 border-t pt-4">{children}</div>
+    <div className="flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end">
+      {children}
+    </div>
   );
 }

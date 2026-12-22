@@ -61,7 +61,7 @@ export function EngineerPicker({
             <p className="text-muted-foreground">
               No service engineers yet. Add one to the team to assign tickets.
             </p>
-            <Button asChild variant="outline" className="h-10">
+            <Button asChild variant="outline">
               <Link href="/team/new">
                 <UserPlus className="mr-2 h-4 w-4" /> Add engineer
               </Link>
@@ -78,7 +78,7 @@ export function EngineerPicker({
 
   return (
     <Select name={name} defaultValue={defaultValue ?? undefined} required={required}>
-      <SelectTrigger id={id} className="h-10 w-full" aria-required={required}>
+      <SelectTrigger id={id} className="w-full" aria-required={required}>
         <SelectValue placeholder="Select an engineer or supervisor" />
       </SelectTrigger>
       <SelectContent>

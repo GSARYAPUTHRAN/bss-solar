@@ -41,6 +41,7 @@ type Metrics = {
   refunded_projects: number;
   feasibility_expired: number;
   documents_pending: number;
+  ticket_requests_pending: number;
 };
 
 async function metricsFor(user: SeedUser): Promise<Metrics> {
@@ -153,6 +154,7 @@ async function expectedMetrics(coordinatorId?: string): Promise<Metrics> {
     refunded_projects: projects.filter((p) => p.cancellation === "refunded").length,
     feasibility_expired: projects.filter((p) => p.feasibility_expired).length,
     documents_pending: projects.filter((p) => p.documents_pending).length,
+    ticket_requests_pending: 0, // nor are the requests
   };
 }
 
@@ -203,8 +205,12 @@ describe("dashboard_metrics RPC", () => {
         svc
           .from("service_tickets")
           .select("id", head)
+          .eq("approval", "approved")
           .in("status", ["open", "scheduled", "in_progress"]),
       ),
+    );
+    expect(m.ticket_requests_pending).toBe(
+      await count(svc.from("service_tickets").select("id", head).eq("approval", "pending")),
     );
     expect(m.approved_pipeline).toBeGreaterThan(0);
   });
@@ -288,6 +294,8 @@ describe("the previous build's KPIs", () => {
            set coordinator_incentive = i.amount, incentive_paid_on = i.paid_on
           from public.coordinator_incentives i
          where i.work_order_id = p.work_order_id and i.amount is not null`);
+      // …and no coordinator's ticket waited for approval.
+      await db.query("delete from public.service_tickets where approval <> 'approved'");
       await db.query(OLD_DASHBOARD_METRICS);
 
       const read = async (fn: string) =>
@@ -443,7 +451,7 @@ describe("cancelled and refunded projects", () => {
       const got = await metricsFor(user);
       const want = await expectedMetrics(scope);
       // Tickets are compared for the office above; here only the sales side.
-      expect({ ...got, open_tickets: 0 }, user.email).toEqual(want);
+      expect({ ...got, open_tickets: 0, ticket_requests_pending: 0 }, user.email).toEqual(want);
     }
   });
 

@@ -14,11 +14,10 @@ import { LOAN_HANDLER_MAX } from "@/lib/domain/loan-handler";
 import { isFinancingType } from "@/lib/domain/payment";
 import { FINANCING, statusOptions } from "@/lib/domain/status";
 import type { FinancingType } from "@/lib/types";
-import { TOUCH_INPUT, TOUCH_SELECT } from "./touch";
 
 const OPTIONS = statusOptions(FINANCING);
 const NAMES_LIST_ID = "loan-handler-names";
-const LOCKED_INPUT = `${TOUCH_INPUT} bg-muted/50`;
+const LOCKED_INPUT = "bg-muted/50";
 
 /** Who in the office looks after the loan, as the form offers it. */
 export interface LoanHandlerProps {
@@ -58,7 +57,7 @@ export function FinancingFields({
             if (isFinancingType(v)) setFinancing(v);
           }}
         >
-          <SelectTrigger id="financing_type" className={TOUCH_SELECT}>
+          <SelectTrigger id="financing_type" className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -81,8 +80,9 @@ export function FinancingFields({
             id="loan_bank_name"
             name="loan_bank_name"
             placeholder="e.g. State Bank of India"
+            autoComplete="off"
+            autoCapitalize="words"
             defaultValue={defaultBank ?? ""}
-            className={TOUCH_INPUT}
           />
         </FormField>
       )}
@@ -101,7 +101,6 @@ export function FinancingFields({
             defaultValue={loanHandler.defaultValue ?? ""}
             maxLength={LOAN_HANDLER_MAX}
             autoComplete="off"
-            className={TOUCH_INPUT}
           />
           {names.length > 0 && (
             <datalist id={NAMES_LIST_ID}>

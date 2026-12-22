@@ -98,6 +98,6 @@ describe("ProjectTicketsSection — the sale's coordinators", () => {
   it("tells them how to ask for a visit when there are none", () => {
     render(<ProjectTicketsSection projectId="p1" tickets={[]} viewer="coordinator" now={NOW} />);
     expect(screen.getByText("No service tickets yet")).toBeInTheDocument();
-    expect(screen.getByText(/raise a ticket and the service desk will send an engineer/i)).toBeInTheDocument();
+    expect(screen.getByText(/a supervisor approves it before an engineer is sent/i)).toBeInTheDocument();
   });
 });

@@ -28,11 +28,11 @@ function Footer({ pending, label, loading }: { pending: boolean; label: string; 
   return (
     <DialogFooter>
       <DialogClose asChild>
-        <Button type="button" variant="outline" className="h-10 md:h-8">
+        <Button type="button" variant="outline">
           Cancel
         </Button>
       </DialogClose>
-      <Button type="submit" className="h-10 md:h-8" disabled={pending}>
+      <Button type="submit" disabled={pending}>
         {pending ? (
           <>
             <Loader2 className="animate-spin" data-icon="inline-start" />
@@ -69,7 +69,7 @@ export function EquipmentDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" className="h-10 md:h-8">
+        <Button type="button" variant="outline">
           <Pencil className="mr-2 h-4 w-4" aria-hidden />
           {recorded ? "Edit brands" : "Record brands"}
         </Button>

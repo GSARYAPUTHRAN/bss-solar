@@ -8,10 +8,9 @@ import { isPlanType } from "@/lib/domain/plan";
 import { FEASIBILITY_LOCKED_ERROR } from "@/lib/domain/work-order-feasibility";
 import { formatDate } from "@/lib/format";
 import type { PlanType } from "@/lib/types";
-import { TOUCH_INPUT } from "./touch";
 
 const RULE = `Valid ${KSEB_FEES.feasibilityValidityDays} days from this date and never renewed — commission the plant before then.`;
-const LOCKED_INPUT = `${TOUCH_INPUT} bg-muted/50`;
+const LOCKED_INPUT = "bg-muted/50";
 
 /**
  * The KSEB feasibility date in the work order's KSEB block. Solar plants only:
@@ -96,7 +95,6 @@ export function FeasibilityDateField({
           type="date"
           max={today}
           defaultValue={defaultValue ?? ""}
-          className={TOUCH_INPUT}
           required={mustFill}
           disabled={!solar}
         />

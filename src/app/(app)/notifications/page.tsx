@@ -96,7 +96,7 @@ function FeedEmpty({
   const link = (href: string, label: string) => (
     <Link
       href={href}
-      className="inline-flex h-10 items-center text-sm font-medium text-primary hover:underline"
+      className="inline-flex h-11 md:h-10 items-center text-sm font-medium text-primary hover:underline"
     >
       {label}
     </Link>
@@ -143,7 +143,7 @@ function FilterTabs({ unreadOnly }: { unreadOnly: boolean }) {
           href={tab.href}
           aria-current={tab.active ? "page" : undefined}
           className={cn(
-            "inline-flex h-10 min-w-20 items-center justify-center rounded-md px-4 text-sm font-medium transition-colors",
+            "inline-flex h-11 md:h-10 min-w-20 items-center justify-center rounded-md px-4 text-sm font-medium transition-colors",
             tab.active
               ? "bg-background text-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground",

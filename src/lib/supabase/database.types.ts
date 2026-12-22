@@ -854,6 +854,9 @@ export type Database = {
         Row: {
           action_taken: string | null;
           amc_charge: number | null;
+          approval: Database["public"]["Enums"]["ticket_approval"];
+          approval_at: string | null;
+          approval_by: string | null;
           assigned_to: string | null;
           bat_bank_nos: number | null;
           bat_capacity_ah: string | null;
@@ -872,6 +875,8 @@ export type Database = {
           mppt_readings: Json | null;
           nature_of_complaint: string | null;
           project_id: string | null;
+          rejection_reason: string | null;
+          request_id: string | null;
           scheduled_date: string | null;
           service_charge: number | null;
           service_date: string | null;
@@ -898,6 +903,9 @@ export type Database = {
         Insert: {
           action_taken?: string | null;
           amc_charge?: number | null;
+          approval?: Database["public"]["Enums"]["ticket_approval"];
+          approval_at?: string | null;
+          approval_by?: string | null;
           assigned_to?: string | null;
           bat_bank_nos?: number | null;
           bat_capacity_ah?: string | null;
@@ -916,6 +924,8 @@ export type Database = {
           mppt_readings?: Json | null;
           nature_of_complaint?: string | null;
           project_id?: string | null;
+          rejection_reason?: string | null;
+          request_id?: string | null;
           scheduled_date?: string | null;
           service_charge?: number | null;
           service_date?: string | null;
@@ -941,6 +951,9 @@ export type Database = {
         Update: {
           action_taken?: string | null;
           amc_charge?: number | null;
+          approval?: Database["public"]["Enums"]["ticket_approval"];
+          approval_at?: string | null;
+          approval_by?: string | null;
           assigned_to?: string | null;
           bat_bank_nos?: number | null;
           bat_capacity_ah?: string | null;
@@ -959,6 +972,8 @@ export type Database = {
           mppt_readings?: Json | null;
           nature_of_complaint?: string | null;
           project_id?: string | null;
+          rejection_reason?: string | null;
+          request_id?: string | null;
           scheduled_date?: string | null;
           service_charge?: number | null;
           service_date?: string | null;
@@ -982,6 +997,13 @@ export type Database = {
           updated_at?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "service_tickets_approval_by_fkey";
+            columns: ["approval_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "service_tickets_assigned_to_fkey";
             columns: ["assigned_to"];
@@ -1378,6 +1400,10 @@ export type Database = {
       service_tickets_list: {
         Row: {
           address: string | null;
+          approval: Database["public"]["Enums"]["ticket_approval"] | null;
+          approval_at: string | null;
+          approval_by: string | null;
+          approval_by_name: string | null;
           assigned_to: string | null;
           assignee_name: string | null;
           battery_brand: string | null;
@@ -1408,6 +1434,7 @@ export type Database = {
           plan_type: Database["public"]["Enums"]["plan_type"] | null;
           plant_capacity: string | null;
           project_id: string | null;
+          rejection_reason: string | null;
           scheduled_date: string | null;
           service_date: string | null;
           service_plant_id: string | null;
@@ -1422,6 +1449,13 @@ export type Database = {
         };
         ComputedFields: never;
         Relationships: [
+          {
+            foreignKeyName: "service_tickets_approval_by_fkey";
+            columns: ["approval_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "service_tickets_assigned_to_fkey";
             columns: ["assigned_to"];
@@ -1513,6 +1547,8 @@ export type Database = {
           kseb_section: string | null;
           open_ticket_no: string | null;
           open_tickets: number | null;
+          pending_ticket_id: string | null;
+          pending_ticket_no: string | null;
           plant_capacity: string | null;
         };
         ComputedFields: never;
@@ -1588,6 +1624,15 @@ export type Database = {
           id: string;
           role: Database["public"]["Enums"]["user_role"];
         }[];
+      };
+      approve_ticket_request: {
+        Args: {
+          p_assigned_to?: string;
+          p_scheduled_date?: string;
+          p_ticket_id: string;
+          p_was_rejected?: boolean;
+        };
+        Returns: undefined;
       };
       audit_attach: {
         Args: { p_exclude?: string[]; p_reason?: string; p_table: string };
@@ -1771,6 +1816,7 @@ export type Database = {
           outstanding_amount: number;
           pending_approvals: number;
           refunded_projects: number;
+          ticket_requests_pending: number;
           total_work_orders: number;
         }[];
       };
@@ -1915,6 +1961,63 @@ export type Database = {
         Args: Record<PropertyKey, never>;
         Returns: string[];
       };
+      lock_ticket_request: {
+        Args: { p_ticket_id: string };
+        Returns: {
+          action_taken: string | null;
+          amc_charge: number | null;
+          approval: Database["public"]["Enums"]["ticket_approval"];
+          approval_at: string | null;
+          approval_by: string | null;
+          assigned_to: string | null;
+          bat_bank_nos: number | null;
+          bat_capacity_ah: string | null;
+          bat_make: string | null;
+          bat_model: string | null;
+          bat_qty: number | null;
+          battery_voltage: string | null;
+          battery_water_level: string | null;
+          charging_current: string | null;
+          closed_at: string | null;
+          cost_of_spares: number | null;
+          created_at: string;
+          created_by: string | null;
+          defects_found: string | null;
+          id: string;
+          mppt_readings: Json | null;
+          nature_of_complaint: string | null;
+          project_id: string | null;
+          rejection_reason: string | null;
+          request_id: string | null;
+          scheduled_date: string | null;
+          service_charge: number | null;
+          service_date: string | null;
+          service_plant_id: string | null;
+          spv_make: string | null;
+          spv_module_capacity: string | null;
+          spv_no_of_strings: number | null;
+          spv_string_readings: Json | null;
+          spv_total_nos: number | null;
+          spv_total_watts: number | null;
+          spv_voc: string | null;
+          status: Database["public"]["Enums"]["ticket_status"];
+          sys_capacity: string | null;
+          sys_loading_capacity: string | null;
+          sys_make: string | null;
+          sys_model: string | null;
+          sys_serial_no: string | null;
+          ticket_no: string | null;
+          ticket_type: Database["public"]["Enums"]["ticket_type"];
+          total: number | null;
+          updated_at: string;
+        };
+        SetofOptions: {
+          from: "*";
+          to: "service_tickets";
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       log_audit_event: {
         Args: {
           p_action: string;
@@ -1955,6 +2058,10 @@ export type Database = {
         };
         Returns: string;
       };
+      reject_ticket_request: {
+        Args: { p_reason: string; p_ticket_id: string };
+        Returns: undefined;
+      };
       set_meter_installation: {
         Args: {
           p_completed_on?: string;
@@ -1982,6 +2089,26 @@ export type Database = {
       team_update_profile: {
         Args: { p_actor: string; p_id: string; p_patch: Json };
         Returns: undefined;
+      };
+      ticket_requests_waiting: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          address: string;
+          client_name: string;
+          client_phone: string;
+          created_at: string;
+          created_by: string;
+          created_by_name: string;
+          id: string;
+          nature_of_complaint: string;
+          plant_capacity: string;
+          project_id: string;
+          rejected_before: number;
+          site_ticket_count: number;
+          site_tickets: Json;
+          ticket_no: string;
+          ticket_type: Database["public"]["Enums"]["ticket_type"];
+        }[];
       };
       ticket_site_card: {
         Args: { p_id: string; p_kind: string };
@@ -2018,6 +2145,7 @@ export type Database = {
         Args: { p_ticket_id: string };
         Returns: {
           action_taken: string;
+          approval: Database["public"]["Enums"]["ticket_approval"];
           closed_at: string;
           created_at: string;
           defects_found: string;
@@ -2038,6 +2166,7 @@ export type Database = {
       ticket_site_tickets: {
         Args: { p_id: string; p_kind: string };
         Returns: {
+          approval: Database["public"]["Enums"]["ticket_approval"];
           created_at: string;
           id: string;
           nature_of_complaint: string;
@@ -2081,6 +2210,7 @@ export type Database = {
         | "meter_installation"
         | "kseb_inspection_meter"
         | "plant_commissioning";
+      ticket_approval: "pending" | "approved" | "rejected";
       ticket_status:
         | "open"
         | "scheduled"
@@ -2253,6 +2383,7 @@ export const Constants = {
         "kseb_inspection_meter",
         "plant_commissioning",
       ],
+      ticket_approval: ["pending", "approved", "rejected"],
       ticket_status: [
         "open",
         "scheduled",

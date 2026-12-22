@@ -22,7 +22,7 @@ import {
 } from "./equipment";
 import { INSTALLER_BSS, isMapLink } from "./service-plant";
 import { SYSTEM_TYPE_LABELS, type PlantDetails } from "./plant-details";
-import type { PlanType, TicketSiteKind, TicketStatus, TicketType } from "@/lib/types";
+import type { PlanType, TicketApproval, TicketSiteKind, TicketStatus, TicketType } from "@/lib/types";
 
 /**
  * A ticket's site as the card and the sheet read it. The plant's full details
@@ -63,6 +63,7 @@ export interface PickedSiteTicket {
   scheduled_date: string | null;
   service_date: string | null;
   nature_of_complaint: string | null;
+  approval?: TicketApproval;
 }
 
 /** A picked site's card and its latest tickets (see `siteCard`). */

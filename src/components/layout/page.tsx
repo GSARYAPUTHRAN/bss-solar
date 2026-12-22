@@ -33,7 +33,7 @@ export function Page({
 }
 
 const BACK =
-  "inline-flex items-center gap-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground";
+  "-my-2 inline-flex min-h-11 items-center gap-1 pr-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground md:my-0 md:min-h-0 md:pr-0";
 
 /**
  * Standard page heading with optional back link and trailing actions.

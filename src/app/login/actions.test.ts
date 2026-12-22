@@ -38,6 +38,8 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { __resetRateLimiter } from "@/lib/rate-limit";
 import { LOGIN_RATE_LIMIT } from "@/lib/constants";
+import { NO_PROFILE, SIGN_IN_FAILED, WRONG_PASSWORD } from "@/lib/domain/login-error";
+import { refuse } from "@/lib/result";
 import { login } from "./actions";
 
 function credentials(password = "wrong"): FormData {
@@ -77,7 +79,7 @@ describe("login throttle", () => {
 
     expect(signInWithPassword).toHaveBeenCalledTimes(LOGIN_RATE_LIMIT.max);
     const throttled = outcomes.filter(
-      (o) => o.status === "rejected" && String(o.reason).includes("Too%20many"),
+      (o) => o.status === "fulfilled" && /^Too many/.test(o.value.error),
     );
     expect(throttled).toHaveLength(10 - LOGIN_RATE_LIMIT.max);
   });
@@ -85,18 +87,16 @@ describe("login throttle", () => {
   it("counts a failure once — the limit is reached after exactly max failures", async () => {
     signInWithPassword.mockResolvedValue(WRONG);
     for (let i = 0; i < LOGIN_RATE_LIMIT.max; i++) {
-      await expect(login(credentials())).rejects.toThrow(
-        "REDIRECT:/login?error=Invalid%20login%20credentials",
-      );
+      await expect(login(credentials())).resolves.toEqual(refuse(WRONG_PASSWORD));
     }
-    await expect(login(credentials())).rejects.toThrow(/Too%20many%20failed/);
+    await expect(login(credentials())).resolves.toEqual({ ok: false, error: expect.stringMatching(/^Too many failed/) });
     expect(signInWithPassword).toHaveBeenCalledTimes(LOGIN_RATE_LIMIT.max);
   });
 
   it("a successful sign-in clears earlier failures", async () => {
     signInWithPassword.mockResolvedValue(WRONG);
     for (let i = 0; i < LOGIN_RATE_LIMIT.max - 1; i++) {
-      await expect(login(credentials())).rejects.toThrow(/Invalid/);
+      await expect(login(credentials())).resolves.toEqual(refuse(WRONG_PASSWORD));
     }
 
     signInWithPassword.mockResolvedValueOnce(SIGNED_IN);
@@ -104,9 +104,9 @@ describe("login throttle", () => {
 
     // The slate is clean: the full allowance of failures is available again.
     for (let i = 0; i < LOGIN_RATE_LIMIT.max; i++) {
-      await expect(login(credentials())).rejects.toThrow(/Invalid/);
+      await expect(login(credentials())).resolves.toEqual(refuse(WRONG_PASSWORD));
     }
-    await expect(login(credentials())).rejects.toThrow(/Too%20many/);
+    await expect(login(credentials())).resolves.toEqual({ ok: false, error: expect.stringMatching(/^Too many failed/) });
   });
 });
 
@@ -135,16 +135,22 @@ describe("signing in", () => {
 
   it("records no sign-in when the password was wrong", async () => {
     signInWithPassword.mockResolvedValue({ data: { user: null }, error: { message: "Invalid login credentials" } });
-    await expect(login(credentials())).rejects.toThrow(/^REDIRECT:\/login/);
+    await expect(login(credentials())).resolves.toEqual(refuse(WRONG_PASSWORD));
     expect(after).not.toHaveBeenCalled();
+  });
+
+  it("never passes on the Auth service's own words when it does not know them", async () => {
+    signInWithPassword.mockResolvedValue({
+      data: { user: null },
+      error: { message: "fetch failed: ECONNRESET 10.0.0.4" },
+    });
+    await expect(login(credentials())).resolves.toEqual(refuse(SIGN_IN_FAILED));
   });
 
   it("signs an account without a staff profile straight back out and says why (no bounce back to sign-in)", async () => {
     signInWithPassword.mockResolvedValue(SIGNED_IN);
     profileRead.mockResolvedValue({ data: null, error: null });
-    await expect(login(credentials("right"))).rejects.toThrow(
-      `REDIRECT:/login?error=${encodeURIComponent("This account is not set up for the console. Contact the office.")}`,
-    );
+    await expect(login(credentials("right"))).resolves.toEqual(refuse(NO_PROFILE));
     // Only this device's session: never anyone else's.
     expect(signOut).toHaveBeenCalledWith({ scope: "local" });
   });

@@ -43,7 +43,7 @@ describe("EngineerTicketList — search", () => {
     ).toBeInTheDocument();
     const all = screen.getByRole("link", { name: "Search all tickets" });
     expect(all).toHaveAttribute("href", "/tickets?show=all&q=11456+7890-1234");
-    expect(all).toHaveClass("h-10");
+    expect(all).toHaveClass("h-11");
     expect(screen.getByRole("link", { name: "Clear search" })).toHaveAttribute(
       "href",
       "/tickets?show=active",

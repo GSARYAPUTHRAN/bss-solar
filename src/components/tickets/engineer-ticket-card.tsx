@@ -74,7 +74,7 @@ export function EngineerTicketCard({
           </p>
         )}
         {summary.length > 0 && (
-          <p className="truncate text-xs text-muted-foreground" title={summary.join(" · ")}>
+          <p className="line-clamp-2 text-xs text-muted-foreground" title={summary.join(" · ")}>
             {summary.join(" · ")}
           </p>
         )}
