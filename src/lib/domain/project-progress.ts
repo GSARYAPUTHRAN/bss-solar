@@ -11,6 +11,19 @@ import type { MilestoneStatus, PlanType, ProjectStage } from "@/lib/types";
 
 /** The step a coordinator of the sale may update (the rest are the office's). */
 export const COORDINATOR_STAGE: ProjectStage = "meter_installation";
+
+/**
+ * Whether the step the sale's coordinator updates is the one the project waits
+ * on: the first step not completed, or one already under way.
+ */
+export function coordinatorStepDue(
+  milestones: readonly StageMilestone[],
+): boolean {
+  const step = milestones.find((m) => m.stage === COORDINATOR_STAGE);
+  if (!step || step.status === "completed") return false;
+  return step.status === "in_progress" || step === milestones.find((m) => m.status !== "completed");
+}
+
 /** Completing this step means the meter is due. */
 export const METER_DUE_AFTER_STAGE: ProjectStage = "wcr_submitted";
 
