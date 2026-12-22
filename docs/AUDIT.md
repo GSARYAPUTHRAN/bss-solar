@@ -25,7 +25,7 @@ Every **insert, update and delete** on these tables:
 | `payments` | Payment | every ledger entry: payments, refunds, write-offs, KSEB fees |
 | `coordinator_incentives` | Incentive | the empty placeholder opened with each coordinator is not logged; setting the amount is |
 | `coordinator_incentive_payments` | Incentive payment | instalments |
-| `service_tickets` | Ticket | assignment, status, schedule, readings, charges |
+| `service_tickets` | Ticket | assignment, status, schedule, readings, charges; a coordinator's request approved or rejected, with the reason |
 | `service_plants` | Plant | service-only plants |
 | `collection_followups` | Follow-up | the collection desk |
 | `profiles` | Team member | name, phone, roles, the role worked in (switching roles shows here). No secrets live in this table. |
