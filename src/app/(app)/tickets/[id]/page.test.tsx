@@ -11,6 +11,8 @@ const {
   engineerTicket,
   byId,
   siteHistory,
+  rejectedRequestsBy,
+  ticketAssignees,
   switchRoleFor,
   knownBrands,
   redirect,
@@ -20,6 +22,8 @@ const {
   engineerTicket: vi.fn(),
   byId: vi.fn(),
   siteHistory: vi.fn(),
+  rejectedRequestsBy: vi.fn(),
+  ticketAssignees: vi.fn(),
   switchRoleFor: vi.fn(),
   knownBrands: vi.fn(),
   redirect: vi.fn((to: string) => {
@@ -32,7 +36,8 @@ const {
 
 vi.mock("@/lib/auth", () => ({ requireTicketRole }));
 vi.mock("@/server/data", () => ({
-  ticketsRepository: { engineerTicket, byId, siteHistory, switchRoleFor },
+  ticketsRepository: { engineerTicket, byId, siteHistory, rejectedRequestsBy, switchRoleFor },
+  profilesRepository: { ticketAssignees },
 }));
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
@@ -40,7 +45,12 @@ vi.mock("next/navigation", async (importOriginal) => ({
   notFound,
 }));
 vi.mock("@/server/service-plants", () => ({ knownBrands }));
-vi.mock("../actions", () => ({ deleteTicket: vi.fn(), recordSiteBrands: vi.fn() }));
+vi.mock("../actions", () => ({
+  deleteTicket: vi.fn(),
+  recordSiteBrands: vi.fn(),
+  approveRequest: vi.fn(),
+  rejectRequest: vi.fn(),
+}));
 // Client pieces with tests of their own.
 vi.mock("@/components/tickets/ticket-status-actions", () => ({
   TicketStatusActions: () => <div data-testid="status-actions" />,
@@ -396,6 +406,98 @@ describe("the service desk's ticket page", () => {
     );
     expect(fieldValue("Panel brand")).toHaveTextContent("Not recorded");
     expect(screen.queryByRole("button", { name: /not recorded/i })).toBeNull();
+  });
+});
+
+describe("a coordinator's request", () => {
+  const ADMIN = { id: "admin-1", role: "admin", full_name: "BSS Office" } as Profile;
+  const SUPERVISOR = { id: "sup-1", role: "supervisor", full_name: "Shyam" } as Profile;
+  const COORDINATOR = { id: "coord-1", role: "coordinator", full_name: "Rahul" } as Profile;
+
+  function request(approval: "pending" | "rejected" | "approved"): ServiceTicket {
+    const decided = approval !== "pending";
+    return {
+      ...ticket(approval === "rejected" ? "cancelled" : "open"),
+      nature_of_complaint: "Inverter shows a grid fault",
+      project_id: "p1",
+      created_by: "coord-1",
+      approval,
+      approval_at: decided ? "2026-12-26T06:30:00Z" : null,
+      rejection_reason: approval === "rejected" ? "I called, the plant is working." : null,
+      site: {
+        client_name: "Anand Kumar",
+        client_phone: "98470 11111",
+        site_kind: "project",
+        installer: "BSS",
+        assignee_name: null,
+        created_by_name: "Rahul Menon",
+        approval_by_name: decided ? "Shyam" : null,
+      },
+    } as unknown as ServiceTicket;
+  }
+
+  async function open(profile: Profile, row: ServiceTicket) {
+    requireTicketRole.mockResolvedValue(profile);
+    byId.mockResolvedValue(row);
+    // The desk's page hands a request to a component of its own.
+    const page = await resolveServer(
+      await TicketDetailPage({
+        params: Promise.resolve({ id: "t1" }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
+    return render(await resolveServer(page));
+  }
+
+  beforeEach(() => {
+    ticketAssignees.mockResolvedValue([]);
+    rejectedRequestsBy.mockResolvedValue(2);
+  });
+
+  it("gives an approver what they need to decide, and nothing to work on", async () => {
+    await open(SUPERVISOR, request("pending"));
+    expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
+    expect(screen.getByText("2 earlier requests by Rahul Menon were rejected")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^call /i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^approve:/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^reject:/i })).toBeInTheDocument();
+    for (const link of [/^edit$/i, /move to another site/i]) {
+      expect(screen.queryByRole("link", { name: link })).not.toBeInTheDocument();
+    }
+  });
+
+  it("does not let a supervisor decide the request they raised as a coordinator", async () => {
+    await open(SUPERVISOR, { ...request("pending"), created_by: "sup-1" } as ServiceTicket);
+    expect(screen.queryByRole("button", { name: /^(approve|reject):/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/another supervisor or the office must decide it/)).toBeInTheDocument();
+  });
+
+  it("shows why it was rejected, not counting itself, and can be approved after all", async () => {
+    await open(ADMIN, request("rejected"));
+    expect(screen.getByText("Reason: I called, the plant is working.")).toBeInTheDocument();
+    expect(screen.getByText(/^By Shyam/)).toBeInTheDocument();
+    expect(screen.getByText("1 earlier request by Rahul Menon was rejected")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^approve after all/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^reject/i })).not.toBeInTheDocument();
+  });
+
+  it("tells the coordinator it waits, or why it was rejected — never the count, nor the buttons", async () => {
+    const { unmount } = await open(COORDINATOR, request("pending"));
+    expect(screen.getByText("Waiting for approval")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
+    expect(screen.queryByText("Unassigned")).not.toBeInTheDocument();
+    unmount();
+    await open(COORDINATOR, request("rejected"));
+    expect(screen.getByText("Reason: I called, the plant is working.")).toBeInTheDocument();
+    expect(screen.queryByText(/earlier request/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /approve|reject/i })).not.toBeInTheDocument();
+    expect(rejectedRequestsBy).not.toHaveBeenCalled();
+  });
+
+  it("an approved one is an ordinary ticket that says who approved it", async () => {
+    await open(ADMIN, request("approved"));
+    expect(screen.getByRole("link", { name: /^edit$/i })).toBeInTheDocument();
+    expect(screen.getByText(/by Shyam$/)).toBeInTheDocument();
   });
 });
 

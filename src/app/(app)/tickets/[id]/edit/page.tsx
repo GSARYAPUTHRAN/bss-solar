@@ -1,6 +1,8 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { requireTicketManager } from "@/lib/auth";
 import { profilesRepository, ticketsRepository } from "@/server/data";
+import { requestLockedReason } from "@/lib/domain/ticket-approval";
+import { withFlash } from "@/lib/flash";
 import { Page, PageHeader, FormError } from "@/components/layout";
 import { ServiceTicketForm } from "@/components/service-ticket-form";
 import { isOfficeRole } from "@/lib/domain/role";
@@ -22,6 +24,9 @@ export default async function EditTicketPage({
     profilesRepository.ticketAssignees(),
   ]);
   if (!ticket) notFound();
+  // A request that is waiting or was rejected has nothing to work on yet.
+  const locked = requestLockedReason(ticket);
+  if (locked) redirect(withFlash(`/tickets/${ticket.id}`, locked, "error"));
 
   return (
     <Page size="wide">

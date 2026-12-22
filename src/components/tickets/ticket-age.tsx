@@ -66,13 +66,15 @@ export function TicketAge({
     );
   }
 
+  // A request is not an open ticket yet: it waits.
+  const verb = ticket.approval === "pending" ? "Waiting" : "Open";
   return (
     <span
       className={cn("inline-flex items-center gap-1.5 text-sm tabular-nums", TONE[age.tone], className)}
-      title={`Open for ${age.label} since it was raised`}
+      title={`${verb} for ${age.label} since it was raised`}
     >
       <Timer className="h-4 w-4 shrink-0" aria-hidden />
-      {verbose ? `Open for ${age.label}` : age.label}
+      {verbose ? `${verb} for ${age.label}` : age.label}
     </span>
   );
 }

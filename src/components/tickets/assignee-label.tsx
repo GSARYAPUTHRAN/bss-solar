@@ -1,18 +1,25 @@
 import { isActiveTicket } from "@/lib/domain/ticket-workflow";
-import type { TicketStatus } from "@/lib/types";
+import { isApprovedTicket } from "@/lib/domain/ticket-approval";
+import type { TicketApproval, TicketStatus } from "@/lib/types";
 
 /**
  * Who holds a ticket. "Unassigned" is flagged only while the ticket still
- * needs work — open work that nobody holds needs the office's attention.
+ * needs work — open work that nobody holds needs the office's attention. A
+ * request waiting for approval, or rejected, is nobody's to hold yet.
  */
 export function AssigneeLabel({
   name,
   status,
+  approval,
 }: {
   name: string | null | undefined;
   status: TicketStatus;
+  approval?: TicketApproval | null;
 }) {
   if (name) return <>{name}</>;
+  if (!isApprovedTicket({ approval })) {
+    return <span className="text-muted-foreground">No engineer yet</span>;
+  }
   return (
     <span
       className={

@@ -12,7 +12,12 @@ const { requireTicketManager, summary, siteOptions, notFound } = vi.hoisted(() =
   }),
 }));
 
-vi.mock("next/navigation", () => ({ notFound }));
+vi.mock("next/navigation", () => ({
+  notFound,
+  redirect: (to: string) => {
+    throw new Error(`REDIRECT:${to}`);
+  },
+}));
 vi.mock("@/lib/auth", () => ({ requireTicketManager }));
 vi.mock("@/server/data", () => ({ ticketsRepository: { summary, siteOptions } }));
 vi.mock("../../actions", () => ({ moveTicket: vi.fn() }));
@@ -70,6 +75,11 @@ const renderPage = async (error?: string) =>
   );
 
 describe("moving a ticket to another site", () => {
+  it.each(["pending", "rejected"])("sends a %s request back to its page", async (approval) => {
+    summary.mockResolvedValue({ id: "t1", approval, status: "open", project_id: "p1" });
+    await expect(renderPage()).rejects.toThrow(/^REDIRECT:\/tickets\/t1\?/);
+  });
+
   it("is the service desk's: nothing is read before the guard passes", async () => {
     requireTicketManager.mockRejectedValue(new Error("REDIRECT:/work-orders"));
     await expect(

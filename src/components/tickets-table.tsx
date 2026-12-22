@@ -17,6 +17,14 @@ import {
   UNRECORDED_BRAND_LABEL,
 } from "@/lib/domain/equipment";
 import { TICKET_STATUS, statusOptions } from "@/lib/domain/status";
+import {
+  REJECTED_FILTER,
+  REQUEST_FILTER_OPTIONS,
+  WAITING_FILTER,
+  isApprovedTicket,
+  isRejectedRequest,
+  isWaitingRequest,
+} from "@/lib/domain/ticket-approval";
 import { UNASSIGNED_ENGINEER_FILTER } from "@/lib/domain/ticket-workflow";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { TICKET_SEARCH, matchesSearch, searchHref } from "@/lib/search";
@@ -39,6 +47,7 @@ function AgeChip({ ticket: t, now }: { ticket: TicketListRow; now: number }) {
         createdAt: t.created_at,
         closedAt: t.closed_at,
         serviceDate: t.service_date,
+        approval: t.approval,
       }}
       now={now}
       className="whitespace-nowrap"
@@ -54,6 +63,16 @@ function clientKey(t: TicketListRow): string | null {
   return t.consumer_number ?? t.client_phone ?? null;
 }
 
+/** Why a request was rejected, under its badge; nothing for any other ticket. */
+function RejectionReason({ ticket: t }: { ticket: TicketListRow }) {
+  if (t.approval !== "rejected" || !t.rejection_reason) return null;
+  return (
+    <p className="line-clamp-2 max-w-64 break-words whitespace-normal text-xs text-muted-foreground">
+      {t.rejection_reason}
+    </p>
+  );
+}
+
 /**
  * The ticket on a phone: the client, the kind of visit and who holds it, then
  * its status and age — what the hidden columns say on a wider screen.
@@ -66,12 +85,13 @@ function MobileSummary({ ticket: t, now }: { ticket: TicketListRow; now: number 
       {key && <p className="break-words text-xs text-muted-foreground">{key}</p>}
       <p className="break-words text-xs text-muted-foreground">
         {TICKET_TYPE_LABELS[t.ticket_type]} ·{" "}
-        <AssigneeLabel name={t.assignee_name} status={t.status} />
+        <AssigneeLabel name={t.assignee_name} status={t.status} approval={t.approval} />
       </p>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <TicketStatusBadge status={t.status} />
+        <TicketStatusBadge status={t.status} approval={t.approval} />
         <AgeChip ticket={t} now={now} />
       </div>
+      <RejectionReason ticket={t} />
     </div>
   );
 }
@@ -99,7 +119,8 @@ export function engineerOptions(
  *
  *   manager      the office and supervisors: every ticket, the charges, the
  *                engineer and brand filters, "New Ticket".
- *   coordinator  their clients' tickets: no charges and no engineer filter;
+ *   coordinator  their clients' tickets, their requests waiting or rejected
+ *                among them: no charges and no engineer filter;
  *                "Raise a ticket".
  *
  * `now` is the server's time (epoch ms) for the live age column. `viewerId`:
@@ -161,7 +182,7 @@ export function TicketsTable({
       header: "Engineer",
       className: FROM_MD,
       headerClassName: FROM_MD,
-      cell: (t) => <AssigneeLabel name={t.assignee_name} status={t.status} />,
+      cell: (t) => <AssigneeLabel name={t.assignee_name} status={t.status} approval={t.approval} />,
     },
     {
       id: "type",
@@ -212,7 +233,12 @@ export function TicketsTable({
       header: "Status",
       className: FROM_MD,
       headerClassName: FROM_MD,
-      cell: (t) => <TicketStatusBadge status={t.status} />,
+      cell: (t) => (
+        <div className="space-y-1">
+          <TicketStatusBadge status={t.status} approval={t.approval} />
+          <RejectionReason ticket={t} />
+        </div>
+      ),
     },
   ];
 
@@ -255,8 +281,14 @@ export function TicketsTable({
       options: [
         { value: "all", label: "All statuses" },
         ...statusOptions(TICKET_STATUS),
+        ...REQUEST_FILTER_OPTIONS,
       ],
-      predicate: (t, v) => t.status === v,
+      predicate: (t, v) =>
+        v === WAITING_FILTER
+          ? isWaitingRequest(t)
+          : v === REJECTED_FILTER
+            ? isRejectedRequest(t)
+            : isApprovedTicket(t) && t.status === v,
     },
     {
       id: "engineer",
@@ -318,7 +350,7 @@ export function TicketsTable({
     <EmptyState
       icon={Wrench}
       title="No service tickets for your clients yet"
-      description="When one of your clients reports a problem, raise a ticket and the service desk will send an engineer."
+      description="When one of your clients reports a problem, raise a ticket. A supervisor approves it before an engineer is sent."
       action={
         <Button asChild className="h-10 md:h-8">
           <Link href="/tickets/new">
