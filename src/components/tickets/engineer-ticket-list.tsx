@@ -93,7 +93,7 @@ export function EngineerTicketList({
                 href={ticketsHref({ ...keep, show: value })}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex min-h-10 flex-1 items-center justify-center rounded-md px-4 text-sm font-medium transition-colors sm:flex-none",
+                  "flex min-h-11 flex-1 items-center justify-center rounded-md px-4 text-sm font-medium transition-colors sm:flex-none",
                   active
                     ? "bg-background text-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground",
@@ -118,10 +118,10 @@ export function EngineerTicketList({
               defaultValue={q}
               placeholder={ENGINEER_TICKET_SEARCH.placeholder}
               aria-label="Search your tickets"
-              className="h-10 pl-9"
+              className="h-11 pl-9 md:h-10"
             />
           </div>
-          <Button type="submit" variant="outline" className="h-10">
+          <Button type="submit" variant="outline" className="h-11 md:h-10">
             Search
           </Button>
         </Form>
@@ -134,7 +134,7 @@ export function EngineerTicketList({
             icon={Wrench}
             title="Nothing on this page"
             action={
-              <Button asChild variant="outline" className="h-10">
+              <Button asChild variant="outline" className="h-11 md:h-10">
                 <Link href={ticketsHref(keep)}>Back to the first page</Link>
               </Button>
             }
@@ -148,13 +148,13 @@ export function EngineerTicketList({
               <div className="flex flex-col gap-2 sm:flex-row">
                 {/* The worklist opens on Active: a finished visit hides there. */}
                 {scope !== "all" && (
-                  <Button asChild className="h-10">
+                  <Button asChild className="h-11 md:h-10">
                     <Link href={ticketsHref({ ...keep, show: "all" })}>
                       Search all tickets
                     </Link>
                   </Button>
                 )}
-                <Button asChild variant="outline" className="h-10">
+                <Button asChild variant="outline" className="h-11 md:h-10">
                   <Link href={ticketsHref({ show: scope })}>Clear search</Link>
                 </Button>
               </div>
@@ -218,13 +218,13 @@ function PageLink({
 }) {
   if (disabled) {
     return (
-      <Button variant="outline" className="size-10" disabled aria-label={label}>
+      <Button variant="outline" className="size-11 md:size-10" disabled aria-label={label}>
         {children}
       </Button>
     );
   }
   return (
-    <Button asChild variant="outline" className="size-10">
+    <Button asChild variant="outline" className="size-11 md:size-10">
       <Link href={href} aria-label={label}>
         {children}
       </Link>

@@ -171,7 +171,7 @@ test("on a PC the office approves one from the list, seeing how many of theirs w
     await expect(tile).toBeVisible();
     await shot(office, "1440-dashboard");
     await tile.click();
-    await expect(office).toHaveURL(/\/tickets$/);
+    await expect(office).toHaveURL(/\/tickets\?status=awaiting_approval$/);
   });
 
   await test.step("rejects one, and approves another, without leaving the list", async () => {
