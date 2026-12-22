@@ -27,6 +27,8 @@ export type TicketStatus =
   | "in_progress"
   | "completed"
   | "cancelled";
+/** Where a coordinator's request for a ticket stands (lib/domain/ticket-approval.ts). */
+export type TicketApproval = "pending" | "approved" | "rejected";
 
 /** How the customer funds the plant. */
 export type FinancingType = "self" | "loan";
@@ -373,6 +375,13 @@ export interface TicketListRow {
   kseb_section: string | null;
   panel_brand: string | null;
   inverter_brand: string | null;
+  // 2026-12-26 — a coordinator's request; missing reads as approved.
+  approval?: TicketApproval;
+  /** Who approved or rejected it, and when; null while it waits or never needed it. */
+  approval_by_name?: string | null;
+  approval_at?: string | null;
+  /** Why it was rejected. */
+  rejection_reason?: string | null;
 }
 
 /**
@@ -393,6 +402,7 @@ export type TicketSite = Pick<
   | "inverter_brand"
   | "assignee_name"
   | "created_by_name"
+  | "approval_by_name"
 > &
   Pick<
     EngineerTicketRow,
@@ -438,6 +448,8 @@ export interface SiteVisit {
   sys_serial_no: string | null;
   /** The sheet's SPV make — the panels. */
   spv_make: string | null;
+  /** A request waiting or rejected (never listed for an engineer); missing reads as approved. */
+  approval?: TicketApproval;
 }
 
 /**
@@ -574,6 +586,9 @@ export interface SiteOption {
   open_tickets: number;
   /** The newest of them. */
   open_ticket_no: string | null;
+  /** The newest request still waiting for approval on it, if any. */
+  pending_ticket_id?: string | null;
+  pending_ticket_no?: string | null;
 }
 
 export interface ProjectListRow extends LedgerAggregates {
@@ -761,6 +776,12 @@ export interface ServiceTicket {
   updated_at: string;
   /** When it was completed or cancelled (stamped by the database); null while open. */
   closed_at: string | null;
+
+  /** A coordinator's request (lib/domain/ticket-approval.ts); missing reads as approved. */
+  approval?: TicketApproval;
+  /** When it was approved or rejected; null while it waits, or when it never needed it. */
+  approval_at?: string | null;
+  rejection_reason?: string | null;
 
   // Joined, from service_tickets_list (see ticketsRepository.byId): whoever
   // may read the ticket gets its client and engineer, supervisors included.

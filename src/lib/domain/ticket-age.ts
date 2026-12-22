@@ -1,4 +1,4 @@
-import type { TicketStatus } from "@/lib/types";
+import type { TicketApproval, TicketStatus } from "@/lib/types";
 import { diffDays, isIsoDate, istDateOf } from "./dates";
 import { isActiveTicket } from "./ticket-workflow";
 
@@ -24,6 +24,8 @@ export interface TicketAgeInput {
   closedAt?: string | null;
   /** The service date on the sheet (YYYY-MM-DD): the fallback for an old closed ticket. */
   serviceDate?: string | null;
+  /** A rejected request has no age: nothing was opened or closed. */
+  approval?: TicketApproval | null;
 }
 
 export type TicketAge =
@@ -79,6 +81,7 @@ export function ticketAgeTone(minutes: number): TicketAgeTone {
  * nor a usable service date.
  */
 export function ticketAge(ticket: TicketAgeInput, now: number): TicketAge | null {
+  if (ticket.approval === "rejected") return null;
   const created = instant(ticket.createdAt);
   if (created === null) return null;
 

@@ -21,7 +21,8 @@ import type {
  * Rules that hold for every type:
  *   - the actor never notifies themselves;
  *   - "office" means every admin and the SuperAdmin; "supervisors" every
- *     supervisor (the service desk hears of every ticket raised and moved);
+ *     supervisor (the service desk hears of every ticket raised and moved, and
+ *     of every coordinator's request to approve);
  *   - a sale is shared by one or more coordinators: events about the sale name
  *     them all (`coordinatorIds`) and each hears it once; a person's incentive
  *     is theirs alone (`incentive.updated` and `incentive.paid` keep a single
@@ -67,6 +68,9 @@ export const NOTIFICATION_TYPES = {
   "ticket.status_changed": { label: "Service ticket updated", push: true, category: "service" },
   "ticket.updated": { label: "Service ticket changed by the office", push: true, category: "service" },
   "ticket.created": { label: "New service ticket", push: true, category: "service" },
+  "ticket.requested": { label: "Service request to approve", push: true, category: "service" },
+  "ticket.request_approved": { label: "Service request approved", push: true, category: "service" },
+  "ticket.request_rejected": { label: "Service request rejected", push: true, category: "service" },
   "ticket.progress": { label: "Service ticket progress", push: true, category: "service" },
   "feasibility.expiring": { label: "Feasibility expiring", push: true, category: "kseb" },
   "feasibility.expired": { label: "Feasibility expired", push: true, category: "kseb" },
@@ -354,6 +358,40 @@ export type NotificationEvent = Actor &
         exceptIds?: readonly string[];
       }
     | {
+        /** A coordinator asks for a visit: the service desk approves or rejects it. */
+        type: "ticket.requested";
+        actorName: string;
+        ticketId: string;
+        ticketNo: string | null;
+        clientName: string | null;
+        ticketType: TicketType;
+        /** The coordinators of the client's sale: it is their client. */
+        coordinatorIds: readonly string[];
+      }
+    | {
+        type: "ticket.request_approved";
+        actorName: string;
+        ticketId: string;
+        ticketNo: string | null;
+        clientName: string | null;
+        /** Who raised it, and everyone else on the client's sale. */
+        coordinatorIds: readonly string[];
+        /** Who was put on it in the same step, if anyone, and the visit date. */
+        engineerName: string | null;
+        scheduledDate: string | null;
+        /** Told about this ticket by a message of their own in the same batch (`withoutRepeats`). */
+        exceptIds?: readonly string[];
+      }
+    | {
+        type: "ticket.request_rejected";
+        actorName: string;
+        ticketId: string;
+        ticketNo: string | null;
+        clientName: string | null;
+        coordinatorIds: readonly string[];
+        reason: string;
+      }
+    | {
         type: "ticket.progress";
         actorName: string;
         ticketId: string;
@@ -448,6 +486,11 @@ export function audienceFor(event: NotificationEvent): Audience {
         users: [...event.coordinatorIds],
         ...exceptFor(event),
       };
+    case "ticket.requested":
+      return { office: true, supervisors: true, users: [...event.coordinatorIds] };
+    case "ticket.request_rejected":
+      return { office: false, supervisors: true, users: [...event.coordinatorIds] };
+    case "ticket.request_approved":
     case "ticket.progress":
       return {
         office: false,
@@ -475,8 +518,8 @@ const ENGINEER_TICKET_EVENTS = new Set<NotificationEvent["type"]>([
  * off) a ticket can also be a supervisor, or a coordinator of the client — and
  * hear "New service ticket" or the ticket's progress as well as the message
  * meant for them, in two inbox rows and two pushes. Their own message is the
- * one kept: they are left out of the same ticket's `ticket.created` and
- * `ticket.progress` in the batch.
+ * one kept: they are left out of the same ticket's `ticket.created`,
+ * `ticket.request_approved` and `ticket.progress` in the batch.
  */
 export function withoutRepeats(events: readonly NotificationEvent[]): NotificationEvent[] {
   const told = new Map<string, Set<string>>();
@@ -488,7 +531,13 @@ export function withoutRepeats(events: readonly NotificationEvent[]): Notificati
     }
   }
   return events.map((event) => {
-    if (event.type !== "ticket.created" && event.type !== "ticket.progress") return event;
+    if (
+      event.type !== "ticket.created" &&
+      event.type !== "ticket.request_approved" &&
+      event.type !== "ticket.progress"
+    ) {
+      return event;
+    }
     const ids = told.get(event.ticketId);
     if (!ids) return event;
     return { ...event, exceptIds: [...new Set([...(event.exceptIds ?? []), ...ids])] };
@@ -859,6 +908,41 @@ export function describe(event: NotificationEvent): NotificationMessage {
       return plain(
         event.ticketNo ? `New service ticket ${event.ticketNo}` : "New service ticket",
         [event.clientName, TICKET_TYPE_LABELS[event.ticketType], `raised by ${event.actorName}`]
+          .filter(Boolean)
+          .join(" · "),
+        `/tickets/${event.ticketId}`,
+      );
+    case "ticket.requested":
+      return plain(
+        event.ticketNo
+          ? `Service request ${event.ticketNo} needs approval`
+          : "A service request needs approval",
+        [event.clientName, TICKET_TYPE_LABELS[event.ticketType], `raised by ${event.actorName}`]
+          .filter(Boolean)
+          .join(" · "),
+        `/tickets/${event.ticketId}`,
+      );
+    case "ticket.request_approved":
+      return plain(
+        event.ticketNo ? `Service request ${event.ticketNo} approved` : "Service request approved",
+        [
+          event.clientName,
+          event.engineerName ?? "an engineer will be assigned",
+          event.scheduledDate ? `visit on ${formatDate(event.scheduledDate)}` : null,
+          `by ${event.actorName}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        `/tickets/${event.ticketId}`,
+      );
+    case "ticket.request_rejected":
+      return plain(
+        event.ticketNo ? `Service request ${event.ticketNo} rejected` : "Service request rejected",
+        [
+          event.clientName,
+          `Reason: ${remarkSnippet(event.reason) ?? "not given"}`,
+          `by ${event.actorName}`,
+        ]
           .filter(Boolean)
           .join(" · "),
         `/tickets/${event.ticketId}`,

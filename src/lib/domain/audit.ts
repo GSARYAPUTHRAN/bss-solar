@@ -136,6 +136,9 @@ const COLUMN_NAMES: Record<string, string> = {
   next_followup_on: "next follow-up",
   promised_on: "promised on",
   request_id: "request id",
+  approval_by: "decided by",
+  approval_at: "decided at",
+  rejection_reason: "reason for rejecting",
 };
 
 export function columnName(column: string): string {
@@ -166,6 +169,7 @@ const PERSON = new Set([
   "cancelled_by",
   "documents_handed_over_by",
   "updated_by",
+  "approval_by",
 ]);
 
 const IST = "Asia/Kolkata";
@@ -251,6 +255,7 @@ export function formatValue(column: string, value: unknown, names?: NameLookup):
     if (column === "system_type" && Object.hasOwn(SYSTEM_TYPE_LABELS, value)) {
       return SYSTEM_TYPE_LABELS[value as SystemType];
     }
+    if (column === "approval" && value === "pending") return "awaiting approval";
     if (DATE_ONLY.test(value)) {
       const d = new Date(`${value}T00:00:00+05:30`);
       return Number.isNaN(d.getTime()) ? value : dayFormat.format(d);

@@ -142,6 +142,8 @@ const SITE_ROW = {
   cancellation: null,
   open_tickets: 1,
   open_ticket_no: "BSS-2606-1007",
+  pending_ticket_id: null,
+  pending_ticket_no: null,
 };
 
 describe("toSiteOption", () => {
@@ -235,6 +237,8 @@ describe("ticketsRepository.siteOptions", () => {
       "cancellation",
       "open_tickets",
       "open_ticket_no",
+      "pending_ticket_id",
+      "pending_ticket_no",
     ]);
     for (const column of [...SITE_SEARCH.text, SITE_SEARCH.consumer, SITE_SEARCH.phone]) {
       expect(columns).toContain(column);

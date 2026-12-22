@@ -11,6 +11,8 @@ export interface DashboardMetrics {
   /** Commissioned (or handed over) projects, cancelled and refunded excluded. */
   commissioned: number;
   openTickets: number;
+  /** Coordinators' requests waiting for approval (not open tickets). */
+  ticketRequestsPending: number;
   /** Contract value of approved work orders, cancelled and refunded projects excluded. */
   approvedPipeline: number;
   /** Commissioned projects whose contract value is not fully collected. */
@@ -46,6 +48,7 @@ const EMPTY: DashboardMetrics = {
   activeProjects: 0,
   commissioned: 0,
   openTickets: 0,
+  ticketRequestsPending: 0,
   approvedPipeline: 0,
   commissionedUnpaid: 0,
   outstandingAmount: 0,
@@ -81,6 +84,7 @@ async function readDashboard(): Promise<{ metrics: DashboardMetrics } | { error:
       activeProjects: n(row.active_projects),
       commissioned: n(row.commissioned),
       openTickets: n(row.open_tickets),
+      ticketRequestsPending: n(row.ticket_requests_pending),
       approvedPipeline: n(row.approved_pipeline),
       commissionedUnpaid: n(row.commissioned_unpaid),
       outstandingAmount: n(row.outstanding_amount),

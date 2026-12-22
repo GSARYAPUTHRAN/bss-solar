@@ -19,6 +19,12 @@ import {
   isTicketStatus,
   type TicketFindings,
 } from "@/lib/domain/ticket-workflow";
+import {
+  REJECTED_FILTER,
+  WAITING_FILTER,
+  type SiteTicketBrief,
+  type WaitingRequest,
+} from "@/lib/domain/ticket-approval";
 import type { PlantEquipment } from "@/lib/domain/equipment";
 import type {
   EngineerTicketRow,
@@ -31,6 +37,7 @@ import type {
   TicketListRow,
   TicketSite,
   TicketSiteKind,
+  TicketApproval,
   TicketStatus,
   TicketType,
   UserRole,
@@ -78,11 +85,15 @@ const LIST_COLUMNS_WITHOUT_CHARGES = [
   "kseb_section",
   "panel_brand",
   "inverter_brand",
+  "approval",
+  "approval_by_name",
+  "approval_at",
+  "rejection_reason",
 ].join(", ");
 
 /** What a ticket's detail page reads from the list view (see `byId`). */
 const SITE_COLUMNS =
-  "project_id, assigned_to, client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, assignee_name, created_by_name, service_plant_id, site_kind, plan_type, installer, commissioned_on, location_url, site_completed, system_type, panel_model, panel_count, inverter_model, has_battery, battery_brand, battery_model, battery_capacity, battery_count";
+  "project_id, assigned_to, client_name, client_phone, address, plant_capacity, consumer_number, kseb_section, panel_brand, inverter_brand, assignee_name, created_by_name, service_plant_id, site_kind, plan_type, installer, commissioned_on, location_url, site_completed, system_type, panel_model, panel_count, inverter_model, has_battery, battery_brand, battery_model, battery_capacity, battery_count, approval_by_name";
 
 /**
  * The most sites the ticket form's picker is given — read page by page past
@@ -109,6 +120,8 @@ const SITE_OPTION_COLUMNS = [
   "cancellation",
   "open_tickets",
   "open_ticket_no",
+  "pending_ticket_id",
+  "pending_ticket_no",
 ] as const satisfies readonly (keyof SiteOptionViewRow)[];
 
 type SiteOptionViewRow = Database["public"]["Views"]["ticket_site_options"]["Row"];
@@ -135,6 +148,8 @@ export function toSiteOption(row: SiteOptionRow): SiteOption | null {
     cancellation: row.cancellation ?? null,
     open_tickets: row.open_tickets ?? 0,
     open_ticket_no: row.open_ticket_no,
+    pending_ticket_id: row.pending_ticket_id ?? null,
+    pending_ticket_no: row.pending_ticket_no ?? null,
   };
 }
 
@@ -149,6 +164,12 @@ export interface TicketPageOptions {
    * charges are the office's business (they read as null).
    */
   withCharges?: boolean;
+  /**
+   * List the requests waiting for approval and the rejected ones among the
+   * tickets, unasked. True for coordinators (their own requests); the service
+   * desk has them in "Needs approval" and under the Status filter.
+   */
+  withRequests?: boolean;
 }
 
 const ENGINEER_SORT_COLUMNS = new Set([
@@ -171,6 +192,10 @@ export type TicketSummary = Pick<
   | "assignee_name"
   | "project_id"
 > & {
+  /** A coordinator's request: whether it was let through (missing: approved). */
+  approval?: TicketApproval;
+  /** Who raised it. */
+  created_by?: string | null;
   /** The service-only plant the ticket is for, when it is not a BSS project's. */
   service_plant_id: string | null;
 };
@@ -213,6 +238,7 @@ export function withSite(ticket: ServiceTicket, site: SiteRow | null): ServiceTi
           inverter_brand: site.inverter_brand,
           assignee_name: site.assignee_name,
           created_by_name: site.created_by_name,
+          approval_by_name: site.approval_by_name ?? null,
           service_plant_id: site.service_plant_id ?? null,
           site_kind: isSiteKind(site.site_kind) ? site.site_kind : null,
           plan_type: (site.plan_type ?? null) as PlanType | null,
@@ -248,6 +274,17 @@ export interface TicketCreateInput {
   scheduled_date: string | null;
   nature_of_complaint: string | null;
   created_by: string;
+  /** The form's submission (lib/domain/request-id.ts): one ticket per id. */
+  request_id?: string;
+}
+
+/** A request already raised by one submission of the form (see `byRequestId`). */
+export interface RaisedRequest {
+  id: string;
+  ticket_no: string | null;
+  project_id: string | null;
+  ticket_type: TicketType;
+  nature_of_complaint: string | null;
 }
 
 export interface TicketUpdateInput {
@@ -292,12 +329,15 @@ export const ticketsRepository = {
    * paginated/filtered/sorted page from the flattened view, which returns each
    * viewer only the tickets they may read. `filters.engineer` is an engineer
    * id or "unassigned"; `filters.panel_brand` / `filters.inverter_brand` a
-   * brand or "not_recorded". A page past the end comes back empty with the
+   * brand or "not_recorded". A status counts approved tickets only;
+   * `filters.status` may also be a request's state (REQUEST_FILTER_OPTIONS).
+   * Without one the service desk's list leaves requests out — except in a
+   * search, which finds them too, each marked with its badge. A page past the end comes back empty with the
    * real total; a failed read throws.
    */
   async page(
     params: PageParams,
-    { withCharges = true }: TicketPageOptions = {},
+    { withCharges = true, withRequests = false }: TicketPageOptions = {},
   ): Promise<PageResult<TicketListRow>> {
     const supabase = await createClient();
     const [from, to] = rangeFor(params.page, params.pageSize);
@@ -315,10 +355,17 @@ export const ticketsRepository = {
       if (params.filters.type) {
         query = query.eq("ticket_type", params.filters.type as TicketType);
       }
-      if (params.filters.status) {
-        query = query.eq("status", params.filters.status as TicketStatus);
-      }
       const engineer = params.filters.engineer;
+      const status = params.filters.status;
+      if (status === WAITING_FILTER) {
+        query = query.eq("approval", "pending");
+      } else if (status === REJECTED_FILTER) {
+        query = query.eq("approval", "rejected");
+      } else if (status) {
+        query = query.eq("approval", "approved").eq("status", status as TicketStatus);
+      } else if (!withRequests && (engineer || !search)) {
+        query = query.eq("approval", "approved");
+      }
       if (engineer === UNASSIGNED_ENGINEER_FILTER) {
         query = query.is("assigned_to", null);
       } else if (engineer) {
@@ -474,7 +521,7 @@ export const ticketsRepository = {
     const { data } = await supabase
       .from("service_tickets_list")
       .select(
-        "id, ticket_no, status, scheduled_date, client_name, assigned_to, assignee_name, project_id, service_plant_id",
+        "id, ticket_no, status, scheduled_date, client_name, assigned_to, assignee_name, project_id, service_plant_id, approval, created_by",
       )
       .eq("id", id)
       .maybeSingle();
@@ -521,6 +568,7 @@ export const ticketsRepository = {
       sys_model: visit.sys_model ?? null,
       sys_serial_no: visit.sys_serial_no ?? null,
       spv_make: visit.spv_make ?? null,
+      approval: visit.approval ?? "approved",
     }));
   },
 
@@ -556,7 +604,7 @@ export const ticketsRepository = {
     const { data } = await supabase
       .from("service_tickets")
       .select(
-        "id, ticket_no, ticket_type, status, scheduled_date, service_date, total, created_at, closed_at",
+        "id, ticket_no, ticket_type, status, scheduled_date, service_date, total, created_at, closed_at, approval, rejection_reason",
       )
       .eq("project_id", projectId)
       .order("created_at", { ascending: false });
@@ -646,6 +694,7 @@ export const ticketsRepository = {
         scheduled_date: t.scheduled_date ?? null,
         service_date: t.service_date ?? null,
         nature_of_complaint: t.nature_of_complaint ?? null,
+        approval: t.approval ?? "approved",
       })),
     };
   },
@@ -738,6 +787,95 @@ export const ticketsRepository = {
       console.error("[tickets] coordinator lookup failed:", error);
       return [];
     }
+  },
+
+  /**
+   * The coordinators' requests waiting for a decision, the longest wait first
+   * (`ticket_requests_waiting()`), each with the client, who raised it, how
+   * many of theirs were rejected before, and the plant's other latest tickets.
+   * The office and supervisors only. A failed read throws.
+   */
+  async waitingRequests(): Promise<WaitingRequest[]> {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("ticket_requests_waiting");
+    if (error) throw new Error(`Could not load the requests waiting for approval: ${error.message}`);
+    return (data ?? []).map((row) => ({
+      id: row.id,
+      ticket_no: row.ticket_no ?? null,
+      ticket_type: row.ticket_type,
+      created_at: row.created_at,
+      nature_of_complaint: row.nature_of_complaint ?? null,
+      client_name: row.client_name ?? null,
+      client_phone: row.client_phone ?? null,
+      address: row.address ?? null,
+      plant_capacity: row.plant_capacity ?? null,
+      created_by: row.created_by ?? null,
+      created_by_name: row.created_by_name ?? null,
+      rejected_before: row.rejected_before ?? 0,
+      site_ticket_count: row.site_ticket_count ?? 0,
+      site_tickets: (row.site_tickets ?? []) as unknown as SiteTicketBrief[],
+    }));
+  },
+
+  /**
+   * How many of a person's requests were rejected — for the service desk, who
+   * read every ticket. An unreadable count is logged and reads as none.
+   */
+  async rejectedRequestsBy(profileId: string | null | undefined): Promise<number> {
+    if (!profileId) return 0;
+    const supabase = await createClient();
+    const { count, error } = await supabase
+      .from("service_tickets")
+      .select("id", { count: "exact", head: true })
+      .eq("created_by", profileId)
+      .eq("approval", "rejected");
+    if (error) console.error("[tickets] rejected requests not counted:", error.message);
+    return count ?? 0;
+  },
+
+  /**
+   * Approve a coordinator's request, with who goes and when if already known
+   * (`approve_ticket_request()`: the role, the lock on the row and who decided
+   * are the database's). `wasRejected`: the approver is letting through one
+   * they saw was rejected.
+   */
+  async approveRequest(
+    id: string,
+    input: { assignedTo: string | null; scheduledDate: string | null; wasRejected: boolean },
+  ): Promise<{ error: string | null }> {
+    const supabase = await createClient();
+    const { error } = await supabase.rpc("approve_ticket_request", {
+      p_ticket_id: id,
+      ...(input.assignedTo ? { p_assigned_to: input.assignedTo } : {}),
+      ...(input.scheduledDate ? { p_scheduled_date: input.scheduledDate } : {}),
+      p_was_rejected: input.wasRejected,
+    });
+    return { error: error?.message ?? null };
+  },
+
+  /** Reject a coordinator's request, with the reason they will read (`reject_ticket_request()`). */
+  async rejectRequest(id: string, reason: string): Promise<{ error: string | null }> {
+    const supabase = await createClient();
+    const { error } = await supabase.rpc("reject_ticket_request", {
+      p_ticket_id: id,
+      p_reason: reason,
+    });
+    return { error: error?.message ?? null };
+  },
+
+  /**
+   * The ticket one submission of the request form already raised, or null. A
+   * failed look-up reads as null: the unique index on `request_id` still
+   * refuses a second one.
+   */
+  async byRequestId(requestId: string): Promise<RaisedRequest | null> {
+    const supabase = await createClient();
+    const { data } = await supabase
+      .from("service_tickets")
+      .select("id, ticket_no, project_id, ticket_type, nature_of_complaint")
+      .eq("request_id", requestId)
+      .maybeSingle();
+    return data ?? null;
   },
 
   async create(

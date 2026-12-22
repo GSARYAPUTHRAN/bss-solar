@@ -261,6 +261,37 @@ const EVENTS: { [K in EmittedNotificationType]: EventOf<K> } = {
     coordinatorIds: ["coord-1", "coord-2"],
     notifyOffice: true,
   },
+  "ticket.requested": {
+    type: "ticket.requested",
+    actorId: "coord-1",
+    actorName: "Rahul",
+    ticketId: "t-1",
+    ticketNo: "ST-2026-0001",
+    clientName: "Anil Kumar",
+    ticketType: "adhoc",
+    coordinatorIds: ["coord-1", "coord-2"],
+  },
+  "ticket.request_approved": {
+    type: "ticket.request_approved",
+    actorId: "sup-1",
+    actorName: "Shyam",
+    ticketId: "t-1",
+    ticketNo: "ST-2026-0001",
+    clientName: "Anil Kumar",
+    coordinatorIds: ["coord-1"],
+    engineerName: "Suresh",
+    scheduledDate: "2026-12-28",
+  },
+  "ticket.request_rejected": {
+    type: "ticket.request_rejected",
+    actorId: "sup-1",
+    actorName: "Shyam",
+    ticketId: "t-1",
+    ticketNo: "ST-2026-0001",
+    clientName: "Anil Kumar",
+    coordinatorIds: ["coord-1"],
+    reason: "I called the client, the plant is working.",
+  },
   "ticket.progress": {
     type: "ticket.progress",
     actorId: "sup-1",
@@ -333,6 +364,9 @@ const VARIANTS: NotificationEvent[] = [
   { ...EVENTS["ticket.updated"], reason: "status_changed", status: "completed" },
   { ...EVENTS["ticket.created"], ticketNo: null, clientName: null, ticketType: "routine_6m" },
   { ...EVENTS["ticket.created"], notifyOffice: false },
+  { ...EVENTS["ticket.requested"], ticketNo: null, clientName: null },
+  { ...EVENTS["ticket.request_approved"], ticketNo: null, engineerName: null, scheduledDate: null },
+  { ...EVENTS["ticket.request_rejected"], ticketNo: null, clientName: null },
   { ...EVENTS["ticket.progress"], engineerName: null, scheduledDate: null },
   { ...EVENTS["ticket.progress"], change: "scheduled" },
   { ...EVENTS["ticket.progress"], change: "scheduled", scheduledDate: null },
@@ -498,6 +532,9 @@ describe("audienceFor", () => {
     ["ticket.status_changed", office()],
     ["ticket.updated", only(["eng-1"])],
     ["ticket.created", { office: true, supervisors: true, users: ["coord-1", "coord-2"] }],
+    ["ticket.requested", { office: true, supervisors: true, users: ["coord-1", "coord-2"] }],
+    ["ticket.request_approved", { office: false, supervisors: true, users: ["coord-1"] }],
+    ["ticket.request_rejected", { office: false, supervisors: true, users: ["coord-1"] }],
     ["ticket.progress", { office: false, supervisors: true, users: ["coord-1"] }],
     ["feasibility.expiring", office(["coord-1"])],
     ["feasibility.expired", office(["coord-1"])],
@@ -505,11 +542,17 @@ describe("audienceFor", () => {
     expect(audienceFor(EVENTS[type])).toEqual(audience);
   });
 
-  it("tells the supervisors only about service tickets being raised and moved", () => {
+  it("tells the supervisors only about service tickets being requested, raised, decided and moved", () => {
     const toSupervisors = (Object.keys(EVENTS) as EmittedNotificationType[]).filter(
       (type) => audienceFor(EVENTS[type]).supervisors,
     );
-    expect(toSupervisors.sort()).toEqual(["ticket.created", "ticket.progress"]);
+    expect(toSupervisors.sort()).toEqual([
+      "ticket.created",
+      "ticket.progress",
+      "ticket.request_approved",
+      "ticket.request_rejected",
+      "ticket.requested",
+    ]);
   });
 
   it("tells the office of a new ticket only when someone outside the office raised it", () => {
@@ -664,6 +707,15 @@ describe("withoutRepeats — one action tells a person about a ticket once", () 
       const [, progressOnce] = withoutRepeats([own, progress]);
       expect(heard(progressOnce)).toEqual(["coord-1", "sup-1"]);
     }
+  });
+
+  it("keeps the engineer's own message when a request is approved with them on it", () => {
+    const approved = {
+      ...EVENTS["ticket.request_approved"],
+      actorId: "admin-1",
+    } as NotificationEvent;
+    const [, approvedOnce] = withoutRepeats([EVENTS["ticket.assigned"], approved]);
+    expect(heard(approvedOnce)).toEqual(["coord-1", "sup-1"]);
   });
 
   it("leaves other tickets' events, and a batch with no engineer's message, as they are", () => {
@@ -1204,6 +1256,31 @@ describe("describe — content per type", () => {
     ).toMatchObject({
       title: "New service ticket",
       body: "Routine (6-Month Check) · raised by Rahul",
+    });
+  });
+
+  it("a coordinator's request: asked, approved, rejected with the reason", () => {
+    expect(describeEvent(EVENTS["ticket.requested"])).toMatchObject({
+      title: "Service request ST-2026-0001 needs approval",
+      body: "Anil Kumar · Ad-hoc Issue · raised by Rahul",
+      link: "/tickets/t-1",
+    });
+    expect(describeEvent(EVENTS["ticket.request_approved"])).toMatchObject({
+      title: "Service request ST-2026-0001 approved",
+      body: "Anil Kumar · Suresh · visit on 28 Dec 2026 · by Shyam",
+      link: "/tickets/t-1",
+    });
+    expect(
+      describeEvent({
+        ...EVENTS["ticket.request_approved"],
+        engineerName: null,
+        scheduledDate: null,
+      } as NotificationEvent).body,
+    ).toBe("Anil Kumar · an engineer will be assigned · by Shyam");
+    expect(describeEvent(EVENTS["ticket.request_rejected"])).toMatchObject({
+      title: "Service request ST-2026-0001 rejected",
+      body: "Anil Kumar · Reason: I called the client, the plant is working. · by Shyam",
+      link: "/tickets/t-1",
     });
   });
 

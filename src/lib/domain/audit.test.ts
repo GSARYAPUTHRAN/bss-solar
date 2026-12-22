@@ -7,6 +7,7 @@ import {
   auditHref,
   auditQuery,
   changeParts,
+  columnName,
   conflictChains,
   csvRow,
   csvText,
@@ -90,6 +91,14 @@ describe("the sentence an entry reads as", () => {
     expect(actorLabel({ actorName: null, actorId: null, source: "sql" })).toBe("Database (no signed-in user)");
     expect(actorLabel({ actorName: null, actorId: null, source: "cron" })).toBe("Scheduled job");
     expect(actorLabel({ actorName: null, actorId: ANU, source: "app" })).toBe("Removed account");
+  });
+
+  it("words the decision on a coordinator's request", () => {
+    const names = { u1: "Shyam" } as unknown as Parameters<typeof formatValue>[2];
+    expect(formatValue("approval", "pending", names)).toBe("awaiting approval");
+    expect(formatValue("approval", "approved", names)).toBe("approved");
+    expect(columnName("approval_by")).toBe("decided by");
+    expect(columnName("rejection_reason")).toBe("reason for rejecting");
   });
 
   it("names people by id, formats dates, booleans and empties", () => {
