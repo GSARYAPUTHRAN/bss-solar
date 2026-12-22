@@ -107,7 +107,8 @@ function MemberForm({
         return fail(SERVER_UNREACHABLE_MESSAGE);
       }
       if (result?.ok) {
-        toast.success(result.data.message);
+        if (result.data.warning) toast.warning(result.data.message);
+        else toast.success(result.data.message);
         onSaved();
       }
       return result;

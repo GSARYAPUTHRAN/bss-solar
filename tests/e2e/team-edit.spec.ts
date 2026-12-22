@@ -195,6 +195,61 @@ test("an admin sets a new e-mail and password on a coordinator, who signs in wit
   await stranger.context().close();
 });
 
+test("resetting a password signs the member out where they are, and says so", async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const token = stamp();
+  const name = `Reset Test ${token}`;
+  const email = `reset-${token}@bsssolar.test`;
+  await signIn(page, ACCOUNTS.admin);
+  await addMember(page, { name, email });
+  const phone = await signedInPage(browser, {
+    email,
+    password: PASSWORD,
+    fullName: name,
+    landing: ACCOUNTS.rahul.landing,
+  });
+
+  await openList(page, token);
+  const dialog = await openEdit(page, name);
+  await dialog.getByLabel(/new password/i).fill("Another-Password@1");
+  await dialog.getByRole("button", { name: /save changes/i }).click();
+  await expectFlash(page, /signed out on every device and must sign in again/i);
+
+  await phone.goto("/work-orders");
+  await expect(phone).toHaveURL(/\/login/);
+  await phone.context().close();
+});
+
+test("an admin who resets their own password is told to sign in again", async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const token = stamp();
+  const name = `Own Reset ${token}`;
+  const email = `own-reset-${token}@bsssolar.test`;
+  await signIn(page, ACCOUNTS.admin);
+  await addMember(page, { name, email, role: "Admin" });
+
+  const own = await signedInPage(browser, {
+    email,
+    password: PASSWORD,
+    fullName: name,
+    landing: ACCOUNTS.admin.landing,
+  });
+  await openList(own, token);
+  const dialog = await openEdit(own, name);
+  await dialog.getByLabel(/new password/i).fill("Another-Password@1");
+  await dialog.getByRole("button", { name: /save changes/i }).click();
+  await expectFlash(own, /this one too: sign in again with the new password/i);
+  await own.goto("/team");
+  await expect(own).toHaveURL(/\/login/);
+  await signIn(own, {
+    email,
+    password: "Another-Password@1",
+    fullName: name,
+    landing: ACCOUNTS.admin.landing,
+  });
+  await own.context().close();
+});
+
 test("an admin sees no sign-in fields for another admin, and no Edit for the Super Admin", async ({
   page,
 }) => {
