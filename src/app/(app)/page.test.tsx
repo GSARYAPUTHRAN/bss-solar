@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { formatCurrency } from "@/lib/format";
 import type { DashboardMetrics } from "@/server/data";
@@ -111,6 +111,22 @@ describe("Dashboard — pipeline tiles", () => {
     const closed = tile(/^cancelled \/ refunded$/i);
     expect(closed).toHaveTextContent("0");
     expect(closed).toHaveTextContent("0 cancelled · 0 refunded");
+  });
+
+  it("opens a different list from every tile", async () => {
+    dueCounts.mockResolvedValue({ dueToday: 1, overdue: 0 });
+    await renderDashboard();
+    expect(tile(/^active projects$/i)).toHaveAttribute("href", "/projects?view=list&status=active");
+    expect(tile(/^commissioned$/i)).toHaveAttribute("href", "/projects?view=list&status=completed");
+    expect(tile(/^open tickets$/i)).toHaveAttribute("href", "/tickets");
+    expect(tile(/^approved pipeline$/i)).toHaveAttribute("href", "/work-orders?status=approved");
+    expect(tile(/^outstanding collections$/i)).toHaveAttribute("href", "/collections");
+    const tiles = screen
+      .getAllByRole("region")
+      .flatMap((group) => within(group).queryAllByRole("link"))
+      .map((link) => link.getAttribute("href"));
+    expect(tiles.length).toBeGreaterThanOrEqual(14);
+    expect(new Set(tiles).size).toBe(tiles.length);
   });
 
   it("keeps the existing attention tiles and their links", async () => {

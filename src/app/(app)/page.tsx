@@ -126,18 +126,23 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
           icon={KanbanSquare}
           accent={ACCENT.indigo}
           hint="Excludes cancelled and refunded"
+          href="/projects?view=list&status=active"
         />
         <StatCard
           label="Commissioned"
           value={metrics.commissioned}
           icon={CheckCircle2}
           accent={ACCENT.emerald}
+          href="/projects?view=list&status=completed"
         />
         <StatCard
           label="Open Tickets"
           value={metrics.openTickets}
           icon={Wrench}
           accent={ACCENT.blue}
+          // The list filters by one status; this counts all three still to do.
+          hint="Open, scheduled and in progress"
+          href="/tickets"
         />
         <StatCard
           label="Approved Pipeline"
@@ -145,6 +150,7 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
           icon={IndianRupee}
           accent={ACCENT.emerald}
           hint="Excludes cancelled and refunded projects"
+          href="/work-orders?status=approved"
         />
         {/* Out of every count above; the list holds them for the record. */}
         <StatCard
@@ -173,7 +179,7 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
           icon={Wallet}
           accent={ACCENT.red}
           hint="Balance due on commissioned plants"
-          href="/projects?view=list&status=payment_pending"
+          href="/collections"
         />
         {/* KSEB never renews a feasibility: commission before the deadline. */}
         <StatCard
@@ -364,7 +370,7 @@ function ViewAllLink({ href, label }: { href: string; label: string }) {
     <div className="flex justify-end">
       <Link
         href={href}
-        className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+        className="inline-flex min-h-11 items-center gap-1 text-sm md:min-h-0 font-medium text-primary hover:underline"
       >
         {label}
         <ArrowRight className="h-3.5 w-3.5" />
