@@ -21,6 +21,10 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * handed over before tracking; incentives set, part-paid, paid and unset; and
  * tickets in every status. Rows are compared as JSON text, so a figure that
  * changes its scale ("0" against "0.00") fails too.
+ *
+ * Since 20261226120000 the function also answers ticket_requests_pending, last,
+ * and leaves coordinators' requests out of open_tickets. No request is among
+ * the tickets here, so the figures before it must still not move.
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -110,6 +114,9 @@ const CALLERS: Caller[] = [
   { name: "server context (no RLS)", id: null, role: null },
 ];
 
+/** The current answer as text, less its last column (which the old one never had). */
+const WITHOUT_REQUESTS = `regexp_replace(row_to_json(n)::text, ',"ticket_requests_pending":[0-9]+}$', '}')`;
+
 /** A definition's answer: its row as JSON text, or the error it raised. */
 type Outcome = { row: string } | { error: string };
 
@@ -143,18 +150,18 @@ async function bothAs(
   const both = await as<{ previous: string; current: string }>(
     `select
        (select row_to_json(o)::text from public.dashboard_metrics_previous() o) as previous,
-       (select row_to_json(n)::text from public.dashboard_metrics() n) as current`,
+       (select ${WITHOUT_REQUESTS} from public.dashboard_metrics() n) as current`,
   );
   if ("rows" in both) {
     return { previous: { row: both.rows[0].previous }, current: { row: both.rows[0].current } };
   }
-  const one = async (fn: string): Promise<Outcome> => {
-    const result = await as<{ row: string }>(`select row_to_json(m)::text as row from ${fn}() m`);
+  const one = async (fn: string, row: string): Promise<Outcome> => {
+    const result = await as<{ row: string }>(`select ${row} as row from ${fn}() n`);
     return "rows" in result ? { row: result.rows[0].row } : result;
   };
   return {
-    previous: await one("public.dashboard_metrics_previous"),
-    current: await one("public.dashboard_metrics"),
+    previous: await one("public.dashboard_metrics_previous", "row_to_json(n)::text"),
+    current: await one("public.dashboard_metrics", WITHOUT_REQUESTS),
   };
 }
 
@@ -327,6 +334,7 @@ describe("dashboard_metrics(), one pass over projects_list", () => {
 
   it("returns exactly what the old definition returned, for every kind of caller", async () => {
     await rolledBack(async (db) => {
+      await db.query("delete from public.service_tickets where approval <> 'approved'");
       await db.query(
         PREVIOUS.replace(
           "create function public.dashboard_metrics()",
@@ -378,7 +386,7 @@ describe("dashboard_metrics(), one pass over projects_list", () => {
     });
   });
 
-  it("is unchanged in what it is: the same columns, SECURITY INVOKER, STABLE, its grants", async () => {
+  it("is unchanged in what it is: the same columns and the requests waiting, SECURITY INVOKER, STABLE, its grants", async () => {
     const { rows } = await rolledBack((db) =>
       db.query<{
         args: string;
@@ -404,7 +412,7 @@ describe("dashboard_metrics(), one pass over projects_list", () => {
       {
         args: "",
         result:
-          "TABLE(total_work_orders bigint, pending_approvals bigint, active_projects bigint, commissioned bigint, open_tickets bigint, approved_pipeline numeric, commissioned_unpaid bigint, outstanding_amount numeric, feasibility_expiring bigint, feasibility_extension_cost numeric, incentive_pending numeric, cancelled_projects bigint, refunded_projects bigint, feasibility_expired bigint, documents_pending bigint)",
+          "TABLE(total_work_orders bigint, pending_approvals bigint, active_projects bigint, commissioned bigint, open_tickets bigint, approved_pipeline numeric, commissioned_unpaid bigint, outstanding_amount numeric, feasibility_expiring bigint, feasibility_extension_cost numeric, incentive_pending numeric, cancelled_projects bigint, refunded_projects bigint, feasibility_expired bigint, documents_pending bigint, ticket_requests_pending bigint)",
         definer: false,
         volatile: "s",
         config: ["search_path=public"],
