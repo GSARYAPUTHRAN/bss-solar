@@ -69,6 +69,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Supabase's ports sit in the range Linux hands out to outgoing
+      # connections: now and then one is taken by the time it starts ("address
+      # already in use"). Kept for Supabase alone.
+      - name: Reserve Supabase's ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - name: Start Supabase
         run: npx supabase start
       - name: Export Supabase credentials
@@ -109,6 +114,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Supabase's ports sit in the range Linux hands out to outgoing
+      # connections: now and then one is taken by the time it starts ("address
+      # already in use"). Kept for Supabase alone.
+      - name: Reserve Supabase's ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - name: Start Supabase
         run: npx supabase start
       - name: Export Supabase credentials
