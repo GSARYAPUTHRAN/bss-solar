@@ -211,6 +211,14 @@ test.describe("on a phone", () => {
     await expect(button).toBeInViewport({ ratio: 1 });
     await expectTapTarget(button);
     await expectNoSidewaysScroll(page);
+    // Room to spare: phones' own fonts are wider than this one.
+    await page.setViewportSize({ width: 336, height: 740 });
+    await expectNoSidewaysScroll(page);
+    // And the role's name is not cut short on the narrowest phones in use.
+    await page.setViewportSize({ width: 344, height: 740 });
+    const label = button.getByText(/^(coordinator|engineer)$/i).filter({ visible: true });
+    expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await page.setViewportSize({ width: 360, height: 740 });
 
     await button.click();
     const items = page.getByRole("menu").getByRole("menuitemradio");
