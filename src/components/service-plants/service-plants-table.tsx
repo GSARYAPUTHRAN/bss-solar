@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Plus, SearchX, SunMedium } from "lucide-react";
-import { ServerDataTable } from "@/components/data-table";
+import { RowLink, ServerDataTable } from "@/components/data-table";
 import type { ColumnDef, FilterDef, SearchDef } from "@/components/data-table";
 import { EmptyState } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
@@ -67,7 +67,7 @@ export function ServicePlantsTable({
         const key = clientKey(p);
         return (
           <div className="min-w-0 whitespace-normal">
-            <span className="font-medium break-words hover:underline">{p.client_name}</span>
+            <RowLink href={servicePlantPath(p.id)} className="break-words">{p.client_name}</RowLink>
             {key && <p className="break-words text-xs text-muted-foreground">{key}</p>}
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground md:hidden">
               {p.plant_capacity && <span>{p.plant_capacity}</span>}
@@ -149,7 +149,7 @@ export function ServicePlantsTable({
         title={`No plants match “${q}”`}
         description="Search by name, phone, address or consumer no. A BSS client is under BSS projects. A plant not on record yet? Record it."
         action={
-          <Button asChild className="h-10 max-w-full md:h-8">
+          <Button asChild className="h-11 max-w-full md:h-8">
             <Link href={searchHref(`${SERVICE_PLANTS_PATH}/new`, q)}>
               <Plus className="mr-2 h-4 w-4" />
               <span className="truncate">Record a plant for “{q}”</span>
@@ -177,7 +177,7 @@ export function ServicePlantsTable({
           title="No service-only plants yet"
           description="When a client whose plant BSS did not install asks for a service, record the plant here — or while raising their ticket."
           action={
-            <Button asChild className="h-10 md:h-8">
+            <Button asChild>
               <Link href={`${SERVICE_PLANTS_PATH}/new`}>
                 <Plus className="mr-2 h-4 w-4" /> Record a plant
               </Link>

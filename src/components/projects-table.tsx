@@ -1,7 +1,7 @@
 "use client";
 
 import { KanbanSquare } from "lucide-react";
-import { DataTable, ServerDataTable } from "@/components/data-table";
+import { DataTable, RowLink, ServerDataTable } from "@/components/data-table";
 import type { ColumnDef, FilterDef, SearchDef } from "@/components/data-table";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/layout";
@@ -159,7 +159,7 @@ export function ProjectsTable({
       sortAccessor: (p) => (p.client_name ?? "").toLowerCase(),
       cell: (p) => (
         <div className="min-w-0">
-          <span className="font-medium hover:underline">{p.client_name ?? "Project"}</span>
+          <RowLink href={`/projects/${p.id}`}>{p.client_name ?? "Project"}</RowLink>
           <MobileSummary project={p} showAll={isAdmin} viewerId={viewerId} />
         </div>
       ),
@@ -410,6 +410,7 @@ export function ProjectsTable({
           />
         }
         defaultSort={{ key: "created_at", asc: false }}
+        foldFilters
         getRowHref={(p) => `/projects/${p.id}`}
       />
     );
@@ -425,6 +426,7 @@ export function ProjectsTable({
       initialSort={{ id: "created", asc: false }}
       noun={noun}
       emptyMessage="No projects found."
+      foldFilters
       getRowHref={(p) => `/projects/${p.id}`}
     />
   );

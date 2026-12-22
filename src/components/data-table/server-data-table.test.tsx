@@ -99,6 +99,8 @@ function Server() {
   );
 }
 
+let foldFilters = false;
+
 function Answer({ data }: { data: { rows: Row[]; total: number; wait: Promise<void> | null } }) {
   if (data.wait) use(data.wait);
   return (
@@ -111,6 +113,7 @@ function Answer({ data }: { data: { rows: Row[]; total: number; wait: Promise<vo
       filters={FILTERS}
       search={{ placeholder: "Search", predicate: () => true }}
       noun="work orders"
+      foldFilters={foldFilters}
       emptyState={<p>No work orders yet</p>}
     />
   );
@@ -128,6 +131,7 @@ const rows = (n: number, from = 1): Row[] =>
 let stop: () => void;
 
 beforeEach(() => {
+  foldFilters = false;
   nav.search = "";
   nav.push.mockReset();
   nav.replace.mockReset();
@@ -238,7 +242,7 @@ describe("ServerDataTable — empty", () => {
     // On its way: neither the old "No matches" nor a first-time "No work orders yet".
     expect(screen.queryByText("No matches")).not.toBeInTheDocument();
     expect(screen.queryByText("No work orders yet")).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("");
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveValue("");
 
     await respond();
     expect(screen.getByText("Client 1")).toBeInTheDocument();
@@ -273,5 +277,72 @@ describe("ServerDataTable — empty", () => {
     await press(() => userEvent.setup().click(first));
     expect(nav.replace).toHaveBeenCalledWith("/work-orders", { scroll: false });
     await respond();
+  });
+});
+
+describe("ServerDataTable — on a phone", () => {
+  it("folds the filters behind a button that says how many are on", async () => {
+    foldFilters = true;
+    nav.search = "status=pending";
+    await renderTable();
+    const button = screen.getByRole("button", { name: "Filters, 1 on" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    const panel = document.getElementById(button.getAttribute("aria-controls")!)!;
+    // Out of the way on a phone; from `sm` up the filters are in the toolbar.
+    expect(panel).toHaveClass("hidden", "sm:contents");
+    expect(button).toHaveClass("sm:hidden");
+
+    await userEvent.setup().click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(panel).not.toHaveClass("hidden");
+    expect(within(panel).getAllByRole("combobox")).toHaveLength(2);
+  });
+
+  it("has no such button on a list that did not ask for it", async () => {
+    await renderTable();
+    expect(screen.queryByRole("button", { name: /^filters/i })).not.toBeInTheDocument();
+  });
+
+  it("searches at once on the keyboard's search key", async () => {
+    await renderTable();
+    const box = screen.getByRole("searchbox", { name: "Search" });
+    expect(box).toHaveAttribute("enterkeyhint", "search");
+    await press(() => userEvent.setup().type(box, "meera{Enter}"));
+    expect(nav.replace).toHaveBeenCalledTimes(1);
+    expect(nav.replace.mock.calls[0][0]).toContain("q=meera");
+    await respond();
+  });
+
+  it("goes back to the top of the list on another page, once its rows are in", async () => {
+    answerFor = () => ({ rows: rows(10), total: 25 });
+    await renderTable();
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    const place = vi.spyOn(Element.prototype, "getBoundingClientRect");
+    // The list's top has been scrolled past.
+    place.mockReturnValue({ top: -900 } as DOMRect);
+    await press(() => userEvent.setup().click(screen.getByRole("button", { name: /next/i })));
+    expect(scroll).not.toHaveBeenCalled();
+    await respond();
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "start" });
+
+    // Already in view: nothing moves.
+    scroll.mockClear();
+    place.mockReturnValue({ top: 200 } as DOMRect);
+    await press(() => userEvent.setup().click(screen.getByRole("button", { name: /next/i })));
+    await respond();
+    expect(scroll).not.toHaveBeenCalled();
+    scroll.mockRestore();
+    place.mockRestore();
+  });
+
+  it("stays put when a filter changes", async () => {
+    await renderTable();
+    const place = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ top: -900 } as DOMRect);
+    await pick("Status", "Pending");
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    await respond();
+    expect(scroll).not.toHaveBeenCalled();
+    scroll.mockRestore();
+    place.mockRestore();
   });
 });
