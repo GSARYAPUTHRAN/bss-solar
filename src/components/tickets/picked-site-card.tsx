@@ -81,7 +81,7 @@ function PickedSiteDetails({ picked, today }: { picked: PickedSite; today: strin
                     <p className="break-words text-muted-foreground">{t.nature_of_complaint}</p>
                   )}
                 </div>
-                <TicketStatusBadge status={t.status} />
+                <TicketStatusBadge status={t.status} approval={t.approval} />
               </li>
             ))}
           </ul>

@@ -19,13 +19,15 @@ export type ProjectTicket = Pick<
   | "total"
   | "created_at"
   | "closed_at"
+  | "approval"
+  | "rejection_reason"
 >;
 
 /**
  * Service tickets raised against a project, each linking into the ticket with
  * its live age. The office gets the amount and "New Ticket"; the sale's
- * coordinators "Raise a ticket" — a request the service desk assigns — and
- * never see the charges.
+ * coordinators "Raise a ticket" — a request the supervisor approves first — and
+ * never see the charges. A request waiting or rejected is listed as such.
  *
  * `now` is the server's time (epoch ms) for the ages.
  */
@@ -62,7 +64,7 @@ export function ProjectTicketsSection({
           description={
             office
               ? "Service tickets raised for this project will appear here."
-              : "If the client reports a problem, raise a ticket and the service desk will send an engineer."
+              : "If the client reports a problem, raise a ticket. A supervisor approves it before an engineer is sent."
           }
         />
       ) : (
@@ -80,6 +82,11 @@ export function ProjectTicketsSection({
                     <p className="text-xs text-muted-foreground">
                       {TICKET_TYPE_LABELS[t.ticket_type]} · {formatDate(t.scheduled_date)}
                     </p>
+                    {t.approval === "rejected" && t.rejection_reason && (
+                      <p className="mt-0.5 line-clamp-2 break-words text-xs text-red-700 dark:text-red-300">
+                        Reason: {t.rejection_reason}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -89,13 +96,14 @@ export function ProjectTicketsSection({
                       createdAt: t.created_at,
                       closedAt: t.closed_at,
                       serviceDate: t.service_date,
+                      approval: t.approval,
                     }}
                     now={now}
                   />
                   {office && (
                     <span className="text-sm tabular-nums">{formatCurrency(t.total)}</span>
                   )}
-                  <TicketStatusBadge status={t.status} />
+                  <TicketStatusBadge status={t.status} approval={t.approval} />
                 </div>
               </Link>
             </li>

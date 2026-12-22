@@ -256,6 +256,11 @@ function CountingNote() {
       </summary>
       <ul className="list-disc space-y-1.5 pb-4 pl-9 pr-4 text-muted-foreground">
         <li>
+          A coordinator&apos;s request is counted only once it is{" "}
+          <strong>approved</strong>. Requests waiting for approval and rejected ones are in no
+          figure here.
+        </li>
+        <li>
           A visit is <strong>completed</strong> in the month of its service date. A ticket
           closed without a service date counts on the day it was last updated (India time)
           — in practice the day it was closed.

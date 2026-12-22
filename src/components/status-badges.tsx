@@ -8,6 +8,7 @@ import {
   TONES,
   WORK_ORDER_STATUS,
 } from "@/lib/domain/status";
+import { REQUEST_STATE } from "@/lib/domain/ticket-approval";
 import { paymentSummary, type PaymentSource } from "@/lib/domain/payment";
 import { PLAN_TYPE, stageLabel } from "@/lib/domain/plan";
 import type { FeasibilityStatus } from "@/lib/domain/kseb";
@@ -18,6 +19,7 @@ import type {
   PlanType,
   ProjectCancellation,
   ProjectStage,
+  TicketApproval,
   TicketStatus,
   WorkOrderStatus,
 } from "@/lib/types";
@@ -80,7 +82,21 @@ export function FeasibilityBadge({
   );
 }
 
-export function TicketStatusBadge({ status }: { status: TicketStatus }) {
+/**
+ * A ticket's status — or, for a coordinator's request that is not a service job,
+ * "Awaiting approval" / "Rejected" in its place ("Open" and "Cancelled" would
+ * read as work).
+ */
+export function TicketStatusBadge({
+  status,
+  approval,
+}: {
+  status: TicketStatus;
+  approval?: TicketApproval | null;
+}) {
+  if (approval === "pending" || approval === "rejected") {
+    return <StatusBadge registry={REQUEST_STATE} value={approval} />;
+  }
   return <StatusBadge registry={TICKET_STATUS} value={status} />;
 }
 

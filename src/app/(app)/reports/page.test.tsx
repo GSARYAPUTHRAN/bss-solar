@@ -40,6 +40,7 @@ const METRICS: DashboardMetrics = {
   activeProjects: 14,
   commissioned: 9,
   openTickets: 3,
+  ticketRequestsPending: 2,
   approvedPipeline: 4250000,
   commissionedUnpaid: 2,
   outstandingAmount: 120000,

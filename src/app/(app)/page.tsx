@@ -10,6 +10,7 @@ import {
   Wallet,
   Wrench,
   IndianRupee,
+  ShieldCheck,
   ArrowRight,
   CalendarClock,
   CalendarX,
@@ -158,6 +159,15 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
       </KpiGroup>
 
       <KpiGroup title="Needs attention">
+        {/* A coordinator's request: no engineer is sent until it is approved. */}
+        <StatCard
+          label="Service requests to approve"
+          value={metrics.ticketRequestsPending}
+          icon={ShieldCheck}
+          accent={ACCENT.amber}
+          hint="Raised by coordinators, not counted as open tickets"
+          href="/tickets"
+        />
         {/* Commissioned and handed over, but the money is not fully in. */}
         <StatCard
           label="Commissioned · Unpaid"
@@ -309,7 +319,7 @@ function KpiSkeleton() {
   return (
     <div role="status" aria-busy="true" className="space-y-6">
       <span className="sr-only">Loading the figures…</span>
-      {[7, 6].map((count, group) => (
+      {[7, 7].map((count, group) => (
         <div key={group} aria-hidden className="space-y-3">
           <Skeleton className="h-3 w-32" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
