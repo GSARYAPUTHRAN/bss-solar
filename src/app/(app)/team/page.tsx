@@ -74,6 +74,14 @@ export default async function TeamPage({
         You cannot change your own roles to avoid accidental lock-out. Only the Super Admin
         can change an admin&apos;s role.
       </p>
+      <p className="text-xs text-muted-foreground">
+        <strong>Deleting</strong> team members, sales, projects and payments is
+        for {deleteRolesLabel()} only, and cannot be undone.{" "}
+        {canDeleteRole("admin") &&
+          "Admins can delete coordinators, service engineers and supervisors; only the Super Admin can delete an admin. "}
+        Nobody can delete the Super Admin, and nobody can delete their own
+        account.
+      </p>
       <details className="text-xs text-muted-foreground">
         <summary className="inline-flex min-h-11 cursor-pointer items-center font-medium underline underline-offset-4 md:min-h-0">
           How roles work
@@ -116,14 +124,6 @@ export default async function TeamPage({
             assigned to a supervisor too, like to an engineer. A member who owns or
             shares sales keeps the Coordinator role; adding Supervisor or Service
             Engineer to them is fine.
-          </p>
-          <p>
-            <strong>Deleting</strong> team members, sales, projects and payments is
-            for {deleteRolesLabel()} only, and cannot be undone.{" "}
-            {canDeleteRole("admin") &&
-              "Admins can delete coordinators, service engineers and supervisors; only the Super Admin can delete an admin. "}
-            Nobody can delete the Super Admin, and nobody can delete their own
-            account.
           </p>
           <p>
             There is exactly one <strong>Super Admin</strong> — the highest

@@ -36,7 +36,7 @@ export default async function LoginPage({
               autoComplete="username"
               autoCapitalize="none"
               placeholder="you@bsssolar.in"
-              className="h-11"
+              className="h-11 md:h-11"
               required
             />
           </FormField>
@@ -47,12 +47,12 @@ export default async function LoginPage({
               name="password"
               autoComplete="current-password"
               placeholder="Enter your password"
-              className="h-11"
+              className="h-11 md:h-11"
               required
             />
           </FormField>
 
-          <SubmitButton size="lg" className="h-11 w-full gap-2" loadingText="Signing in…">
+          <SubmitButton size="lg" className="h-11 w-full gap-2 md:h-11" loadingText="Signing in…">
             <LogIn className="h-4 w-4" />
             Sign in
           </SubmitButton>

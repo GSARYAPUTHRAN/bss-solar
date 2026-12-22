@@ -294,7 +294,7 @@ test.describe("team members", () => {
   /** The Team list narrowed to `search` (the list's own search, through the URL). */
   async function openList(page: Page, search: string): Promise<void> {
     await page.goto(`/team?q=${encodeURIComponent(search)}`);
-    await expect(page.getByRole("heading", { name: /team management/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   }
 
   const rowOf = (page: Page, name: string) =>
