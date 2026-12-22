@@ -372,6 +372,49 @@ copy (step 10) never duplicates a payment. So on a DB that was provisioned from
     - **Safe to apply on live data:** one transaction, 10-second lock timeout, `CREATE OR
       REPLACE` with the same signatures and one policy recreated; no table changes, no
       backfill. The previous build only assigns engineers, which the guards still accept.
+40. `20261225120000_security_integrity.sql` — **who did what cannot be written by hand.**
+    - `payments.recorded_by` / `created_at` and `service_tickets.created_by` / `created_at`
+      come from the session for a signed-in person and never change afterwards (blank only
+      once that person's account is deleted). `projects.stage_entered_at` can no longer be
+      written by one. The SQL Editor and the service role keep what they give, so
+      *Restoring a deleted sale* works as before.
+    - `guard_profile_row()` (new, beside `guard_profile_role()`, which is unchanged): a
+      member who is not office changes nothing on their own profile but the role they work
+      in; only the Super Admin changes the Super Admin's row; an id and `created_at` never
+      change, in the SQL Editor either.
+    - The audit log's address comes from `cf-connecting-ip` when the gateway sends it.
+      **After deploying, run the check in [docs/AUDIT.md](docs/AUDIT.md)** (*Checking the
+      recorded address on the hosted project*): it could not be proven beforehand.
+    - `end_user_sessions()` (service role only): the Team page ends a member's sessions
+      after a password reset. **After deploying,** reset a test member's password while
+      they are signed in on a phone: the message says they are signed out on every device,
+      and their next tap shows the sign-in page. If it says the sessions *could not be
+      ended*, the database owner may not delete from `auth.sessions` on this project: tell
+      the developer. A token already handed out still answers *direct* API calls until it
+      expires (an hour by default); the app itself refuses it at once.
+    - **Safe to apply on live data:** one transaction, 10-second lock timeout, new functions
+      and triggers, `CREATE OR REPLACE` with the same signatures; no table changes, no
+      backfill. The previous build already sends the caller's own id and writes none of the
+      protected columns.
+
+#### Pending: only accounts the office made become staff (the next release)
+
+Every new sign-in account gets a coordinator profile (`handle_new_user()`), so the "Allow
+new users to sign up" switch is all that keeps strangers out. Since the 2026-12-25 release
+the Team page marks each account it makes with `app_metadata.bss_staff = true`, which no
+user can write. **Not done yet**, because the build live during a migration must already be
+sending the mark. In the release *after* that one, add a migration that:
+
+1. replaces `handle_new_user()` so that it inserts the profile only
+   `if new.raw_app_meta_data ->> 'bss_staff' = 'true'`, and mirrors it in `schema.sql`;
+2. sets the mark in `supabase/seed.sql` and in every test that creates an account;
+3. makes `supabase/production-bootstrap.sql` *insert* the profile of an account added by
+   hand (today it only updates the one the trigger made).
+
+Accounts that already exist keep their profiles. From then on an account added by hand
+under **Authentication → Users** gets no profile until that script (Step 4) is run for it;
+`scripts/apply-production.mjs` already sends the mark. An account without a profile is
+turned away by the app and by every database rule.
 
 Steps 17–20 are **expand-only**: the currently-deployed build keeps working against them
 (see *Behaviour changes* below). A later release removes what they deprecate — the
@@ -383,7 +426,7 @@ Steps 25–27 are expand-only too; the one thing the previous build can no longe
 commission a solar plant without its brands (see *Behaviour changes* below). A later
 release drops the deprecated `feasibility_periods()` and `feasibility_renewal_fee()`.
 Step 28 is expand-only as well, and so are steps 29–31 (see *Behaviour changes* below)
-and 32–33 and 34–35 (see *Behaviour changes* below).
+and 32–33 and 34–35 (see *Behaviour changes* below), and step 40.
 
 Or, if the project is linked to the CLI, run `npx supabase db push` (the CLI applies
 each file in its own transaction, so the enum rule takes care of itself).
@@ -523,7 +566,7 @@ build runs against it:
   database refuses only while an incentive is set for them, so clear that first (on the
   project page: remove its payments, then save the agreed amount empty).
 
-Keep the gap short by merging `master → production` once CI is green.
+Keep the gap short: release (*Releasing*, below) as soon as CI is green.
 
 #### Sign-in checks from the speed release
 
@@ -592,9 +635,19 @@ Keep the **secret / service_role** key private — server-only (Team → Add Mem
 
 ## Step 2 — Configure Supabase Auth
 
-1. **Authentication → Providers → Email**  
-   - Enable Email provider.  
-   - **Disable “Allow new users to sign up”** (staff accounts are created by admin only).
+1. **Authentication → Sign In / Providers** ⚠️
+   - Enable the Email provider.  
+   - **Turn off “Allow new users to sign up”** (staff accounts are created by admin only).
+     Every new account becomes a coordinator, so with this on, anyone on the internet
+     could make themselves staff.
+   - **Turn off “Allow anonymous sign-ins”**, for the same reason.
+   - Check both from outside, now and after any change to these settings (it only reads,
+     and fails loudly):
+
+     ```bash
+     NEXT_PUBLIC_SUPABASE_URL=https://YOUR-PROJECT-REF.supabase.co \
+     NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_... node scripts/verify-production.mjs
+     ```
 
 2. **Authentication → URL configuration**:  
    - **Site URL**: `https://app.bss-solar.com`  
@@ -604,11 +657,18 @@ Keep the **secret / service_role** key private — server-only (Team → Add Mem
 
 3. For faster onboarding, you may disable **Confirm email** under Email provider until staff accounts are set up.
 
-4. **Harden auth** (defense-in-depth for the app-layer throttling):
-   - **Authentication → Rate Limits / Attack Protection** — keep the default
-     sign-in rate limits enabled; turn on **CAPTCHA** (hCaptcha/Turnstile) if exposed publicly.
-   - **Authentication → Policies** — set a **minimum password length of 12** to match the
-     app's Add-Member validation.
+4. **Harden auth.** The app's own throttle and password rule are best-effort: a password
+   can be guessed, or a short one set, against Supabase Auth directly, so these settings
+   are the real limit. Nothing in the repository can set or see them:
+   - **Minimum password length: 12** (the Email provider's settings), to match the app's
+     Add Member form.
+   - **Leaked-password protection: on** (same place; it needs a paid Supabase plan).
+   - **Authentication → Rate Limits** — keep the default sign-in limits enabled.
+   - *Optional:* **CAPTCHA** (Attack Protection). The sign-in page does not send a CAPTCHA
+     token yet, so turning it on **today would lock everyone out**; it needs a small code
+     change first.
+   - *Not built:* a second factor (TOTP) for the office accounts. Until then, give the
+     Super Admin and the admins long passwords used nowhere else.
 
 ---
 
@@ -650,7 +710,7 @@ Keep the **secret / service_role** key private — server-only (Team → Add Mem
 
 ### Redeploys
 
-Every push to the **`production`** branch auto-deploys when Vercel is configured to use that branch. Merge `master` into `production` when you are ready to release.
+Vercel does not deploy `production` by itself: *Deploy production* asks it to, once the database is migrated. See *Releasing* below. (Preview builds of other branches are Vercel's own.)
 
 ### CI quality gate (recommended branch protection)
 
@@ -660,16 +720,21 @@ throwaway local Supabase), and Playwright E2E. To make green CI a merge
 requirement:
 
 1. **GitHub → Settings → Branches → Add rule** for `master` **and** `production`.
-2. Require a pull request before merging; require the **CI** status checks
-   (`quality`, `integration`, `e2e`) to pass; disallow direct pushes.
-3. Release by merging `master → production` **only after CI is green**, so the
-   branch Vercel deploys can never contain unverified code.
+2. Require a pull request before merging; require the three **CI** status checks
+   (*Typecheck · Lint · Unit · Build*, *RLS & DB integration (local Supabase)*,
+   *End-to-end (Playwright)*) to pass; disallow direct pushes. Do **not** require
+   *Dependency audit (npm)*: it turns red when an advisory is published, whatever the
+   pull request changes. When it is red, update the package it names.
+3. Release (below) **only after CI is green**, so what goes live is never unverified.
+4. **Settings → Environments → `production`**: under *Deployment branches*, allow only
+   `production`. The workflow already refuses to run from another branch; this keeps the
+   secrets from a changed copy of it too, if they are stored on the environment.
 
 ### Automatic production migrations
 
 Vercel builds the Next.js app but does **not** run database migrations, and it
 does **not** deploy `production` on its own (`vercel.json`:
-`git.deploymentEnabled.production = false`). Merging `master → production` runs
+`git.deploymentEnabled.production = false`). Merging a release into `production` runs
 `.github/workflows/deploy-production.yml`, which:
 
 1. applies pending migrations to the production Supabase project (`supabase db push`);
@@ -699,10 +764,19 @@ Enable it once by adding four **repo secrets**
 | `SUPABASE_PROJECT_REF` | Supabase project ref (e.g. from the project URL) |
 | `VERCEL_DEPLOY_HOOK_PRODUCTION` | Vercel → Settings → Git → Deploy Hooks, a hook for branch `production` |
 
-Recommended release flow once secrets are set:
+#### Releasing
 
-1. Merge work into `master` → CI runs the tests. Nothing live changes.
-2. Merge `master → production` → the database is migrated, then Vercel deploys the code.
+1. Merge the work into `master` through its pull request → CI runs the tests. Nothing live
+   changes.
+2. Open a pull request **from `master` into `production`** (`gh pr create --base production
+   --head master`) and wait for the three checks.
+3. The owner merges it with **“Create a merge commit”** — never *Squash* or *Rebase*. Those
+   write new commits that `master` does not have, and the next release then conflicts with
+   itself.
+4. *Deploy production* (GitHub → Actions) migrates the database, then calls the Vercel
+   deploy hook. The new build is live about two minutes later. If *migrate* fails, nothing
+   is deployed: fix the cause and re-run the job.
+5. Run `node scripts/verify-production.mjs` and the new migration's *After deploying* notes.
 
 > Keep every migration **backward compatible** (additive, or safe against the
 > currently-deployed code), since the schema is applied before the new code.
@@ -713,15 +787,10 @@ Recommended release flow once secrets are set:
 # One-time: use the email on your GitHub account (Settings → Emails)
 git config user.email "YOUR-GITHUB-EMAIL"
 git config user.name "gsaryaputhran"
-
-# Then commit and push as usual
-git checkout production
-git merge master
-git commit --allow-empty -m "Deploy with correct author"
-git push origin production
 ```
 
-**CLI deploy (bypasses git author check):**
+**CLI deploy (bypasses git author check).** It migrates nothing: only for re-deploying code
+whose migrations production already has.
 
 ```powershell
 npx vercel login
@@ -1141,7 +1210,7 @@ Smaller deletes, each in its own transaction:
 | Login redirects loop | Supabase Site URL must match your Vercel URL exactly |
 | “Invalid API key” | Re-copy anon key; redeploy Vercel with correct env vars |
 | Add Member fails | `SUPABASE_SERVICE_ROLE_KEY` missing or wrong on Vercel |
-| Coordinator sees dashboard | Clear cache; ensure latest `master` is deployed |
+| Coordinator sees dashboard | Clear cache; ensure the latest `production` is deployed |
 | Git push blocked on Hobby private repo | Commit email must match GitHub/Vercel account, or use `npx vercel --prod` |
 | RLS blocks data | User must exist in `profiles`; check role is `admin` or `coordinator` |
 | `migrate-production` fails with *lock timeout* | A long transaction held a table lock; nothing was applied. Run the *pg_stat_activity* check under *Before merging*, then re-run the job |
@@ -1155,6 +1224,6 @@ Smaller deletes, each in its own transaction:
 ```bash
 # Local against production DB (use prod keys in .env.local — be careful)
 npm run build          # verify production build
-npx supabase db push   # push migration changes to linked project
+npx supabase db push   # push migration changes to linked project (releases do this)
 npx vercel --prod      # deploy from CLI (after vercel login + link)
 ```

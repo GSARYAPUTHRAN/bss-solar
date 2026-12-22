@@ -48,7 +48,7 @@ Also recorded, as **events** (`operation = 'EVENT'`):
 | `audit.enabled` | once, when the log was switched on (nothing before it exists — there is no back-fill) |
 | `auth.login` | a successful sign-in (failed attempts are not) |
 | `team.member_created`, `team.member_deleted` | an account made or removed on the Team page, naming who did it |
-| `team.credentials_changed` | an e-mail, password or name changed on the Team page — *which* fields, never the values |
+| `team.credentials_changed` | an e-mail, password or name changed on the Team page — *which* fields, never the values; for a password, whether the account's open sessions were ended |
 | `import.started`, `import.finished` | a bulk import, with its row counts (every row it wrote is logged as well) |
 | `export.csv`, `export.csv.done`, `export.report` | every download and evidence report from the audit page, with the filters, row count and SHA-256 |
 | `cron.daily` | the daily job's run |
@@ -62,7 +62,8 @@ Also recorded, as **events** (`operation = 'EVENT'`):
 - `push_subscriptions` — device endpoints and push keys (secrets).
 - `deleted_records` — the deletion log itself (and every delete is already in the audit log).
 - `updated_at` columns and other derived columns (`work_orders.plant_capacity_kw`,
-  `projects.stage_entered_at`, the legacy copies on `projects` of the first coordinator
+  `projects.stage_entered_at` — which the database keeps and no signed-in person can
+  write —, the legacy copies on `projects` of the first coordinator
   and their incentive, `updated_by` — which is simply the person already recorded). A
   change to only these records nothing.
 - **Reads.** Who *looked* at what is not logged (it would multiply the volume for little
@@ -76,7 +77,10 @@ Also recorded, as **events** (`operation = 'EVENT'`):
   and the app's server reported. When the address the app forwarded differs from the one
   the database's gateway saw, both are kept (`203.0.113.9 via 76.76.21.21`); the gateway
   address of a normal app request is the app's server. The **account** cannot be forged:
-  it comes from the signed session.
+  it comes from the signed session. Since 2026-12-25 the address *seen* is Cloudflare's
+  `cf-connecting-ip` when the gateway passes it on, and only otherwise the first entry of
+  `x-forwarded-for`, which a direct API caller can choose. Whether the hosted gateway
+  passes it on is **not proven until the check below has been run**.
 - **Changes made with the database owner's password** (SQL Editor, `psql`) are logged with
   `source = 'sql'` and no person. The wipe and reset scripts deliberately silence their
   per-row entries and write one summary event instead.
@@ -147,6 +151,48 @@ from (select at, id, audit_row_hash(a) as h
         from audit_log a
        where table_name = 'payments' and record_id = '<payment id>') s;
 ```
+
+## Checking the recorded address on the hosted project
+
+**Status: not run yet.** The local stack has no Cloudflare in front of it, so this can only
+be checked on production, once, after the 2026-12-25 migration is live. It reads and
+changes nothing (a `GET` of `audit_request_address()`, which only answers the Super Admin
+and returns what the log *would* record for that very request); signing in for it opens an
+ordinary session. In Git Bash, from any computer:
+
+```bash
+API=https://YOUR-PROJECT-REF.supabase.co
+KEY=sb_publishable_...                      # the public key, not the secret one
+read -rp "Super Admin e-mail: " EMAIL; read -rsp "Password: " PASS; echo
+TOKEN=$(E="$EMAIL" P="$PASS" node -p 'JSON.stringify({email:process.env.E,password:process.env.P})' \
+  | curl -s "$API/auth/v1/token?grant_type=password" -H "apikey: $KEY" \
+      -H "content-type: application/json" --data-binary @- \
+  | node -p 'JSON.parse(require("fs").readFileSync(0)).access_token')
+unset PASS
+
+# 1. The forgery: a made-up address in both headers a caller can set.
+curl -s "$API/rest/v1/rpc/audit_request_address" -H "apikey: $KEY" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "X-Forwarded-For: 203.0.113.9" -H "x-bss-client-ip: 203.0.113.9"; echo
+
+# 2. The same, also claiming to be Cloudflare.
+curl -s "$API/rest/v1/rpc/audit_request_address" -H "apikey: $KEY" \
+  -H "Authorization: Bearer $TOKEN" -H "CF-Connecting-IP: 203.0.113.9" \
+  -H "X-Forwarded-For: 203.0.113.9" -H "x-bss-client-ip: 203.0.113.9"; echo
+
+# Your real address, to compare.
+curl -s https://api.ipify.org; echo
+```
+
+- **Pass:** in both answers `recorded` is `203.0.113.9 via <your real address>` and
+  `cf_connecting_ip` is your real address (IPv4 or IPv6). Being refused outright by
+  Cloudflare in request 2 is a pass too.
+- **`cf_connecting_ip` is `null`:** the gateway does not pass the header on. The log then
+  works as it did before 2026-12-25 and the address can still be forged on a direct API call.
+- **`recorded` is just `203.0.113.9`:** the address can be forged; treat it as unproven.
+
+In the last two cases send both answers to the developer. The account in the log is true
+either way. Then write the date and the outcome in the *Status* line above.
 
 ## Answering "who changed X?" in SQL
 
