@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FastForward, PackageCheck, Pencil } from "lucide-react";
+import { ArrowDown, FastForward, PackageCheck, Pencil } from "lucide-react";
 import { requireWorkOrderRole } from "@/lib/auth";
 import { equipmentRepository, projectsRepository, ticketsRepository } from "@/server/data";
 import { paymentsRepository } from "@/server/data/payments.repository";
@@ -20,7 +20,7 @@ import { ProjectPaymentsSection } from "@/components/payments/project-payments-s
 import { CoordinatorIncentivesSection } from "@/components/projects/coordinator-incentives-section";
 import { DocumentsHandoverSection } from "@/components/projects/documents-handover-section";
 import { KsebFeasibilitySection } from "@/components/projects/kseb-feasibility-section";
-import { MilestoneTimeline } from "@/components/projects/milestone-timeline";
+import { METER_STEP_ID, MilestoneTimeline } from "@/components/projects/milestone-timeline";
 import { OwnIncentiveSection } from "@/components/projects/own-incentive-section";
 import { CommissionDialog } from "@/components/projects/plant-equipment-dialogs";
 import { PlantEquipmentSection } from "@/components/projects/plant-equipment-section";
@@ -66,6 +66,7 @@ import {
   unpaidIncentives,
 } from "@/lib/domain/project-settings";
 import { stageLabel } from "@/lib/domain/plan";
+import { COORDINATOR_STAGE, coordinatorStepDue } from "@/lib/domain/project-progress";
 import { canDeleteRole, isOfficeRole } from "@/lib/domain/role";
 import { daysInStage } from "@/lib/domain/stage-clock";
 import { formatDate, nowEpochMs, todayISO } from "@/lib/format";
@@ -136,6 +137,7 @@ export default async function ProjectDetailPage({
   });
 
   const canEditWorkOrder = isOffice || isMember;
+  const meterEditable = isMember && !isOffice && !cancelled && !project.is_completed && !custom;
 
   const stageDays = daysInStage({
     stageEnteredAt: project.stage_entered_at,
@@ -230,7 +232,7 @@ export default async function ProjectDetailPage({
         {!custom && <FeasibilityBadge status={feasibility} />}
         <WhatsAppClientMenu links={whatsapp.links} unavailable={whatsapp.unavailable} />
         {canEditWorkOrder && (
-          <Button variant="outline" className="h-10 md:h-8" asChild>
+          <Button variant="outline" asChild>
             <Link href={`/work-orders/${project.work_order_id}/edit`}>
               <Pencil className="mr-2 h-4 w-4" /> Edit Details
             </Link>
@@ -249,6 +251,24 @@ export default async function ProjectDetailPage({
       )}
 
       {!isOffice && <ClosedProjectBanner project={project} />}
+
+      {/* The one step that is the coordinator's: not left to be found far below. */}
+      {meterEditable && coordinatorStepDue(milestones) && (
+        <div
+          data-testid="meter-step-due"
+          className="flex flex-col gap-2 rounded-md bg-primary/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p>
+            <span className="font-medium">Your step now: {stageLabel(COORDINATOR_STAGE, plan)}.</span>{" "}
+            Update it once the meter is in.
+          </p>
+          <Button asChild>
+            <a href={`#${METER_STEP_ID}`}>
+              <ArrowDown data-icon="inline-start" /> Update this step
+            </a>
+          </Button>
+        </div>
+      )}
 
       <div className="grid gap-4 md:grid-cols-3">
         <ProjectSummaryCard
@@ -298,7 +318,7 @@ export default async function ProjectDetailPage({
                   fields={{ project_id: project.id }}
                   triggerLabel="Delete project"
                   triggerVariant="ghost"
-                  triggerClassName="h-10 w-full text-destructive hover:text-destructive md:h-8"
+                  triggerClassName="w-full text-destructive hover:text-destructive"
                   title="Delete this project?"
                   description="This permanently removes the project and its milestones. Its work order is returned to pending so it can be approved again; service tickets are kept. Coordinator incentives stay with the sale and reappear if it is approved again. This cannot be undone."
                   confirmLabel="Delete project"
@@ -308,7 +328,7 @@ export default async function ProjectDetailPage({
                 <DeleteSaleButton
                   back="projects"
                   projectId={project.id}
-                  triggerClassName="h-10 w-full text-destructive hover:text-destructive md:h-8"
+                  triggerClassName="w-full text-destructive hover:text-destructive"
                   sale={{
                     id: project.work_order_id,
                     clientName: wo?.client_name ?? "",
@@ -337,7 +357,7 @@ export default async function ProjectDetailPage({
             plan={plan}
             canEdit={isOffice && !cancelled}
             // A coordinator of the sale updates the meter step of a live solar plant.
-            meterEditable={isMember && !isOffice && !cancelled && !project.is_completed && !custom}
+            meterEditable={meterEditable}
             today={today}
             stageDays={stageDays}
             brandsMissing={brandsMissing && !project.is_completed}
