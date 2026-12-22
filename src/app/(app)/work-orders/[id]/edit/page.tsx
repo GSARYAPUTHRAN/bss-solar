@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { requireWorkOrderRole } from "@/lib/auth";
+import { eager } from "@/lib/eager";
 import { canEditContractTerms } from "@/lib/domain/payment";
 import { canSetLoanHandler } from "@/lib/domain/loan-handler";
 import { feasibilityDateLocked, siteSurveyLocked } from "@/lib/domain/work-order-feasibility";
@@ -24,13 +25,15 @@ export default async function EditWorkOrderPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ error?: string }>;
 }) {
-  const profile = await requireWorkOrderRole();
   const { id } = await params;
   const { error } = await searchParams;
+  // Scoped by RLS, not by the guard: asked for beside the profile read.
+  const order = eager(workOrdersRepository.byId(id));
+  const profile = await requireWorkOrderRole();
 
   const canSetHandler = canSetLoanHandler(profile.role);
   const [wo, handlerNames] = await Promise.all([
-    workOrdersRepository.byId(id),
+    order,
     canSetHandler ? workOrdersRepository.loanHandlerNames() : Promise.resolve([]),
   ]);
   if (!wo) notFound();

@@ -35,6 +35,7 @@ import { DeleteSaleButton } from "@/components/work-orders/delete-sale-button";
 import { KsebFeesEstimate } from "@/components/work-orders/kseb-fees-estimate";
 import { ClientUpdateCallout, WhatsAppClientButton } from "@/components/whatsapp/whatsapp-buttons";
 import { cn } from "@/lib/utils";
+import { eager } from "@/lib/eager";
 import { formatDate, todayISO } from "@/lib/format";
 import { clientUpdateLinks, startedUpdate } from "@/lib/domain/client-updates";
 import { isSaleCoordinator, teamAuthority } from "@/lib/domain/coordinators";
@@ -58,17 +59,21 @@ export default async function WorkOrderDetailPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ error?: string; wa?: string | string[] }>;
 }) {
-  const profile = await requireWorkOrderRole();
   const { id } = await params;
   const { error, wa } = await searchParams;
+  // Both reads are scoped by RLS, not by the guard, so they start beside the
+  // profile read instead of after it: one round trip less in a row.
+  const sale = eager(
+    Promise.all([workOrdersRepository.byId(id), paymentsRepository.listForWorkOrder(id)]),
+  );
+  const profile = await requireWorkOrderRole();
 
   const isAdmin = isOfficeRole(profile.role);
   // RLS returns nothing for someone else's order, so both reads 404 together.
   // The office may always change the team, so its directory is read beside
   // them rather than after.
-  const [wo, payments, officeDirectory] = await Promise.all([
-    workOrdersRepository.byId(id),
-    paymentsRepository.listForWorkOrder(id),
+  const [[wo, payments], officeDirectory] = await Promise.all([
+    sale,
     isAdmin ? profilesRepository.coordinatorDirectory() : Promise.resolve(null),
   ]);
   if (!wo) notFound();
