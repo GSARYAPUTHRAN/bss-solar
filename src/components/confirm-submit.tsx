@@ -78,7 +78,7 @@ export function ConfirmSubmit({
               Cancel
             </Button>
           </DialogClose>
-          <form action={run}>
+          <form action={run} className="grid sm:block">
             {Object.entries(fields).map(([name, value]) => (
               <input key={name} type="hidden" name={name} value={value} />
             ))}

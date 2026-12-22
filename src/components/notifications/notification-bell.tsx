@@ -59,7 +59,7 @@ export function NotificationBell() {
           <Bell className="size-5" />
           {badge && (
             <span
-              className="absolute top-1.5 right-1.5 flex md:top-0.5 md:right-0.5 h-4.5 min-w-4.5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] leading-none font-semibold text-white ring-2 ring-background dark:bg-red-500"
+              className="absolute top-0.5 right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] leading-none font-semibold text-white ring-2 ring-background dark:bg-red-500"
               aria-hidden
             >
               {badge}
