@@ -30,6 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { WorkOrdersTable } from "@/components/work-orders-table";
 import { ProjectsTable } from "@/components/projects-table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { WAITING_FILTER } from "@/lib/domain/ticket-approval";
 import { formatCurrency } from "@/lib/format";
 import { DASHBOARD_RECENT } from "@/lib/constants";
 import type { DashboardMetrics } from "@/server/data";
@@ -172,7 +173,7 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
           icon={ShieldCheck}
           accent={ACCENT.amber}
           hint="Raised by coordinators"
-          href="/tickets"
+          href={`/tickets?status=${WAITING_FILTER}`}
         />
         {/* Commissioned and handed over, but the money is not fully in. */}
         <StatCard

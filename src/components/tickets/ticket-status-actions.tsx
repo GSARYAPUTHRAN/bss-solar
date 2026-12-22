@@ -82,7 +82,7 @@ export function TicketStatusActions({
   }
 
   const buttonClass =
-    size === "large" ? "h-12 w-full text-base" : "h-10 flex-1 sm:flex-none";
+    size === "large" ? "h-12 w-full text-base" : "h-11 flex-1 sm:flex-none md:h-10";
 
   return (
     <>
@@ -131,13 +131,13 @@ export function TicketStatusActions({
           </DialogHeader>
           <DialogFooter>
             <DialogClose asChild>
-              <Button type="button" variant="outline" className="h-10">
+              <Button type="button" variant="outline" className="h-11 md:h-10">
                 Not yet
               </Button>
             </DialogClose>
             <Button
               type="button"
-              className="h-10"
+              className="h-11 md:h-10"
               onClick={() => confirming && run(confirming)}
             >
               <CheckCircle2 aria-hidden />

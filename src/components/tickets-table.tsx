@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Plus, SearchX, Wrench } from "lucide-react";
-import { DataTable, ServerDataTable } from "@/components/data-table";
+import { DataTable, RowLink, ServerDataTable } from "@/components/data-table";
 import type { ColumnDef, FilterDef, SearchDef } from "@/components/data-table";
 import { EmptyState } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
@@ -158,9 +158,7 @@ export function TicketsTable({
       sortAccessor: (t) => t.ticket_no ?? "",
       cell: (t) => (
         <div className="min-w-0">
-          <span className="font-medium hover:underline">
-            {t.ticket_no ?? t.id.slice(0, 8)}
-          </span>
+          <RowLink href={`/tickets/${t.id}`}>{t.ticket_no ?? t.id.slice(0, 8)}</RowLink>
           <MobileSummary ticket={t} now={now} />
         </div>
       ),
@@ -376,6 +374,7 @@ export function TicketsTable({
         columns={columns}
         filters={filters}
         search={search}
+        foldFilters
         noun="tickets"
         emptyMessage="No tickets found."
         emptyState={emptyState}
@@ -400,6 +399,7 @@ export function TicketsTable({
       columns={columns}
       filters={filters}
       search={search}
+      foldFilters
       noun="tickets"
       emptyMessage="No tickets found."
       emptyState={emptyState}

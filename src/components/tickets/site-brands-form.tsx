@@ -105,7 +105,7 @@ export function SiteBrandsForm({
       ref={toggle}
       type="button"
       variant="outline"
-      className="h-10 w-full justify-start md:h-8 md:w-auto"
+      className="h-11 w-full justify-start md:h-8 md:w-auto"
       onClick={() => {
         if (open) return close();
         focusFirst.current = true;
@@ -157,7 +157,7 @@ export function SiteBrandsForm({
                   placeholder={PLACEHOLDER[kind]}
                   maxLength={BRAND_MAX_LENGTH}
                   autoComplete="off"
-                  className="h-10"
+                  className="h-11 md:h-10"
                 />
                 <datalist id={listId}>
                   {suggestions[kind].map((brand) => (
@@ -171,13 +171,13 @@ export function SiteBrandsForm({
             <Button
               type="button"
               variant="outline"
-              className="h-10 md:h-8"
+              className="h-11 md:h-8"
               onClick={close}
               disabled={pending}
             >
               Cancel
             </Button>
-            <Button type="submit" className="h-10 md:h-8" disabled={pending}>
+            <Button type="submit" className="h-11 md:h-8" disabled={pending}>
               {pending ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />

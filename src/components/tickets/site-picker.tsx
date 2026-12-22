@@ -117,7 +117,7 @@ export function SitePicker({
       aria-invalid={missing || undefined}
       aria-describedby={selected || missing ? detailsId : undefined}
       className={cn(
-        "h-auto min-h-10 w-full justify-between gap-2 px-3 py-2 text-left font-normal whitespace-normal md:min-h-8 md:py-1",
+        "h-auto min-h-11 w-full justify-between gap-2 px-3 py-2 text-left font-normal whitespace-normal md:min-h-8 md:py-1",
         !selected && !recording && "text-muted-foreground",
         className,
       )}
@@ -289,7 +289,7 @@ function SearchedHint({
         <button
           type="button"
           onClick={onOpen}
-          className="inline-flex min-h-10 items-center font-medium text-primary underline-offset-4 hover:underline md:min-h-0"
+          className="inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline md:min-h-0"
         >
           Choose one
         </button>
@@ -307,7 +307,7 @@ function SearchedHint({
         <Button
           type="button"
           variant="outline"
-          className="h-10 md:h-8"
+          className="h-11 md:h-8"
           onClick={onRecordPlant}
         >
           <Plus data-icon="inline-start" /> Plant not installed by BSS — record it
