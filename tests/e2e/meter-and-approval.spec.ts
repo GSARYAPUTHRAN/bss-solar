@@ -73,6 +73,15 @@ test.describe("on a 360 px phone", () => {
     await rahul.goto(projectPath);
     await expect(rahul.getByRole("heading", { name: METER_SALE })).toBeVisible();
 
+    // The page opens with the step that is theirs, and takes them to it.
+    const due = rahul.getByTestId("meter-step-due");
+    await expect(due).toContainText("Your step now: Meter Installation.");
+    await expectTapTarget(due.getByRole("link", { name: "Update this step" }), 44);
+    await due.getByRole("link", { name: "Update this step" }).click();
+    await expect(
+      rahul.getByRole("combobox", { name: "Status for Meter Installation" }),
+    ).toBeInViewport();
+
     // Only the Meter Installation step has a control; no notes box, no other status.
     const status = rahul.getByRole("combobox", { name: "Status for Meter Installation" });
     await expect(status).toBeVisible();
@@ -170,6 +179,14 @@ test.describe("the approval gate", () => {
     await rahul.getByRole("row").filter({ hasText: SALE }).first().click();
     await expect(rahul).toHaveURL(/\/work-orders\/[^/?#]+$/);
     workOrderPath = new URL(rahul.url()).pathname;
+    // They are told what the approval waits for, with the way to add it.
+    await expect(rahul.getByTestId("approve-blocked")).toContainText(
+      "The office can approve this once the site survey date is recorded.",
+    );
+    await expect(rahul.getByRole("link", { name: "Add the date" })).toHaveAttribute(
+      "href",
+      `${workOrderPath}/edit#site_survey_on`,
+    );
     await rahul.context().close();
 
     const admin = await signedInPage(browser, ACCOUNTS.admin);

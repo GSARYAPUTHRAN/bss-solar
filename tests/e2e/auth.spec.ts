@@ -37,7 +37,14 @@ test("supervisor signs in and lands on the service tickets", async ({ page }) =>
 test("invalid credentials show an error and stay on login", async ({ page }) => {
   await signIn(page, COORD.email, "wrong-password");
   await expect(page).toHaveURL(/\/login/);
-  await expect(page.getByText(/invalid|credential/i)).toBeVisible();
+  await expect(page.getByText("Wrong email or password. Check them and try again.")).toBeVisible();
+  // Nothing to type again but what was wrong, and never in the address.
+  await expect(page.getByLabel("Email address")).toHaveValue(COORD.email);
+  await expect(page.getByLabel("Password")).toHaveValue("wrong-password");
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Password").fill(COORD.password);
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await expect(page).toHaveURL(/\/work-orders/);
 });
 
 test("a link cannot put its own words on the sign-in page, or in a toast", async ({ page }) => {
