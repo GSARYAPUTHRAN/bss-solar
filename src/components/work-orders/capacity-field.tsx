@@ -6,7 +6,6 @@ import { capacityProblem, formatKw, parseCapacityKw } from "@/lib/domain/capacit
 import { registrationFee } from "@/lib/domain/kseb";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { TOUCH_INPUT } from "./touch";
 
 /**
  * The plant-capacity input of a SOLAR plan, with a live reading of what the
@@ -56,6 +55,7 @@ export function CapacityField({
         name={name}
         list={listId}
         placeholder="e.g. 3kW"
+        autoComplete="off"
         value={label}
         onChange={(e) => {
           setLabel(e.target.value);
@@ -63,7 +63,6 @@ export function CapacityField({
         }}
         aria-describedby={hintId}
         aria-invalid={invalid || undefined}
-        className={TOUCH_INPUT}
         required
       />
       <datalist id={listId}>

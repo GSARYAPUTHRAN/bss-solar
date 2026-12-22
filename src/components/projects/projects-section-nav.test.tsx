@@ -15,7 +15,7 @@ describe("ProjectsSectionNav", () => {
     expect(plants).toHaveAttribute("aria-current", "page");
     expect(projects).not.toHaveAttribute("aria-current");
     // 40px tabs.
-    expect(plants).toHaveClass("h-10");
+    expect(plants).toHaveClass("h-11");
   });
 
   it("marks BSS projects on the projects page", () => {

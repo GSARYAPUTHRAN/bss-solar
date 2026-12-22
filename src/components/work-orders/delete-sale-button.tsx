@@ -55,7 +55,7 @@ export function DeleteSaleButton({
   sale,
   back,
   projectId,
-  triggerClassName = "h-10 text-destructive hover:text-destructive md:h-8",
+  triggerClassName = "h-11 text-destructive hover:text-destructive md:h-8",
 }: {
   sale: SaleToDelete;
   back?: "projects";

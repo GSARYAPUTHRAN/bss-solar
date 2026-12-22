@@ -9,7 +9,6 @@ import type { SystemType } from "@/lib/domain/plant-details";
 import type { PlanType } from "@/lib/types";
 import { CapacityField } from "./capacity-field";
 import { SystemTypeField } from "./system-type-field";
-import { TOUCH_INPUT } from "./touch";
 
 const CUSTOM_HINT =
   "Custom plans have no KSEB registration, feasibility or KSEB milestones — the project has a single Handover step.";
@@ -76,7 +75,7 @@ export function PlanFields({
             {PLAN_TYPES.map((value) => (
               <label
                 key={value}
-                className="flex min-h-10 cursor-pointer items-center justify-center rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors has-checked:bg-background has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-3 has-focus-visible:ring-ring/50 md:min-h-8"
+                className="flex min-h-11 cursor-pointer items-center justify-center rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors has-checked:bg-background has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-3 has-focus-visible:ring-ring/50 md:min-h-8"
               >
                 <input
                   type="radio"
@@ -122,10 +121,10 @@ export function PlanFields({
               id="plant_capacity"
               name="plant_capacity"
               placeholder="e.g. 1 panel, Inverter + panel"
+              autoComplete="off"
               maxLength={PLAN_LABEL_MAX}
               value={labels.custom}
               onChange={(event) => remember("custom", event.target.value)}
-              className={TOUCH_INPUT}
               required
             />
           </FormField>

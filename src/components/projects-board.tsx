@@ -52,8 +52,7 @@ const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: BOARD_ALL, label: "All projects" },
 ];
 
-// Phones get tall triggers (≥ 40px tap target); desktop keeps the compact size.
-const TRIGGER = "w-full data-[size=default]:h-10 sm:data-[size=default]:h-8";
+const TRIGGER = "w-full";
 
 const LANE = "w-[85vw] max-w-72 shrink-0 snap-start sm:w-72";
 
@@ -210,7 +209,8 @@ export function ProjectsBoard({
               setQuery(e.target.value);
               change({ q: e.target.value });
             }}
-            className="h-10 pl-8 sm:h-8"
+            enterKeyHint="search"
+            className="pl-8"
           />
         </div>
         {/* A search looks across every status, so the status filter rests meanwhile. */}
@@ -409,7 +409,7 @@ const BoardLanes = memo(function BoardLanes({
                 <Button
                   type="button"
                   variant="ghost"
-                  className="h-11 w-full sm:h-10"
+                  className="w-full md:h-10"
                   aria-label={`Show all ${count} in ${lane.label}`}
                   onClick={(event) => {
                     const list = event.currentTarget.parentElement;

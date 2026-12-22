@@ -60,7 +60,7 @@ export function FollowupDialog({
       }}
     >
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" className="h-11 md:h-8" aria-label={`Log a follow-up for ${clientName}`}>
+        <Button type="button" variant="outline" aria-label={`Log a follow-up for ${clientName}`}>
           <MessageSquarePlus className="mr-2 h-4 w-4" aria-hidden />
           Follow-up
         </Button>
@@ -204,11 +204,11 @@ function FollowupForm({
 
       <DialogFooter>
         <DialogClose asChild>
-          <Button type="button" variant="outline" className="h-11 md:h-8">
+          <Button type="button" variant="outline">
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" className="h-11 md:h-8" disabled={pending}>
+        <Button type="submit" disabled={pending}>
           {pending ? (
             <>
               <Loader2 className="animate-spin" data-icon="inline-start" />

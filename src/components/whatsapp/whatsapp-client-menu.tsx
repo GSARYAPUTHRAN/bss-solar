@@ -34,7 +34,7 @@ export function WhatsAppClientMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" className="h-10 md:h-8">
+        <Button variant="outline">
           <MessageCircle className="mr-2 h-4 w-4" aria-hidden />
           WhatsApp client
           <ChevronDown className="ml-1 h-4 w-4" aria-hidden />

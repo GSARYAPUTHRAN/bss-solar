@@ -156,17 +156,17 @@ describe("TeamMemberDialog — the fields", () => {
     expect(within(dialog).getByLabelText(/e-mail/i)).toHaveValue("");
   });
 
-  it("uses 40px tap targets on a phone", async () => {
+  it("uses thumb-sized tap targets on a phone", async () => {
     const { dialog } = await openDialog(RAVEE);
-    // Hidden from the tree while the modal is open, but still the 40px target.
+    // Hidden from the tree while the modal is open, but still a target of 40px.
     expect(
       screen.getByRole("button", { name: "Edit Ravee Kumar", hidden: true }),
-    ).toHaveClass("size-10");
+    ).toHaveClass("size-11");
     for (const label of [/full name/i, /phone/i, /e-mail/i, /new password/i]) {
-      expect(within(dialog).getByLabelText(label)).toHaveClass("h-10");
+      expect(within(dialog).getByLabelText(label)).toHaveClass("h-11");
     }
-    expect(within(dialog).getByRole("button", { name: "Save changes" })).toHaveClass("h-10");
-    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveClass("h-10");
+    expect(within(dialog).getByRole("button", { name: "Save changes" })).toHaveClass("h-11");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveClass("h-11");
   });
 
   it("scrolls inside the screen rather than past it", async () => {

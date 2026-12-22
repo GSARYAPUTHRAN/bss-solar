@@ -56,13 +56,13 @@ function PagerLink({
 }) {
   if (!href) {
     return (
-      <Button type="button" variant="outline" className="h-10 flex-1 sm:flex-none" disabled>
+      <Button type="button" variant="outline" className="h-11 md:h-10 flex-1 sm:flex-none" disabled>
         {children}
       </Button>
     );
   }
   return (
-    <Button asChild variant="outline" className="h-10 flex-1 sm:flex-none">
+    <Button asChild variant="outline" className="h-11 md:h-10 flex-1 sm:flex-none">
       <Link href={href} aria-label={`${label} page`}>
         {children}
       </Link>

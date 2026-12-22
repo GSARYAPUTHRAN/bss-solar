@@ -148,7 +148,7 @@ export function RolesEditor({
             type="button"
             variant="ghost"
             size="icon"
-            className="size-10 shrink-0 md:size-8"
+            className="shrink-0"
             aria-label={`Change roles of ${name}`}
           >
             <Pencil />
@@ -166,13 +166,12 @@ export function RolesEditor({
           <RolesField value={chosen} onChange={setChosen} disabled={pending} />
           <DialogFooter>
             <DialogClose asChild>
-              <Button type="button" variant="outline" className="h-10 md:h-8">
+              <Button type="button" variant="outline">
                 Cancel
               </Button>
             </DialogClose>
             <Button
               type="button"
-              className="h-10 md:h-8"
               disabled={pending || chosen.length === 0}
               onClick={save}
             >

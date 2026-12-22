@@ -11,9 +11,6 @@ import type { MilestoneStatus } from "@/lib/types";
 
 const STATUS_OPTIONS = statusOptions(MILESTONE_STATUS);
 
-/** Phone-first: 44 px controls and 16 px text (no zoom on focus) below `md`. */
-const CONTROL = "h-11 md:h-8";
-
 /**
  * One step's form on the project page. `office`: status, the day it was done,
  * notes (the office updates every step). `meter`: a coordinator of the sale
@@ -68,7 +65,7 @@ export function MilestoneForm({
             // Reopened and completed again in the same visit: back to today.
             if (next === "completed" && initialStatus !== "completed") setDay(today);
           }}
-          className="w-full data-[size=default]:h-11 sm:w-44 md:data-[size=default]:h-8"
+          className="w-full sm:w-44"
           options={STATUS_OPTIONS}
         />
         {status === "completed" && (
@@ -81,7 +78,6 @@ export function MilestoneForm({
               value={day}
               max={today}
               onChange={(event) => setDay(event.target.value)}
-              className={`${CONTROL} text-base md:text-sm`}
             />
           </label>
         )}
@@ -95,7 +91,7 @@ export function MilestoneForm({
             className="min-h-11 flex-1 sm:min-w-40"
           />
         )}
-        <SubmitButton className="h-11 w-full sm:w-auto md:h-8" variant="secondary" loadingText="Saving…">
+        <SubmitButton className="w-full sm:w-auto" variant="secondary" loadingText="Saving…">
           Save
         </SubmitButton>
       </div>

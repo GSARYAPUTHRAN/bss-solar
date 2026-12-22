@@ -32,6 +32,7 @@ vi.mock("@/server/data/profiles.repository", () => ({
 }));
 
 import { revalidatePath } from "next/cache";
+import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
 import { assertLiveSession, requireAdmin, requireDeleter } from "@/lib/auth";
 import { profilesRepository } from "@/server/data";
 import { createTeamMember, deleteTeamMember, updateTeamMember, updateUserRoles } from "./actions";
@@ -147,7 +148,7 @@ describe("createTeamMember", () => {
     for (const role of roles) data.append("roles", role);
     return data;
   }
-  const refused = (message: string) => `REDIRECT:/team/new?error=${encodeURIComponent(message)}`;
+  const refused = (message: string) => ({ ok: false, error: message });
   const ADDED = `REDIRECT:/team?flash=${encodeURIComponent("Team member added.")}`;
 
   it("creates the account with the service role and writes the roles with the admin's own session", async () => {
@@ -192,21 +193,21 @@ describe("createTeamMember", () => {
     ["the Super Admin seat", ["superadmin"], "The Super Admin role cannot be changed here. It is set directly on the database."],
     ["an unknown role", ["owner"], "Invalid role."],
   ])("refuses %s before creating anything", async (_what, roles, message) => {
-    await expect(createTeamMember(newMember(roles))).rejects.toThrow(refused(message));
+    await expect(createTeamMember(newMember(roles))).resolves.toEqual(refused(message));
     expect(adminClient.auth.admin.createUser).not.toHaveBeenCalled();
     expect(profiles.updateMember).not.toHaveBeenCalled();
   });
 
   it("refuses a short password before creating anything", async () => {
-    await expect(createTeamMember(newMember(["coordinator"], { password: "short" }))).rejects.toThrow(
-      /^REDIRECT:\/team\/new\?error=Password%20must%20be%20at%20least/,
+    await expect(createTeamMember(newMember(["coordinator"], { password: "short" }))).resolves.toEqual(
+      refused(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`),
     );
     expect(adminClient.auth.admin.createUser).not.toHaveBeenCalled();
   });
 
   it("removes the new account again when the roles are refused, so the e-mail can be reused", async () => {
     profiles.updateMember.mockResolvedValue({ error: "Only an administrator can change a user role" });
-    await expect(createTeamMember(newMember(["service_engineer"]))).rejects.toThrow(
+    await expect(createTeamMember(newMember(["service_engineer"]))).resolves.toEqual(
       refused("Could not add the member: Only an administrator can change a user role"),
     );
     expect(adminClient.auth.admin.deleteUser).toHaveBeenCalledWith("new-1");
@@ -218,7 +219,7 @@ describe("createTeamMember", () => {
       data: { user: null },
       error: { message: "A user with this email address has already been registered" },
     });
-    await expect(createTeamMember(newMember(["coordinator", "supervisor"]))).rejects.toThrow(
+    await expect(createTeamMember(newMember(["coordinator", "supervisor"]))).resolves.toEqual(
       refused("A user with this email address has already been registered"),
     );
     expect(profiles.updateMember).not.toHaveBeenCalled();

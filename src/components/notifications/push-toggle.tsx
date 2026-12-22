@@ -129,7 +129,7 @@ export function PushToggle({
         <Button
           type="button"
           variant={state === "on" ? "outline" : "default"}
-          className={cn("h-10 shrink-0 px-4", !compact && "w-full sm:w-auto")}
+          className={cn("h-11 md:h-10 shrink-0 px-4", !compact && "w-full sm:w-auto")}
           onClick={toggle}
           disabled={busy}
           aria-busy={busy}

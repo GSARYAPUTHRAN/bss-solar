@@ -376,7 +376,7 @@ describe("ProjectsTable — sorting", () => {
     return screen
       .getAllByRole("row")
       .slice(1)
-      .map((r) => within(r).getAllByRole("cell")[0].querySelector("span")?.textContent ?? "");
+      .map((r) => within(r).getAllByRole("cell")[0].querySelector("a")?.textContent ?? "");
   }
 
   it("sorts the Incentive column by the sale's incentive total", async () => {
@@ -654,7 +654,7 @@ describe("ProjectsTable — days in stage", () => {
       screen
         .getAllByRole("row")
         .slice(1)
-        .map((r) => within(r).getAllByRole("cell")[0].querySelector("span")?.textContent ?? "");
+        .map((r) => within(r).getAllByRole("cell")[0].querySelector("a")?.textContent ?? "");
 
     await user.click(screen.getByRole("button", { name: "In stage" }));
     expect(order()).toEqual(["Closed", "Week", "Month"]);

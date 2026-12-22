@@ -24,8 +24,11 @@ import {
 import { DataPagination } from "@/components/data-pagination";
 import { searchHref } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { FilterFold } from "./filter-fold";
 import { NoMatches } from "./no-matches";
+import { rowClicks } from "./row-link";
 import { useDataTable } from "./use-data-table";
+import { useListTop } from "./use-list-top";
 import type { ColumnDef, FilterDef, SearchAllDef, SearchDef, SortState } from "./types";
 
 export interface DataTableProps<T> {
@@ -53,6 +56,8 @@ export interface DataTableProps<T> {
   onRowClick?: (row: T) => void;
   /** Extra controls rendered at the end of the toolbar. */
   toolbarEnd?: ReactNode;
+  /** On a phone, keep the filters behind a "Filters" button (a list with many). */
+  foldFilters?: boolean;
 }
 
 export function DataTable<T>({
@@ -70,6 +75,7 @@ export function DataTable<T>({
   getRowHref,
   onRowClick,
   toolbarEnd,
+  foldFilters = false,
 }: DataTableProps<T>) {
   const router = useRouter();
   const visibleColumns = columns.filter((c) => !c.hidden);
@@ -89,20 +95,47 @@ export function DataTable<T>({
   const term = table.query.trim();
   const searchAllHref = searchAll && term ? searchHref(searchAll.href, term) : null;
 
-  function handleRowClick(row: T) {
-    const href = getRowHref?.(row);
-    if (href) router.push(href);
-    else onRowClick?.(row);
+  const { listRef, turning } = useListTop(`${table.page}/${table.pageSize}`);
+
+  function clicksOn(row: T) {
+    if (getRowHref) return rowClicks(getRowHref(row), (href) => router.push(href));
+    return onRowClick ? { onClick: () => onRowClick(row) } : undefined;
   }
 
+  const filterControls = visibleFilters.map((filter) => (
+    <Select
+      key={filter.id}
+      value={table.filterValues[filter.id] ?? "all"}
+      onValueChange={(v) => table.setFilterValue(filter.id, v)}
+    >
+      <SelectTrigger
+        aria-label={filter.placeholder}
+        className={cn("w-full sm:w-44", filter.widthClass)}
+      >
+        <SelectValue placeholder={filter.placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {filter.options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  ));
+  const filtersOn = visibleFilters.filter(
+    (f) => (table.filterValues[f.id] ?? "all") !== "all",
+  ).length;
+
   return (
-    <Card className="p-4">
+    <Card ref={listRef} className="scroll-mt-18 p-4">
       {hasToolbar && (
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           {search && (
             <div className="relative flex-1 sm:min-w-64">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
+                type="search"
                 placeholder={search.placeholder ?? "Search…"}
                 value={table.query}
                 onChange={(e) => table.setQuery(e.target.value)}
@@ -113,35 +146,16 @@ export function DataTable<T>({
                     router.push(searchAllHref);
                   }
                 }}
-                enterKeyHint={searchAll ? "search" : undefined}
-                className="h-10 pl-8 sm:h-8"
+                enterKeyHint="search"
+                className="pl-8"
               />
             </div>
           )}
-          {visibleFilters.map((filter) => (
-            <Select
-              key={filter.id}
-              value={table.filterValues[filter.id] ?? "all"}
-              onValueChange={(v) => table.setFilterValue(filter.id, v)}
-            >
-              <SelectTrigger
-                aria-label={filter.placeholder}
-                className={cn(
-                  "w-full data-[size=default]:h-10 sm:w-44 sm:data-[size=default]:h-8",
-                  filter.widthClass,
-                )}
-              >
-                <SelectValue placeholder={filter.placeholder} />
-              </SelectTrigger>
-              <SelectContent>
-                {filter.options.map((o) => (
-                  <SelectItem key={o.value} value={o.value}>
-                    {o.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ))}
+          {foldFilters && visibleFilters.length > 0 ? (
+            <FilterFold active={filtersOn}>{filterControls}</FilterFold>
+          ) : (
+            filterControls
+          )}
           {toolbarEnd}
         </div>
       )}
@@ -168,7 +182,7 @@ export function DataTable<T>({
                     <button
                       type="button"
                       onClick={() => table.toggleSort(col.id)}
-                      className="flex items-center gap-1 hover:text-foreground"
+                      className="flex min-h-11 items-center gap-1 hover:text-foreground md:min-h-0"
                     >
                       {col.header}
                       <ArrowUpDown className="h-3.5 w-3.5" />
@@ -208,7 +222,7 @@ export function DataTable<T>({
                 <TableRow
                   key={getRowId(row)}
                   className={clickable ? "cursor-pointer" : undefined}
-                  onClick={clickable ? () => handleRowClick(row) : undefined}
+                  {...clicksOn(row)}
                 >
                   {visibleColumns.map((col) => (
                     <TableCell key={col.id} className={col.className}>
@@ -227,8 +241,14 @@ export function DataTable<T>({
         pageSize={table.pageSize}
         total={table.total}
         noun={noun}
-        onPageChange={table.setPage}
-        onPageSizeChange={table.setPageSize}
+        onPageChange={(p) => {
+          turning();
+          table.setPage(p);
+        }}
+        onPageSizeChange={(s) => {
+          turning();
+          table.setPageSize(s);
+        }}
       />
     </Card>
   );

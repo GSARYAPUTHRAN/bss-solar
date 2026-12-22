@@ -47,7 +47,7 @@ export function LedgerEntryDelete({
       triggerLabel={<Trash2 />}
       triggerAriaLabel={`Delete ${entryName(payment)}`}
       triggerVariant="ghost"
-      triggerClassName="size-10 p-0 text-destructive hover:text-destructive md:size-8"
+      triggerClassName="size-11 p-0 text-destructive hover:text-destructive md:size-8"
       title={`Delete this ${noun(payment)}?`}
       description={ledgerDeleteDescription(payment)}
       confirmLabel={`Delete ${noun(payment)}`}

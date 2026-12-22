@@ -16,9 +16,9 @@ vi.mock("next/link", () => ({
 const HINT = "12 commissioned plants with a balance still to collect from their clients";
 
 /**
- * A tile sits in a grid. Its hint is one line cut with an ellipsis, so the
+ * A tile sits in a grid. Its hint is two lines, then an ellipsis, so the
  * tile (the grid item: the link, or the card when there is none) must be
- * allowed to shrink below that line's width — else a long hint widens the
+ * allowed to shrink below the hint's width — else a long hint widens the
  * whole page on a phone (the dashboard did, by 110 px at 375 px).
  */
 describe("StatCard", () => {
@@ -27,7 +27,7 @@ describe("StatCard", () => {
     const link = screen.getByRole("link");
     expect(link).toHaveClass("min-w-0");
     expect(link.firstElementChild).toHaveClass("min-w-0");
-    expect(screen.getByText(HINT)).toHaveClass("truncate");
+    expect(screen.getByText(HINT)).toHaveClass("line-clamp-2");
   });
 
   it("lets a tile without a link shrink too", () => {

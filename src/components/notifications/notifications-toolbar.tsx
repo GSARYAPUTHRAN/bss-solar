@@ -53,7 +53,7 @@ export function NotificationsToolbar() {
       <Button
         type="button"
         variant="outline"
-        className="h-10"
+        className="h-11 md:h-10"
         onClick={onMarkAll}
         disabled={unreadCount === 0 || markingAll}
       >
@@ -67,7 +67,7 @@ export function NotificationsToolbar() {
       <Button
         type="button"
         variant="outline"
-        className="h-10"
+        className="h-11 md:h-10"
         onClick={onClearRead}
         disabled={clearing}
       >

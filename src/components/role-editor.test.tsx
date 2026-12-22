@@ -130,10 +130,10 @@ describe("RolesEditor", () => {
     const user = userEvent.setup();
     render(<RolesEditor {...FAISAL} roles={["coordinator"]} role="coordinator" />);
     const pencil = screen.getByRole("button", { name: "Change roles of Faisal Hameed" });
-    expect(pencil).toHaveClass("size-10");
+    expect(pencil).toHaveClass("size-11");
     await user.click(pencil);
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: "Save roles" })).toHaveClass("h-10");
-    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveClass("h-10");
+    expect(within(dialog).getByRole("button", { name: "Save roles" })).toHaveClass("h-11");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveClass("h-11");
   });
 });
