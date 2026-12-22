@@ -20,8 +20,9 @@ function amountValue(value: number | null | undefined): string {
  * The contract terms: total cost and booking advance.
  *
  * An advance larger than the total is blocked in the browser with the server's
- * own message, so nobody waits on a send that can only be refused. When `locked` (a coordinator, once the office has reviewed the order —
- * see `canEditContractTerms`) the values are shown read-only and left out of
+ * own message, so nobody waits on a send that can only be refused. When `locked`
+ * (a coordinator, once the office has reviewed the order — see
+ * `canEditContractTerms`) the values are shown read-only and left out of
  * the submission; the server keeps the stored terms.
  */
 export function ContractTermsFields({
