@@ -57,6 +57,9 @@ import { createFixtures, uniqueTag } from "./fixtures";
  * so every chain that replays an older definition of one of them (the
  * 2026-12-17 schema, multi-role and service-only plants migrations) ends with
  * it.
+ *
+ * 20261225120000 (who recorded what) redefines only audit_row_change() and
+ * team_update_profile(), which no chain below replays: it stands on its own.
  */
 const svc = serviceClient();
 const fx = createFixtures(svc);
@@ -202,6 +205,7 @@ describe.each([
   ["20261221120100", "the plant details migration"],
   ["20261223120000", "the system type and loan handler migration"],
   ["20261224120000", "the supervisor-assignable migration"],
+  ["20261225120000", "the security integrity migration"],
 ])("re-running %s", (prefixes, what) => {
   it(`${what} changes nothing, twice over`, async () => {
     await fx.approvedProject({

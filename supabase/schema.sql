@@ -4606,6 +4606,119 @@ $$;
 revoke execute on function import_projects(jsonb, uuid, boolean) from public, anon;
 grant execute on function import_projects(jsonb, uuid, boolean) to authenticated, service_role;
 
+-- ---- Who recorded it, and when (2026-12-25) ---------------------------------
+-- A ledger entry and a ticket name the person who made them. For a signed-in
+-- caller that is the session's user, now, whatever the request says, and it is
+-- never re-attributed or re-dated; the foreign key's ON DELETE SET NULL (the
+-- member's profile is already gone) passes. A server context (the service
+-- role, the SQL editor, the seed, a restore) keeps what it gives.
+create or replace function stamp_payment_recorder()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    new.recorded_by := auth.uid();
+    new.created_at := now();
+    new.updated_at := now();
+    return new;
+  end if;
+  new.created_at := old.created_at;
+  if new.recorded_by is distinct from old.recorded_by
+     and (new.recorded_by is not null
+          or exists (select 1 from profiles where id = old.recorded_by)) then
+    new.recorded_by := old.recorded_by;
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function stamp_payment_recorder() from public, anon, authenticated;
+create or replace trigger t_payment_stamp before insert or update on payments
+  for each row execute function stamp_payment_recorder();
+
+-- Named to run after t_ticket_guard, which refuses an engineer's change to
+-- anything but the status before this could quietly undo it. A coordinator's
+-- request is not stamped but refused in anyone else's name, as before
+-- (ticket_coordinator_insert; its dates are guard_service_ticket's).
+create or replace function stamp_ticket_creator()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    if public.can_manage_tickets() then
+      new.created_by := auth.uid();
+      new.created_at := now();
+      new.updated_at := now();
+    end if;
+    return new;
+  end if;
+  new.created_at := old.created_at;
+  if new.created_by is distinct from old.created_by
+     and (new.created_by is not null
+          or exists (select 1 from profiles where id = old.created_by)) then
+    new.created_by := old.created_by;
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function stamp_ticket_creator() from public, anon, authenticated;
+create or replace trigger t_ticket_stamp before insert or update on service_tickets
+  for each row execute function stamp_ticket_creator();
+
+-- "Days in stage" is the database's to keep: the audit log leaves
+-- stage_entered_at out as derived, so a signed-in caller may not write it.
+-- Named to run before t_proj_stage_entered, which then restamps a real change
+-- of stage as ever.
+create or replace function guard_project_stage_clock()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null then
+    new.stage_entered_at := case when tg_op = 'INSERT' then now() else old.stage_entered_at end;
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function guard_project_stage_clock() from public, anon, authenticated;
+create or replace trigger t_proj_stage_clock before insert or update of stage_entered_at on projects
+  for each row execute function guard_project_stage_clock();
+
+-- ---- The rest of a profile row (2026-12-25) ---------------------------------
+-- guard_profile_role() rules on the roles; this on every other column, after
+-- it (the trigger's name sorts later, so its refusals keep their wording):
+--   * the id and the day a member was added never change, in any context;
+--   * nobody but the Super Admin changes anything on the Super Admin's row;
+--   * someone who is not office changes nothing on their own row but the role
+--     they work in: names and phones are the office's (the Team page), because
+--     a name is what sales, tickets and the audit log show.
+create or replace function guard_profile_row()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.id is distinct from old.id or new.created_at is distinct from old.created_at then
+    raise exception 'A member''s id and the day they were added never change'
+      using errcode = '42501';
+  end if;
+  if auth.uid() is null then
+    return new;
+  end if;
+  if 'superadmin' = any (old.roles) and old.id is distinct from auth.uid() then
+    raise exception 'Only the Super Admin can change the Super Admin''s account'
+      using errcode = '42501';
+  end if;
+  if not public.is_admin()
+     and (to_jsonb(new) - 'role') is distinct from (to_jsonb(old) - 'role') then
+    raise exception 'Only the office can change a member''s details'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function guard_profile_row() from public, anon, authenticated;
+create or replace trigger t_profiles_guard_row before update on profiles
+  for each row execute function guard_profile_row();
+
 -- ============ AUDIT LOG ============
 -- Who changed what, to which value, and when (docs/AUDIT.md). One generic
 -- AFTER row trigger on every audited table writes to the append-only,
@@ -4851,6 +4964,29 @@ $$;
 revoke execute on function audit_label(text, jsonb) from public, anon, authenticated, service_role;
 
 -- The generic row trigger. Trigger arguments are the columns to leave out.
+-- The address an entry records. The API gateway sees only the app's server, so
+-- the app forwards the person's own (x-bss-client-ip): that is what the caller
+-- SAYS. When it differs from the address SEEN, both are kept ('<said> via
+-- <seen>'), so a value typed into a direct API call shows up for what it is.
+-- Seen is cf-connecting-ip, which Cloudflare (in front of the hosted API)
+-- overwrites with the connecting address; x-forwarded-for's first entry, which
+-- the caller can choose, is only the fallback where there is no such header.
+create or replace function audit_caller_ip(p_headers jsonb)
+returns text language plpgsql immutable set search_path = public as $$
+declare
+  v_seen text := coalesce(
+    nullif(btrim(p_headers ->> 'cf-connecting-ip'), ''),
+    nullif(btrim(split_part(coalesce(p_headers ->> 'x-forwarded-for', ''), ',', 1)), ''));
+  v_said text := nullif(btrim(p_headers ->> 'x-bss-client-ip'), '');
+begin
+  if v_said is not null and v_said is distinct from v_seen then
+    return left(v_said || coalesce(' via ' || v_seen, ''), 128);
+  end if;
+  return left(v_seen, 128);
+end;
+$$;
+revoke execute on function audit_caller_ip(jsonb) from public, anon, authenticated, service_role;
+
 create or replace function audit_row_change()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
@@ -4953,19 +5089,11 @@ begin
       from profiles p where p.id = v_actor;
   end if;
 
-  -- The caller's address and browser. The API gateway sees only the app's
-  -- server, so the app forwards the person's own (x-bss-client-*). Those are
-  -- what the caller SAYS: when they differ from the address the gateway saw,
-  -- both are kept ('<said> via <seen>'), so a value typed into a direct API
-  -- call shows up for what it is. The account (actor) cannot be forged.
+  -- The caller's address (audit_caller_ip) and browser. The browser is what
+  -- the caller says; the account (actor) cannot be forged.
   if v_headers is json object then
     v_h := v_headers::jsonb;
-    v_ip := nullif(btrim(split_part(coalesce(v_h ->> 'x-forwarded-for', ''), ',', 1)), '');
-    v_setting := nullif(btrim(v_h ->> 'x-bss-client-ip'), '');
-    if v_setting is not null and v_setting is distinct from v_ip then
-      v_ip := v_setting || coalesce(' via ' || v_ip, '');
-    end if;
-    v_ip := left(v_ip, 128);
+    v_ip := audit_caller_ip(v_h);
     v_ua := left(coalesce(nullif(v_h ->> 'x-bss-client-ua', ''), v_h ->> 'user-agent'), 300);
   end if;
 
@@ -4991,6 +5119,27 @@ begin
 end;
 $$;
 revoke execute on function audit_row_change() from public, anon, authenticated, service_role;
+
+-- What the log would record as this very request's address, and the headers it
+-- came from: the read-only way to check the hosted gateway (docs/AUDIT.md).
+-- Super Admin only.
+create or replace function audit_request_address()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  v_h jsonb := coalesce(nullif(current_setting('request.headers', true), ''), '{}')::jsonb;
+begin
+  if not public.is_superadmin() then
+    raise exception 'Only the Super Admin can read the audit log' using errcode = '42501';
+  end if;
+  return jsonb_build_object(
+    'recorded', audit_caller_ip(v_h),
+    'cf_connecting_ip', v_h ->> 'cf-connecting-ip',
+    'x_forwarded_for', v_h ->> 'x-forwarded-for',
+    'x_bss_client_ip', v_h ->> 'x-bss-client-ip');
+end;
+$$;
+revoke execute on function audit_request_address() from public, anon, service_role;
+grant execute on function audit_request_address() to authenticated;
 
 -- ============ SERVER-SIDE ATTRIBUTION ============
 -- The service role has no auth.uid(). A server action that must write on a
@@ -5020,6 +5169,11 @@ begin
     raise exception 'Only office staff can change a team member'
       using errcode = '42501';
   end if;
+  if p_actor is distinct from p_id
+     and exists (select 1 from profiles where id = p_id and 'superadmin' = any (roles)) then
+    raise exception 'Only the Super Admin can change the Super Admin''s account'
+      using errcode = '42501';
+  end if;
   perform audit_set_actor(p_actor, 'service');
   update profiles
      set full_name = case when p_patch ? 'full_name' then p_patch ->> 'full_name' else full_name end,
@@ -5029,6 +5183,24 @@ end;
 $$;
 revoke execute on function team_update_profile(uuid, uuid, jsonb) from public, anon, authenticated;
 grant execute on function team_update_profile(uuid, uuid, jsonb) to service_role;
+
+-- Ends every session of one account (after the office resets its password):
+-- the refresh tokens go with the sessions (on delete cascade), so no device can
+-- renew, and the app's proxy refuses the old session on its next request.
+-- Resolves to how many it ended: 0 when Auth had already done it. The server's
+-- service role only.
+create or replace function end_user_sessions(p_user uuid)
+returns integer language plpgsql security definer set search_path = public as $$
+declare
+  v_ended integer;
+begin
+  delete from auth.sessions where user_id = p_user;
+  get diagnostics v_ended = row_count;
+  return v_ended;
+end;
+$$;
+revoke execute on function end_user_sessions(uuid) from public, anon, authenticated;
+grant execute on function end_user_sessions(uuid) to service_role;
 
 -- An event that is not a row change: an export, a sign-in, a member removed
 -- through the sign-in service, an import's totals, the daily job. Written by
@@ -5367,8 +5539,8 @@ revoke execute on function audit_drop_month(date, text, integer) from public, an
 select audit_ensure_partitions(3);
 
 -- Noise left out of every table: updated_at (touched on every write). On top:
---   projects            stage_entered_at (restamped by trigger from current_stage, which IS
---                       logged), the legacy copies of the first coordinator and of their
+--   projects            stage_entered_at (kept by trigger from current_stage, which IS
+--                       logged; no signed-in caller can write it), the legacy copies of the first coordinator and of their
 --                       incentive (the real rows are work_order_coordinators and
 --                       coordinator_incentives)
 --   work_orders         plant_capacity_kw (generated from plant_capacity)
