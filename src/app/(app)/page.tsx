@@ -30,7 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { WorkOrdersTable } from "@/components/work-orders-table";
 import { ProjectsTable } from "@/components/projects-table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { WAITING_FILTER } from "@/lib/domain/ticket-approval";
+import { SHOW_ALL_REQUESTS } from "@/components/tickets/waiting-requests";
 import { formatCurrency } from "@/lib/format";
 import { DASHBOARD_RECENT } from "@/lib/constants";
 import type { DashboardMetrics } from "@/server/data";
@@ -173,7 +173,8 @@ async function DashboardKpis({ metrics: reading }: { metrics: Promise<DashboardM
           icon={ShieldCheck}
           accent={ACCENT.amber}
           hint="Raised by coordinators"
-          href={`/tickets?status=${WAITING_FILTER}`}
+          // Not the list's status filter: that view leaves out Approve and Reject.
+          href={`/tickets?${SHOW_ALL_REQUESTS}=all`}
         />
         {/* Commissioned and handed over, but the money is not fully in. */}
         <StatCard

@@ -171,7 +171,7 @@ test("on a PC the office approves one from the list, seeing how many of theirs w
     await expect(tile).toBeVisible();
     await shot(office, "1440-dashboard");
     await tile.click();
-    await expect(office).toHaveURL(/\/tickets\?status=awaiting_approval$/);
+    await expect(office).toHaveURL(/\/tickets\?requests=all$/);
   });
 
   await test.step("rejects one, and approves another, without leaving the list", async () => {
@@ -187,7 +187,7 @@ test("on a PC the office approves one from the list, seeing how many of theirs w
     await office.getByRole("dialog").getByRole("button", { name: "Approve", exact: true }).click();
     await expectFlash(office, new RegExp(`${second} approved`));
     await expect(card(office, second)).toHaveCount(0);
-    await expect(office).toHaveURL(/\/tickets$/);
+    await expect(office).toHaveURL(/\/tickets\?requests=all$/);
     // It is an ordinary ticket in the table below now.
     await expect(office.getByRole("row").filter({ hasText: second })).toContainText("Open");
   });
