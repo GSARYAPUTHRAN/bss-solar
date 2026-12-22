@@ -9,7 +9,7 @@ import { canManageTickets, isOfficeRole } from "@/lib/domain/role";
 import { siteForQuery } from "@/lib/domain/service-plant";
 import { todayISO } from "@/lib/format";
 
-export const metadata = { title: "New Service Ticket" };
+export const metadata = { title: "New service ticket" };
 
 type SearchParams = {
   error?: string;
@@ -96,7 +96,7 @@ export default async function NewTicketPage({
   return (
     <Page size="tight">
       <PageHeader
-        title="New Service Ticket"
+        title="New service ticket"
         description="Raise a routine 6-month check or an ad-hoc service request for a BSS project or a plant BSS did not install, and assign it to a service engineer."
         backHref="/tickets"
       />

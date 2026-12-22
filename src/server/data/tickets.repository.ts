@@ -15,6 +15,7 @@ import {
 import { ENGINEER_TICKET_SEARCH, TICKET_SEARCH, searchFilter } from "@/lib/search";
 import { holdsConsumerKey } from "@/lib/domain/service-plant";
 import {
+  ACTIVE_TICKET_STATUSES,
   UNASSIGNED_ENGINEER_FILTER,
   isTicketStatus,
   type TicketFindings,
@@ -328,8 +329,8 @@ export const ticketsRepository = {
    * The ticket list (office, supervisors, coordinators): a server-side
    * paginated/filtered/sorted page from the flattened view, which returns each
    * viewer only the tickets they may read. `filters.engineer` is an engineer
-   * id or "unassigned"; `filters.panel_brand` / `filters.inverter_brand` a
-   * brand or "not_recorded". A status counts approved tickets only;
+   * id or "unassigned" (open work nobody holds, unless a status is asked for);
+   * `filters.panel_brand` / `filters.inverter_brand` a brand or "not_recorded". A status counts approved tickets only;
    * `filters.status` may also be a request's state (REQUEST_FILTER_OPTIONS).
    * Without one the service desk's list leaves requests out — except in a
    * search, which finds them too, each marked with its badge. A page past the end comes back empty with the
@@ -368,6 +369,8 @@ export const ticketsRepository = {
       }
       if (engineer === UNASSIGNED_ENGINEER_FILTER) {
         query = query.is("assigned_to", null);
+        // Work that still needs someone, not the closed tickets nobody held.
+        if (!status) query = query.in("status", ACTIVE_TICKET_STATUSES);
       } else if (engineer) {
         query = query.eq("assigned_to", engineer);
       }
@@ -898,6 +901,21 @@ export const ticketsRepository = {
     const { data, error } = await supabase
       .from("service_tickets")
       .update(patch as unknown as TicketRowUpdate)
+      .eq("id", id)
+      .select("id");
+    if (error) return { error: error.message };
+    return { error: data && data.length > 0 ? null : NOT_FOUND };
+  },
+
+  /** Put someone on a ticket, and set or clear the visit date; nothing else on it is written. */
+  async assign(
+    id: string,
+    { assignedTo, scheduledDate }: { assignedTo: string; scheduledDate: string | null },
+  ): Promise<{ error: string | null }> {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("service_tickets")
+      .update({ assigned_to: assignedTo, scheduled_date: scheduledDate })
       .eq("id", id)
       .select("id");
     if (error) return { error: error.message };

@@ -46,6 +46,21 @@ describe("TicketAge", () => {
     expect(screen.getByText("Open for 2h 5m")).toBeInTheDocument();
   });
 
+  it("says just now in the first minute, never \"for <1m\"", () => {
+    vi.setSystemTime(raised + 20_000);
+    const { unmount } = render(
+      <TicketAge ticket={{ status: "open", approval: "pending", createdAt: RAISED }} now={raised} verbose />,
+    );
+    expect(screen.getByText("Raised just now")).toBeInTheDocument();
+    unmount();
+    render(<TicketAge ticket={{ status: "open", createdAt: RAISED }} now={raised} />);
+    expect(screen.getByText("Just now")).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(MINUTE);
+    });
+    expect(screen.getByText("1m")).toBeInTheDocument();
+  });
+
   it("says how long a closed ticket took — and stops counting", () => {
     vi.setSystemTime(raised + 90 * 24 * 60 * MINUTE);
     render(

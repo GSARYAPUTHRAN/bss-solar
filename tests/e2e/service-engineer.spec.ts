@@ -49,10 +49,10 @@ async function raiseTicketForEngineer(browser: Browser, complaint: string): Prom
   await expect(office).toHaveURL(/\/$|\/\?/);
 
   await office.goto(`/tickets/new?project_id=${RAJESH_PROJECT_ID}`);
-  await office.getByLabel(/scheduled date/i).fill(istDaysFromNow(3));
+  await office.getByLabel(/visit date/i).fill(istDaysFromNow(3));
   await office.getByLabel(/service engineer/i).click();
   await office.getByRole("option", { name: /vineeth nair/i }).click();
-  await office.getByLabel(/nature of complaint/i).fill(complaint);
+  await office.getByLabel(/^complaint/i).fill(complaint);
   await office.getByRole("button", { name: /create ticket/i }).click();
   await expectFlash(office, "Ticket created and assigned.");
 
@@ -119,7 +119,7 @@ test.describe("service engineer", () => {
     await expect(
       page.getByRole("link", { name: /in google maps/i }),
     ).toHaveAttribute("href", /google\.com\/maps/);
-    await expect(page.getByRole("link", { name: /^edit$/i })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /^edit service sheet$/i })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /delete ticket/i })).toHaveCount(0);
 
     await page.getByRole("button", { name: /start work/i }).click();

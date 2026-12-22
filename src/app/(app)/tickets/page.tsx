@@ -12,7 +12,7 @@ import {
 import { nowEpochMs, todayISO } from "@/lib/format";
 import { Page, PageHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
-import { WaitingRequests } from "@/components/tickets/waiting-requests";
+import { SHOW_ALL_REQUESTS, WaitingRequests } from "@/components/tickets/waiting-requests";
 import type { WaitingRequest } from "@/lib/domain/ticket-approval";
 import type { Profile } from "@/lib/types";
 import { TicketsTable } from "@/components/tickets-table";
@@ -111,9 +111,9 @@ async function ManagerTickets({
         title="Service Tickets"
         description="Maintenance, 6-month checks and ad-hoc service visits. A coordinator's request needs your approval before an engineer is sent."
       >
-        <Button asChild className="h-10 md:h-8">
+        <Button asChild className="h-11 md:h-8">
           <Link href="/tickets/new">
-            <Plus className="mr-2 h-4 w-4" /> New Ticket
+            <Plus className="mr-2 h-4 w-4" /> New ticket
           </Link>
         </Button>
       </PageHeader>
@@ -136,6 +136,7 @@ async function ManagerTickets({
           engineers={engineers}
           viewer={viewer}
           now={nowEpochMs()}
+          showAll={searchParams[SHOW_ALL_REQUESTS] !== undefined}
         />
       )}
 
@@ -179,10 +180,9 @@ async function CoordinatorTickets({ searchParams }: { searchParams: SearchParams
     <Page>
       <PageHeader
         title="Service Tickets"
-        description="Service visits for your clients. Raise a ticket when a client reports a problem. A supervisor approves it, then an engineer is sent. You are notified at each step."
+        description="Raise a ticket when a client reports a problem. A supervisor approves it, then an engineer is sent."
       >
-        {/* Coordinators work on phones: a 40px tap target there. */}
-        <Button asChild className="h-10 md:h-8">
+        <Button asChild className="h-11 md:h-8">
           <Link href="/tickets/new">
             <Plus className="mr-2 h-4 w-4" /> Raise a ticket
           </Link>

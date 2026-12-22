@@ -96,7 +96,7 @@ describe("moving a ticket to another site", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Anand Kumar")).toBeInTheDocument();
     expect(document.querySelector('input[name="id"]')).toHaveValue("t1");
-    expect(screen.getByRole("button", { name: "Move ticket" })).toHaveClass("h-10");
+    expect(screen.getByRole("button", { name: "Move ticket" })).toHaveClass("h-11");
     expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute("href", "/tickets/t1");
     await user.click(screen.getByRole("combobox", { name: /move to/i }));
     expect(screen.getByRole("option", { name: "Babu Raj — 5kW" })).toBeInTheDocument();

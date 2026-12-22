@@ -93,7 +93,7 @@ function phoneSummary(ticketNo: string): HTMLElement {
 }
 
 /** The columns a phone does not show (the ticket cell's summary stands in). */
-const WIDE_ONLY_COLUMNS = ["Client", "Engineer", "Type", "Scheduled", "Age", "Status"];
+const WIDE_ONLY_COLUMNS = ["Client", "Engineer", "Type", "Visit date", "Age", "Status"];
 
 describe("TicketsTable — the service desk", () => {
   function renderDesk() {
@@ -163,9 +163,9 @@ describe("TicketsTable — the service desk", () => {
     expect(within(summary).getByText("Closed in 1d 4h")).toBeInTheDocument();
   });
 
-  it("makes New Ticket a full-size tap target on a phone when the list is empty", () => {
+  it("makes New ticket a full-size tap target on a phone when the list is empty", () => {
     render(<TicketsTable tickets={[]} now={NOW} server={{ ...SERVER, total: 0 }} />);
-    expect(screen.getByRole("link", { name: /new ticket/i })).toHaveClass("h-10", "md:h-8");
+    expect(screen.getByRole("link", { name: /new ticket/i })).toHaveClass("h-11", "md:h-8");
   });
 
   it("sorts by age through the list's own key", async () => {
@@ -192,6 +192,45 @@ describe("TicketsTable — the service desk", () => {
   it("offers the engineer filter", () => {
     renderDesk();
     expect(screen.getByRole("combobox", { name: "Engineer" })).toBeInTheDocument();
+  });
+});
+
+describe("TicketsTable — the desk's quick filters", () => {
+  const SHYAM = { id: "sup-1", full_name: "Shyam Prakash", supervisor: true };
+  const show = (viewerId?: string) =>
+    render(
+      <TicketsTable tickets={[ticket()]} engineers={[SHYAM]} viewerId={viewerId} now={NOW} server={SERVER} />,
+    );
+  const quick = (name: string) => screen.queryByRole("button", { name });
+
+  it("sets the list's own filter in one tap, from the first page and without the status", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    search.current = "q=anand&page=3&status=completed";
+    show("sup-1");
+    expect(quick("Assigned to me")).toHaveAttribute("aria-pressed", "false");
+    await user.click(quick("Assigned to me")!);
+    expect(replace).toHaveBeenLastCalledWith("/tickets?q=anand&engineer=sup-1", { scroll: false });
+    await user.click(quick("Unassigned")!);
+    expect(replace).toHaveBeenLastCalledWith("/tickets?q=anand&engineer=unassigned", { scroll: false });
+  });
+
+  it("shows which is on, and a second tap clears it", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    search.current = "engineer=unassigned";
+    show("sup-1");
+    expect(quick("Unassigned")).toHaveAttribute("aria-pressed", "true");
+    expect(quick("Assigned to me")).toHaveAttribute("aria-pressed", "false");
+    await user.click(quick("Unassigned")!);
+    expect(replace).toHaveBeenLastCalledWith("/tickets", { scroll: false });
+  });
+
+  it("offers \"Assigned to me\" only to someone tickets can be assigned to, and neither to a coordinator", () => {
+    const { unmount } = show("admin-1");
+    expect(quick("Assigned to me")).toBeNull();
+    expect(quick("Unassigned")).toBeInTheDocument();
+    unmount();
+    render(<TicketsTable tickets={[ticket()]} viewer="coordinator" now={NOW} server={SERVER} />);
+    expect(quick("Unassigned")).toBeNull();
   });
 });
 
@@ -228,7 +267,7 @@ describe("TicketsTable — a coordinator's clients", () => {
     render(<TicketsTable tickets={[]} viewer="coordinator" now={NOW} server={{ ...SERVER, total: 0 }} />);
     const raise = screen.getByRole("link", { name: /raise a ticket/i });
     expect(raise).toHaveAttribute("href", "/tickets/new");
-    expect(raise).toHaveClass("h-10", "md:h-8");
+    expect(raise).toHaveClass("h-11", "md:h-8");
   });
 });
 
@@ -266,7 +305,7 @@ describe("TicketsTable — search by consumer number and phone", () => {
     expect(screen.queryByText("No service tickets yet")).toBeNull();
     const raise = screen.getByRole("link", { name: "Raise a ticket for “11456 7890-1234”" });
     expect(raise).toHaveAttribute("href", "/tickets/new?q=11456+7890-1234");
-    expect(raise).toHaveClass("h-10", "md:h-8");
+    expect(raise).toHaveClass("h-11", "md:h-8");
   });
 
   it("offers a coordinator the same, for their client", () => {

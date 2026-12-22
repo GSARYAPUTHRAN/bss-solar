@@ -84,12 +84,12 @@ export default async function MoveTicketPage({
           </p>
 
           <FormActions>
-            <Button variant="outline" className="h-10 md:h-8" asChild>
+            <Button variant="outline" className="h-11 md:h-8" asChild>
               <Link href={backHref}>Cancel</Link>
             </Button>
             <SubmitButton
               loadingText="Moving…"
-              className="h-10 md:h-8"
+              className="h-11 md:h-8"
               disabled={others.length === 0}
             >
               Move ticket

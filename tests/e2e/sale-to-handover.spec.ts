@@ -225,7 +225,7 @@ test("commissioning asks for the panel and inverter brands; Plant equipment show
   await admin.goto(`/tickets/new?project_id=${projectId}`);
   await admin.getByLabel(/service engineer/i).click();
   await admin.getByRole("option", { name: /anil kumar/i }).click();
-  await admin.getByLabel(/nature of complaint/i).fill("E2E inverter trips at noon");
+  await admin.getByLabel(/^complaint/i).fill("E2E inverter trips at noon");
   await admin.getByRole("button", { name: /create ticket/i }).click();
   await expectFlash(admin, "Ticket created and assigned.");
   await expect(admin.locator("dt", { hasText: /^Panel brand$/ }).locator("xpath=following-sibling::dd")).toHaveText(PANEL);

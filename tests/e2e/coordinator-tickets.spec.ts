@@ -71,7 +71,7 @@ test("a coordinator sees only their clients' tickets, raises one, and the servic
     await expect(rahul.getByRole("heading", { name: /raise a service ticket/i })).toBeVisible();
     // A request carries the client, the kind of visit and what is wrong — no engineer or date.
     await expect(rahul.getByLabel(/service engineer/i)).toHaveCount(0);
-    await expect(rahul.getByLabel(/scheduled date/i)).toHaveCount(0);
+    await expect(rahul.getByLabel(/visit date/i)).toHaveCount(0);
     await rahul
       .getByLabel(/what is the complaint/i)
       .fill(`E2E inverter shows a grid fault ${Date.now()}`);
@@ -88,7 +88,7 @@ test("a coordinator sees only their clients' tickets, raises one, and the servic
     ).toBeVisible();
     await expect(field(rahul, "Raised")).toContainText(ACCOUNTS.rahul.fullName);
     // Read-only: the desk runs it.
-    await expect(rahul.getByRole("link", { name: /^edit$/i })).toHaveCount(0);
+    await expect(rahul.getByRole("link", { name: /^edit service sheet$/i })).toHaveCount(0);
     await expect(rahul.getByRole("button", { name: /delete ticket/i })).toHaveCount(0);
     await expect(rahul.getByRole("button", { name: /start work|mark completed/i })).toHaveCount(0);
 
@@ -105,12 +105,12 @@ test("a coordinator sees only their clients' tickets, raises one, and the servic
     await expect(supervisor.getByRole("heading", { name: new RegExp(ticketNo) })).toBeVisible();
 
     // Nothing to edit until it is approved.
-    await expect(supervisor.getByRole("link", { name: /^edit$/i })).toHaveCount(0);
+    await expect(supervisor.getByRole("link", { name: /^edit service sheet$/i })).toHaveCount(0);
     await supervisor.getByRole("button", { name: `Approve: ${ticketNo}` }).click();
     await supervisor.getByRole("dialog").getByRole("button", { name: "Approve", exact: true }).click();
     await expectFlash(supervisor, new RegExp(`${ticketNo} approved`));
 
-    await supervisor.getByRole("link", { name: /^edit$/i }).click();
+    await supervisor.getByRole("link", { name: /^edit service sheet$/i }).click();
     await supervisor.getByLabel(/service engineer/i).click();
     await supervisor.getByRole("option", { name: /anil kumar/i }).click();
     await supervisor.getByRole("button", { name: /save service sheet/i }).click();

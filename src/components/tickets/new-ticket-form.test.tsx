@@ -118,7 +118,7 @@ describe("NewTicketForm", () => {
     expect(typeSelect()).toHaveTextContent("Ad-hoc Issue");
     // The labels the ticket's own fields are found by stay unique.
     expect(screen.getAllByLabelText(/service engineer/i)).toHaveLength(1);
-    expect(screen.getAllByLabelText(/scheduled date/i)).toHaveLength(1);
+    expect(screen.getAllByLabelText(/visit date/i)).toHaveLength(1);
 
     await user.click(screen.getByRole("button", { name: "Pick a client on the list instead" }));
     expect(screen.queryByRole("group", { name: "Plant not installed by BSS" })).toBeNull();
@@ -173,12 +173,12 @@ describe("NewTicketForm", () => {
     await user.click(screen.getByRole("button", { name: /record it/i }));
     await user.type(screen.getByRole("textbox", { name: /client name/i }), "Mohammed Rafi");
     await user.type(screen.getByRole("textbox", { name: /^phone/i }), "9847011223");
-    await user.type(screen.getByRole("textbox", { name: /nature of complaint/i }), "No output");
+    await user.type(screen.getByRole("textbox", { name: /^complaint/i }), "No output");
     await chooseEngineer(user);
-    await user.click(screen.getByRole("button", { name: "Create Ticket" }));
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
     expect(await screen.findByText("Enter the client's name.")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: /^phone/i })).toHaveValue("9847011223");
-    expect(screen.getByRole("textbox", { name: /nature of complaint/i })).toHaveValue("No output");
+    expect(screen.getByRole("textbox", { name: /^complaint/i })).toHaveValue("No output");
     const sent = vi.mocked(submitTicket).mock.calls[0][1];
     expect(sent.get("new_plant")).toBe("1");
     expect(sent.get("client_phone")).toBe("9847011223");
@@ -203,7 +203,7 @@ describe("NewTicketForm", () => {
     await user.type(screen.getByRole("textbox", { name: /client name/i }), "Mohammed Rafi");
     await user.type(screen.getByRole("textbox", { name: /^phone/i }), "9847011223");
     await chooseEngineer(user);
-    await user.click(screen.getByRole("button", { name: "Create Ticket" }));
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
     expect(await screen.findByText(/The plant was recorded, but the ticket was not created/)).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Plant not installed by BSS" })).toBeNull();
     expect(sitePicker()).toHaveTextContent("Mohammed Rafi");
@@ -217,10 +217,11 @@ describe("NewTicketForm", () => {
     const user = userEvent.setup();
     renderForm({ initialSite: ANAND });
     await chooseEngineer(user);
-    await user.click(screen.getByRole("button", { name: "Create Ticket" }));
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
     expect(
-      await screen.findByText("Couldn't reach the server — check your connection and try again."),
+      await screen.findByText(/Couldn't reach the server\. What you typed is still here\. Check Service Tickets/),
     ).toBeInTheDocument();
+    expect(sitePicker()).toHaveTextContent("Anand Kumar");
   });
 
   it("shows a refusal carried in the URL", () => {

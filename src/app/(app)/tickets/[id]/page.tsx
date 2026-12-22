@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmSubmit } from "@/components/confirm-submit";
 import { TicketStatusBadge } from "@/components/status-badges";
 import { AssigneeLabel } from "@/components/tickets/assignee-label";
+import { AssignDialog } from "@/components/tickets/assign-dialog";
 import { PreviousVisits } from "@/components/tickets/previous-visits";
 import { ScheduleHint } from "@/components/tickets/schedule-hint";
 import { ServiceReportButton } from "@/components/tickets/service-report-button";
@@ -27,12 +28,14 @@ import { RequestDecision } from "@/components/tickets/request-decision";
 import { DecisionNote, RaisedBy } from "@/components/tickets/waiting-requests";
 import { OWN_REQUEST, canDecideRequest, isApprovedTicket } from "@/lib/domain/ticket-approval";
 import { TicketAge } from "@/components/tickets/ticket-age";
+import { TicketMoreMenu } from "@/components/tickets/ticket-more-menu";
 import { TicketStatusActions } from "@/components/tickets/ticket-status-actions";
 import {
   canManageTickets,
   holdsRole,
   isOfficeRole,
   isServiceEngineerRole,
+  type TicketAssignee,
 } from "@/lib/domain/role";
 import { switchHref } from "@/lib/domain/role-switch";
 import { KNOWN_BRANDS } from "@/lib/domain/equipment";
@@ -102,7 +105,8 @@ function HeaderAge({ ticket }: { ticket: ServiceTicket }) {
       }}
       now={nowEpochMs()}
       verbose
-      className="mr-2"
+      // Its own line on a phone, so the buttons stay together under it.
+      className="w-full sm:mr-2 sm:w-auto"
     />
   );
 }
@@ -184,7 +188,7 @@ async function EngineerTicketDetail({
             address: job.address,
             client_phone: job.client_phone,
           }}
-          className="h-10"
+          className="h-11 md:h-8"
         />
       </PageHeader>
 
@@ -199,7 +203,7 @@ async function EngineerTicketDetail({
         >
           <FieldGrid cols={2}>
             <Field
-              label="Scheduled"
+              label="Visit date"
               value={
                 <ScheduleHint
                   status={job.status}
@@ -210,7 +214,7 @@ async function EngineerTicketDetail({
             />
             <Field label="Service date" value={formatDate(job.service_date)} />
           </FieldGrid>
-          <Field label="Complaint / reason" value={job.nature_of_complaint} />
+          <Field label="Complaint" value={job.nature_of_complaint} />
           {isActiveTicket(job.status) ? (
             <TicketStatusActions
               ticketId={job.id}
@@ -258,7 +262,8 @@ async function EngineerTicketDetail({
  * project" is the office's (supervisors cannot open a project); "Open plant"
  * is the whole desk's. Deleting stays the office's (`deleteTicket`). A
  * supervisor sent on the job (the ticket is assigned to them) also gets the
- * engineer's Start work / Mark completed buttons.
+ * engineer's Start work / Mark completed buttons. On a phone the header keeps
+ * the service sheet and puts the rest under "More".
  */
 async function ManagerTicketDetail({
   id,
@@ -273,10 +278,11 @@ async function ManagerTicketDetail({
   office: boolean;
   viewer: Pick<Profile, "id" | "role">;
 }) {
-  const [ticket, visits, suggestions] = await Promise.all([
+  const [ticket, visits, suggestions, engineers] = await Promise.all([
     ticketsRepository.byId(id),
     siteHistory(id),
     knownBrands(),
+    profilesRepository.ticketAssignees(),
   ]);
   if (!ticket) notFound();
   if (ticket.approval === "pending" || ticket.approval === "rejected") {
@@ -284,6 +290,7 @@ async function ManagerTicketDetail({
       <RequestDetail
         ticket={ticket}
         approval={ticket.approval}
+        engineers={engineers}
         visits={visits}
         error={error}
         office={office}
@@ -305,31 +312,36 @@ async function ManagerTicketDetail({
       >
         <HeaderAge ticket={ticket} />
         {office && ticket.project_id && (
-          <Button variant="outline" className="h-10 md:h-8" asChild>
+          <Button variant="outline" className="hidden md:inline-flex" asChild>
             <Link href={`/projects/${ticket.project_id}`}>
               <ExternalLink className="mr-2 h-4 w-4" /> Open project
             </Link>
           </Button>
         )}
         {plantId && (
-          <Button variant="outline" className="h-10 md:h-8" asChild>
+          <Button variant="outline" className="hidden md:inline-flex" asChild>
             <Link href={servicePlantPath(plantId)}>
               <ExternalLink className="mr-2 h-4 w-4" /> Open plant
             </Link>
           </Button>
         )}
-        <Button variant="outline" className="h-10 md:h-8" asChild>
+        <Button variant="outline" className="hidden md:inline-flex" asChild>
           <Link href={`/tickets/${ticket.id}/move`}>
             <ArrowRightLeft className="mr-2 h-4 w-4" /> Move to another site
           </Link>
         </Button>
-        <Button variant="outline" className="h-10 md:h-8" asChild>
+        <Button variant="outline" className="h-11 md:h-8" asChild>
           <Link href={`/tickets/${ticket.id}/edit`}>
-            <Pencil className="mr-2 h-4 w-4" /> Edit
+            <Pencil className="mr-2 h-4 w-4" /> Edit service sheet
           </Link>
         </Button>
         {/* The client comes from the ticket's site (its project's or plant's). */}
-        <ServiceReportButton ticket={ticket} className="h-10 md:h-8" />
+        <ServiceReportButton ticket={ticket} className="hidden md:inline-flex" />
+        <TicketMoreMenu
+          ticket={ticket}
+          projectHref={office && ticket.project_id ? `/projects/${ticket.project_id}` : null}
+          plantHref={plantId ? servicePlantPath(plantId) : null}
+        />
       </PageHeader>
 
       <FormError message={error} />
@@ -350,11 +362,16 @@ async function ManagerTicketDetail({
                   />
                 }
               />
-              <Field label="Scheduled" value={formatDate(ticket.scheduled_date)} />
-              <Field label="Service Date" value={formatDate(ticket.service_date)} />
+              <Field label="Visit date" value={formatDate(ticket.scheduled_date)} />
+              <Field label="Service date" value={formatDate(ticket.service_date)} />
               <Field label="Raised" value={raisedLabel(ticket)} />
               {ticket.approval_at && <Field label="Approved" value={approvedLabel(ticket)} />}
             </FieldGrid>
+            {isActiveTicket(ticket.status) && (
+              <div className="mt-5">
+                <AssignDialog ticket={ticket} engineers={engineers} canAddEngineer={office} />
+              </div>
+            )}
             {ticket.assigned_to === viewer.id && isActiveTicket(ticket.status) && (
               <div className="mt-5 space-y-2">
                 <p className="text-sm font-medium">This job is assigned to you</p>
@@ -395,6 +412,7 @@ async function ManagerTicketDetail({
 async function RequestDetail({
   ticket,
   approval,
+  engineers,
   visits,
   error,
   office,
@@ -403,16 +421,14 @@ async function RequestDetail({
 }: {
   ticket: ServiceTicket;
   approval: "pending" | "rejected";
+  engineers: TicketAssignee[];
   visits: SiteVisit[] | null;
   error?: string;
   office: boolean;
   canDelete: boolean;
   viewer: Pick<Profile, "id" | "role">;
 }) {
-  const [engineers, rejected] = await Promise.all([
-    profilesRepository.ticketAssignees(),
-    ticketsRepository.rejectedRequestsBy(ticket.created_by),
-  ]);
+  const rejected = await ticketsRepository.rejectedRequestsBy(ticket.created_by);
   // "Before" does not count this one.
   const rejectedBefore = approval === "rejected" ? Math.max(0, rejected - 1) : rejected;
   const client = ticket.site;
@@ -426,7 +442,7 @@ async function RequestDetail({
       >
         <HeaderAge ticket={ticket} />
         {office && ticket.project_id && (
-          <Button variant="outline" className="h-10 md:h-8" asChild>
+          <Button variant="outline" className="h-11 md:h-8" asChild>
             <Link href={`/projects/${ticket.project_id}`}>
               <ExternalLink className="mr-2 h-4 w-4" /> Open project
             </Link>
@@ -483,14 +499,14 @@ async function RequestDetail({
   );
 }
 
-/** The office's "Delete Ticket", confirmed first. */
+/** The office's "Delete ticket", confirmed first. */
 function DeleteTicket({ id }: { id: string }) {
   return (
     <div className="flex justify-end">
       <ConfirmSubmit
         action={deleteTicket}
         fields={{ id }}
-        triggerLabel="Delete Ticket"
+        triggerLabel="Delete ticket"
         triggerVariant="ghost"
         triggerClassName="text-destructive hover:text-destructive"
         title="Delete this service ticket?"
@@ -562,7 +578,7 @@ async function CoordinatorTicketDetail({
                     />
                   }
                 />
-                <Field label="Scheduled" value={formatDate(ticket.scheduled_date)} />
+                <Field label="Visit date" value={formatDate(ticket.scheduled_date)} />
                 <Field label="Service date" value={formatDate(ticket.service_date)} />
                 <Field label="Raised" value={raisedLabel(ticket)} />
                 {ticket.approval_at && ticket.approval !== "rejected" && (
@@ -575,7 +591,7 @@ async function CoordinatorTicketDetail({
               title={isApprovedTicket(ticket) ? "Complaint and findings" : "Complaint"}
               contentClassName="space-y-4"
             >
-              <Field label="Nature of complaint" value={ticket.nature_of_complaint} />
+              <Field label="Complaint" value={ticket.nature_of_complaint} />
               {isApprovedTicket(ticket) && (
                 <>
                   <Field label="Defects found" value={ticket.defects_found} />

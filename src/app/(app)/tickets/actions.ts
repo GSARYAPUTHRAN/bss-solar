@@ -43,6 +43,7 @@ import {
 import {
   assignmentEvents,
   initialTicketStatus,
+  isActiveTicket,
   isFieldMove,
   isTicketStatus,
   requiresAssignee,
@@ -54,7 +55,7 @@ import {
   type TicketUpdate,
 } from "@/lib/domain/ticket-workflow";
 import { withFlash } from "@/lib/flash";
-import { fail, ok, type ActionResult } from "@/lib/result";
+import { fail, ok, refuse, type ActionResult, type FormRefusal } from "@/lib/result";
 import { dec, enumValue, int, json, str, text } from "@/server/form";
 import type { NotificationEvent } from "@/lib/domain/notifications";
 import type {
@@ -79,7 +80,8 @@ const SITE_GONE = "That client or plant is no longer on the list. Choose it agai
 const COMPLAINT_REQUIRED = "Describe the complaint, or what the visit is for.";
 const NOT_YOUR_CLIENT = "You can only raise a ticket for one of your own clients.";
 const NOT_AS_DESK =
-  "You are not working as a coordinator now. Open New Ticket from Service Tickets instead.";
+  "You are not working as a coordinator now. Open New ticket from Service Tickets instead.";
+const INVALID_VISIT_DATE = "Choose a valid visit date.";
 const REQUEST_SENT =
   "Request sent. A supervisor will approve it before an engineer is assigned.";
 const PLANTS_ARE_THE_DESKS = "Only the service desk can raise a ticket for a service-only plant.";
@@ -148,6 +150,53 @@ async function progressEvents(
     coordinatorIds: await ticketsRepository.coordinatorIdsFor(context.projectId),
     engineerName: context.engineerName,
   });
+}
+
+/**
+ * Tell everyone an edit of a ticket concerns: the engineers it moved between,
+ * the supervisors and the client's coordinators. The service sheet and the
+ * ticket page's quick assignment both announce through here.
+ */
+async function announceUpdate(
+  profile: Profile,
+  before: TicketSummary,
+  after: Pick<TicketUpdate, "status" | "engineerId" | "scheduledDate" | "findings"> & {
+    engineerName: string | null;
+  },
+): Promise<void> {
+  const { engineerName, ...changed } = after;
+  const update: TicketUpdate = {
+    actorId: profile.id,
+    ticketId: before.id,
+    ticketNo: before.ticket_no,
+    clientName: before.client_name,
+    previousEngineerId: before.assigned_to,
+    previousStatus: before.status,
+    previousScheduledDate: before.scheduled_date,
+    ...changed,
+  };
+  notify(
+    ...ticketUpdateEvents(update),
+    ...(await progressEvents(update, {
+      actor: profile,
+      projectId: before.project_id,
+      engineerName,
+    })),
+  );
+}
+
+/**
+ * Who holds the ticket after an edit. Only a change is checked, so a legacy
+ * assignee can be kept while the rest is edited (the DB trigger makes the same
+ * distinction).
+ */
+async function assigneeAfter(
+  before: TicketSummary,
+  assignedTo: string | null,
+): Promise<{ name: string | null; error: string | null }> {
+  if (!assignedTo) return { name: null, error: null };
+  if (assignedTo === before.assigned_to) return { name: before.assignee_name, error: null };
+  return checkAssignee(assignedTo);
 }
 
 /** The site a form posted: a BSS project or a service-only plant; both is refused. */
@@ -444,7 +493,7 @@ export async function approveRequest(
   const chosen = str(formData.get("assigned_to"));
   const assignedTo = chosen === NO_ENGINEER_YET ? null : chosen;
   const scheduledDate = str(formData.get("scheduled_date"));
-  if (scheduledDate && !isIsoDate(scheduledDate)) return fail("Choose a valid visit date.");
+  if (scheduledDate && !isIsoDate(scheduledDate)) return fail(INVALID_VISIT_DATE);
   let engineerName: string | null = null;
   if (assignedTo) {
     const assignee = await checkAssignee(assignedTo);
@@ -566,10 +615,14 @@ export async function moveTicket(formData: FormData) {
   redirect(withFlash(`/tickets/${id}`, `Ticket moved to ${site.client_name}.`));
 }
 
-export async function updateTicket(formData: FormData) {
+/**
+ * Save the service sheet — the whole record, from the desk's edit page. A
+ * refusal is answered, not redirected to, so the form keeps every reading
+ * typed (`ResultForm`); a sheet saved redirects to its ticket.
+ */
+export async function updateTicket(formData: FormData): Promise<FormRefusal> {
   const profile = await requireTicketManager();
   const id = text(formData.get("id"));
-  const formPath = `/tickets/${id}/edit`;
 
   const [before, findingsBefore] = await Promise.all([
     ticketsRepository.summary(id),
@@ -585,19 +638,12 @@ export async function updateTicket(formData: FormData) {
   const scheduledDate = str(formData.get("scheduled_date"));
 
   if (!assignedTo && requiresAssignee(status)) {
-    backWithError(
-      formPath,
+    return refuse(
       "Assign a service engineer or a supervisor — every open ticket needs one. Close or cancel it to leave it unassigned.",
     );
   }
-  // Only a change is checked, so a legacy assignee can be kept while the rest of
-  // the sheet is edited (the DB trigger makes the same distinction).
-  let engineerName = assignedTo === before.assigned_to ? before.assignee_name : null;
-  if (assignedTo && assignedTo !== before.assigned_to) {
-    const assignee = await checkAssignee(assignedTo);
-    if (assignee.error !== null) backWithError(formPath, assignee.error);
-    engineerName = assignee.name;
-  }
+  const assignee = await assigneeAfter(before, assignedTo);
+  if (assignee.error !== null) return refuse(assignee.error);
 
   const spvReadings = json<SpvStringReading[]>(
     formData.get("spv_string_readings"),
@@ -655,35 +701,69 @@ export async function updateTicket(formData: FormData) {
     total: ticketTotal({ serviceCharge, costOfSpares, amcCharge }),
   });
 
-  if (error) backWithError(formPath, error);
+  if (error) return refuse(error);
 
-  const update: TicketUpdate = {
-    actorId: profile.id,
-    ticketId: id,
-    ticketNo: before.ticket_no,
-    clientName: before.client_name,
-    scheduledDate,
+  await announceUpdate(profile, before, {
     status,
-    previousEngineerId: before.assigned_to,
+    scheduledDate,
     engineerId: assignedTo,
-    previousStatus: before.status,
-    previousScheduledDate: before.scheduled_date,
+    engineerName: assignee.name,
     // The client's coordinators hear when the engineer's findings go on the
     // sheet. Unread before, they are not compared (no news rather than false news).
     ...(findingsBefore ? { findings: { before: findingsBefore, after: findings } } : {}),
-  };
-  notify(
-    ...ticketUpdateEvents(update),
-    ...(await progressEvents(update, {
-      actor: profile,
-      projectId: before.project_id,
-      engineerName,
-    })),
-  );
+  });
 
   revalidatePath(`/tickets/${id}`);
   revalidatePath("/tickets");
   redirect(withFlash(`/tickets/${id}`, "Service sheet saved."));
+}
+
+/**
+ * Who goes, and when, straight from the ticket's page — the service desk,
+ * without opening the service sheet. Only those two are written; the status and
+ * everything on the sheet stay as they are. The rules and what people are told
+ * are the sheet's. For open work only: a closed ticket's record is put right on
+ * its sheet, and a request is approved first.
+ */
+export async function assignTicket(
+  _prev: RequestFormState,
+  formData: FormData,
+): Promise<RequestFormState> {
+  const profile = await requireTicketManager();
+  const id = text(formData.get("id"));
+  const before = id ? await ticketsRepository.summary(id) : null;
+  if (!before) return fail(NOT_FOUND);
+  const locked = requestLockedReason(before);
+  if (locked) return fail(locked);
+  if (!isActiveTicket(before.status)) {
+    return fail("This ticket is closed. Edit its service sheet to change it.");
+  }
+
+  const assignedTo = str(formData.get("assigned_to"));
+  const scheduledDate = str(formData.get("scheduled_date"));
+  if (!assignedTo) return fail(ASSIGNEE_REQUIRED);
+  if (scheduledDate && !isIsoDate(scheduledDate)) return fail(INVALID_VISIT_DATE);
+  const assignee = await assigneeAfter(before, assignedTo);
+  if (assignee.error !== null) return fail(assignee.error);
+
+  const { error } = await ticketsRepository.assign(id, { assignedTo, scheduledDate });
+  if (error) return fail(error);
+
+  await announceUpdate(profile, before, {
+    status: before.status,
+    scheduledDate,
+    engineerId: assignedTo,
+    engineerName: assignee.name,
+  });
+  revalidatePath(`/tickets/${id}`);
+  revalidatePath("/tickets");
+  const no = before.ticket_no ?? "Ticket";
+  return ok({
+    message:
+      assignedTo === before.assigned_to
+        ? `${no} saved.`
+        : `${no} assigned to ${assignee.name ?? "the engineer"}.`,
+  });
 }
 
 /**

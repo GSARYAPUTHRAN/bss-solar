@@ -5,6 +5,7 @@ import { NO_PLANT_DETAILS } from "@/lib/domain/plant-details";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 const {
   requireTicketRole,
@@ -48,6 +49,7 @@ vi.mock("@/server/service-plants", () => ({ knownBrands }));
 vi.mock("../actions", () => ({
   deleteTicket: vi.fn(),
   recordSiteBrands: vi.fn(),
+  assignTicket: vi.fn(),
   approveRequest: vi.fn(),
   rejectRequest: vi.fn(),
 }));
@@ -168,6 +170,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   requireTicketRole.mockResolvedValue(ENGINEER);
   siteHistory.mockResolvedValue([VISIT]);
+  ticketAssignees.mockResolvedValue([]);
   knownBrands.mockResolvedValue({ panel: ["Waaree"], inverter: ["Growatt"] });
 });
 
@@ -292,7 +295,7 @@ describe("the service desk's ticket page", () => {
       "href",
       "/tickets/t1/move",
     );
-    expect(screen.getByRole("link", { name: /^edit$/i })).toHaveAttribute("href", "/tickets/t1/edit");
+    expect(screen.getByRole("link", { name: /^edit service sheet$/i })).toHaveAttribute("href", "/tickets/t1/edit");
   });
 
   it("gives a supervisor sent on the job the engineer's status buttons — nobody else", async () => {
@@ -320,6 +323,42 @@ describe("the service desk's ticket page", () => {
     expect(screen.queryByTestId("status-actions")).not.toBeInTheDocument();
   });
 
+  it("assigns an engineer from the page while the work is open, not once it is closed", async () => {
+    await renderDesk(SUPERVISOR, "project");
+    expect(screen.getByRole("button", { name: "Assign engineer" })).toBeInTheDocument();
+    cleanup();
+    byId.mockResolvedValue({ ...deskTicket("project"), status: "completed" });
+    render(
+      await resolveServer(
+        await TicketDetailPage({ params: Promise.resolve({ id: "t1" }), searchParams: Promise.resolve({}) }),
+      ),
+    );
+    expect(screen.queryByRole("button", { name: /assign engineer|change engineer/i })).toBeNull();
+    cleanup();
+    await renderDesk(COORDINATOR, "project");
+    expect(screen.queryByRole("button", { name: /assign engineer/i })).toBeNull();
+  });
+
+  it("keeps the service sheet in a phone's header and the rest under More", async () => {
+    const user = userEvent.setup();
+    await renderDesk(ADMIN, "project");
+    expect(screen.getByRole("link", { name: "Edit service sheet" })).not.toHaveClass("hidden");
+    for (const name of [/open project/i, /move to another site/i]) {
+      expect(screen.getByRole("link", { name })).toHaveClass("hidden", "md:inline-flex");
+    }
+    await user.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByRole("menuitem", { name: "Download PDF" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Move to another site" })).toHaveAttribute(
+      "href",
+      "/tickets/t1/move",
+    );
+    expect(screen.getByRole("menuitem", { name: "Open project" })).toHaveAttribute("href", "/projects/p1");
+    cleanup();
+    await renderDesk(SUPERVISOR, "project");
+    await user.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.queryByRole("menuitem", { name: "Open project" })).toBeNull();
+  });
+
   it("does not offer a supervisor the project, which they cannot open", async () => {
     await renderDesk(SUPERVISOR, "project");
     expect(screen.queryByRole("link", { name: /open project/i })).not.toBeInTheDocument();
@@ -342,7 +381,7 @@ describe("the service desk's ticket page", () => {
     await renderDesk(COORDINATOR, "project");
     expect(screen.queryByRole("link", { name: /open project/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /move to another site/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^edit$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^edit service sheet$/i })).not.toBeInTheDocument();
   });
 
   it("shows the desk the site once — client, brands, the saved pin — beside the overview", async () => {
@@ -461,9 +500,10 @@ describe("a coordinator's request", () => {
     expect(screen.getByRole("link", { name: /^call /i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^approve:/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^reject:/i })).toBeInTheDocument();
-    for (const link of [/^edit$/i, /move to another site/i]) {
+    for (const link of [/^edit service sheet$/i, /move to another site/i]) {
       expect(screen.queryByRole("link", { name: link })).not.toBeInTheDocument();
     }
+    expect(screen.queryByRole("button", { name: /assign engineer|^more$/i })).toBeNull();
   });
 
   it("does not let a supervisor decide the request they raised as a coordinator", async () => {
@@ -496,7 +536,7 @@ describe("a coordinator's request", () => {
 
   it("an approved one is an ordinary ticket that says who approved it", async () => {
     await open(ADMIN, request("approved"));
-    expect(screen.getByRole("link", { name: /^edit$/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^edit service sheet$/i })).toBeInTheDocument();
     expect(screen.getByText(/by Shyam$/)).toBeInTheDocument();
   });
 });

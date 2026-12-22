@@ -1,21 +1,21 @@
 "use client";
 
-import { startTransition, useActionState, useState, type FormEvent } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { unstable_rethrow } from "next/navigation";
-import { Loader2 } from "lucide-react";
-import { submitTicket, type TicketFormState } from "@/app/(app)/tickets/actions";
-import { FormActions, FormError, FormField, FormGrid } from "@/components/layout";
+import { submitTicket } from "@/app/(app)/tickets/actions";
+import { FormActions, FormField, FormGrid } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { ResultForm } from "@/components/result-form";
+import { SubmitButton } from "@/components/submit-button";
 import { FormSelect } from "@/components/form-select";
 import type { BrandOptions } from "@/components/projects/brand-fields";
 import { PlantFields } from "@/components/service-plants/plant-fields";
 import { EngineerPicker } from "@/components/tickets/engineer-picker";
 import { SitePicker } from "@/components/tickets/site-picker";
 import { PickedSiteCard } from "@/components/tickets/picked-site-card";
-import { SERVER_UNREACHABLE_MESSAGE, TICKET_TYPE_LABELS } from "@/lib/constants";
+import { TICKET_TYPE_LABELS } from "@/lib/constants";
 import { plantPrefill } from "@/lib/domain/service-plant";
 import type { TicketAssignee } from "@/lib/domain/role";
 import type { SiteOption, TicketType } from "@/lib/types";
@@ -24,6 +24,10 @@ const TICKET_TYPE_OPTIONS = (Object.keys(TICKET_TYPE_LABELS) as TicketType[]).ma
   value: t,
   label: TICKET_TYPE_LABELS[t],
 }));
+
+/** Creating twice sends two engineers: look before sending again. */
+const NOT_SURE_IT_WAS_CREATED =
+  "Couldn't reach the server. What you typed is still here. Check Service Tickets before you send it again: the ticket may have been created.";
 
 /** A BSS project's visit defaults to its routine check; a plant BSS did not install, to an ad-hoc one. */
 function defaultTypeFor(plant: boolean): TicketType {
@@ -35,11 +39,9 @@ function defaultTypeFor(plant: boolean): TicketType {
  * service-only plant — or recorded here as a plant BSS did not install), the
  * kind of visit, the engineer who will go, a date and the complaint.
  *
- * Submitted through `submitTicket` from the form's submit event, not its
- * `action` prop: React resets a form after an action-prop submission, which
- * would wipe a new plant's details when the server refuses something. If the
- * plant was recorded but the ticket was not, the plant comes back picked, so
- * trying again cannot record it twice.
+ * A refusal or a lost connection keeps everything typed, a new plant's details
+ * included (`ResultForm`). If the plant was recorded but the ticket was not,
+ * the plant comes back picked, so trying again cannot record it twice.
  *
  * "Record it" starts the plant's fields from what was being searched for in
  * the picker (else `initialQuery`), so a number typed there is not typed
@@ -56,7 +58,7 @@ export function NewTicketForm({
   canAddEngineer,
   suggestions,
   today,
-  error: initialError,
+  error,
 }: {
   sites: readonly SiteOption[];
   truncated: boolean;
@@ -80,28 +82,6 @@ export function NewTicketForm({
   );
   const [typeChosen, setTypeChosen] = useState(false);
 
-  const [state, dispatch, pending] = useActionState(
-    async (prev: TicketFormState, formData: FormData): Promise<TicketFormState> => {
-      let result: TicketFormState;
-      try {
-        result = await submitTicket(prev, formData);
-      } catch (failure) {
-        // A redirect (the ticket raised, or the session expired) goes to the router.
-        unstable_rethrow(failure);
-        return { ok: false, error: SERVER_UNREACHABLE_MESSAGE };
-      }
-      const plant = result?.recordedPlant;
-      if (plant) {
-        setRecorded((list) => [...list, plant]);
-        setRecording(false);
-        setPlantSeed(null);
-        setSite(plant);
-      }
-      return result;
-    },
-    null,
-  );
-
   function follow(plant: boolean) {
     if (!typeChosen) setType(defaultTypeFor(plant));
   }
@@ -121,19 +101,27 @@ export function NewTicketForm({
     );
   }
 
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    startTransition(() => dispatch(formData));
+  async function submit(formData: FormData) {
+    const result = await submitTicket(null, formData);
+    const plant = result?.recordedPlant;
+    if (plant) {
+      setRecorded((list) => [...list, plant]);
+      setRecording(false);
+      setPlantSeed(null);
+      setSite(plant);
+    }
+    return result ?? undefined;
   }
 
   const allSites = recorded.length > 0 ? [...recorded, ...sites] : sites;
-  const error = state?.error ?? initialError;
 
   return (
-    <form onSubmit={onSubmit} className="space-y-5" aria-busy={pending}>
-      <FormError message={error} />
-
+    <ResultForm
+      action={submit}
+      error={error}
+      unreachable={NOT_SURE_IT_WAS_CREATED}
+      className="space-y-5"
+    >
       <FormField
         label="Project / Site"
         htmlFor="site"
@@ -206,9 +194,9 @@ export function NewTicketForm({
           />
         </FormField>
         <FormField
-          label="Scheduled date"
+          label="Visit date"
           htmlFor="scheduled_date"
-          hint="Setting a visit date marks the ticket Scheduled."
+          hint="With a date, the ticket is marked Scheduled."
         >
           <Input id="scheduled_date" name="scheduled_date" type="date" />
         </FormField>
@@ -225,7 +213,7 @@ export function NewTicketForm({
         <EngineerPicker engineers={engineers} required canAddEngineer={canAddEngineer} />
       </FormField>
 
-      <FormField label="Nature of complaint / reason" htmlFor="nature_of_complaint">
+      <FormField label="Complaint" htmlFor="nature_of_complaint">
         <Textarea
           id="nature_of_complaint"
           name="nature_of_complaint"
@@ -238,17 +226,10 @@ export function NewTicketForm({
         <Button variant="outline" asChild>
           <Link href="/tickets">Cancel</Link>
         </Button>
-        <Button type="submit" disabled={pending || engineers.length === 0}>
-          {pending ? (
-            <>
-              <Loader2 className="animate-spin" data-icon="inline-start" />
-              Creating…
-            </>
-          ) : (
-            "Create Ticket"
-          )}
-        </Button>
+        <SubmitButton loadingText="Creating…" disabled={engineers.length === 0}>
+          Create ticket
+        </SubmitButton>
       </FormActions>
-    </form>
+    </ResultForm>
   );
 }

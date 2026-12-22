@@ -440,6 +440,50 @@ describe("ticketsRepository.page — search", () => {
   });
 });
 
+describe("ticketsRepository.page — nobody on it", () => {
+  const ask = async (filters: Record<string, string>) => {
+    recorded = [];
+    await ticketsRepository.page({ ...PARAMS, filters });
+    return recorded.filter(([name]) => name === "eq" || name === "is" || name === "in");
+  };
+
+  it("lists approved work still open that has no engineer", async () => {
+    expect(await ask({ engineer: "unassigned" })).toEqual([
+      ["eq", "approval", "approved"],
+      ["is", "assigned_to", null],
+      ["in", "status", ["open", "scheduled", "in_progress"]],
+    ]);
+  });
+
+  it("follows a status when one is asked for", async () => {
+    expect(await ask({ engineer: "unassigned", status: "cancelled" })).toEqual([
+      ["eq", "approval", "approved"],
+      ["eq", "status", "cancelled"],
+      ["is", "assigned_to", null],
+    ]);
+  });
+});
+
+describe("ticketsRepository.assign", () => {
+  it("writes the engineer and the date of that ticket, nothing else", async () => {
+    result = { data: [{ id: "t1" }], error: null };
+    expect(
+      await ticketsRepository.assign("t1", { assignedTo: "eng-1", scheduledDate: null }),
+    ).toEqual({ error: null });
+    expect(recorded).toEqual([
+      ["update", "service_tickets", { assigned_to: "eng-1", scheduled_date: null }],
+      ["eq", "id", "t1"],
+      ["select", "id"],
+    ]);
+  });
+
+  it("says so when no row changed", async () => {
+    result = { data: [], error: null };
+    const { error } = await ticketsRepository.assign("t1", { assignedTo: "eng-1", scheduledDate: null });
+    expect(error).toBeTruthy();
+  });
+});
+
 describe("ticketsRepository.pageForEngineer — search", () => {
   beforeEach(() => {
     result = { data: [], count: 0, error: null };

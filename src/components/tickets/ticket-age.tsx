@@ -40,7 +40,7 @@ export function useMinuteClock(serverNow: number): number {
  * since it was raised ("2d 5h", amber from a day, red from three days), or how
  * long a closed one took ("Closed in 3d 2h"). `now` is the server's time
  * (epoch ms) when the page was rendered. `verbose` spells it out for a page
- * header ("Open for 2d 5h"); the compact form suits tables and cards.
+ * header ("Open for 2d 5h", "Raised just now" in its first minute); the compact form suits tables and cards.
  */
 export function TicketAge({
   ticket,
@@ -68,13 +68,20 @@ export function TicketAge({
 
   // A request is not an open ticket yet: it waits.
   const verb = ticket.approval === "pending" ? "Waiting" : "Open";
+  const justNow = age.minutes < 1;
   return (
     <span
       className={cn("inline-flex items-center gap-1.5 text-sm tabular-nums", TONE[age.tone], className)}
-      title={`${verb} for ${age.label} since it was raised`}
+      title={justNow ? "Raised just now" : `${verb} for ${age.label} since it was raised`}
     >
       <Timer className="h-4 w-4 shrink-0" aria-hidden />
-      {verbose ? `${verb} for ${age.label}` : age.label}
+      {justNow
+        ? verbose
+          ? "Raised just now"
+          : "Just now"
+        : verbose
+          ? `${verb} for ${age.label}`
+          : age.label}
     </span>
   );
 }
