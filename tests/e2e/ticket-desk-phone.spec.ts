@@ -175,7 +175,7 @@ test("a refused or dropped service sheet keeps what was typed", async ({ browser
     await expect(page.getByLabel(/service engineer/i)).toContainText("Vineeth Nair");
   };
   const save = page.getByRole("button", { name: "Save service sheet" });
-  const alert = page.getByRole("alert").filter({ hasText: /\S/ });
+  const alert = page.locator("form").getByRole("alert");
 
   // The connection drops.
   await page.context().setOffline(true);
