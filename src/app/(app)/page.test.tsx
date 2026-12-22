@@ -120,6 +120,7 @@ describe("Dashboard — pipeline tiles", () => {
     expect(tile(/^active projects$/i)).toHaveAttribute("href", "/projects?view=list&status=active");
     expect(tile(/^commissioned$/i)).toHaveAttribute("href", "/projects?view=list&status=completed");
     expect(tile(/^open tickets$/i)).toHaveAttribute("href", "/tickets");
+    expect(tile(/^service requests to approve$/i)).toHaveAttribute("href", "/tickets?requests=all");
     expect(tile(/^approved pipeline$/i)).toHaveAttribute("href", "/work-orders?status=approved");
     expect(tile(/^outstanding collections$/i)).toHaveAttribute("href", "/collections");
     const tiles = screen
