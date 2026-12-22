@@ -409,7 +409,7 @@ const BoardLanes = memo(function BoardLanes({
                 <Button
                   type="button"
                   variant="ghost"
-                  className="h-11 w-full sm:h-10"
+                  className="w-full md:h-10"
                   aria-label={`Show all ${count} in ${lane.label}`}
                   onClick={(event) => {
                     const list = event.currentTarget.parentElement;

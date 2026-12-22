@@ -64,13 +64,13 @@ export function ServicesPeriodPicker({
         </SelectTrigger>
         <SelectContent>
           {allTime.map((o) => (
-            <SelectItem key={o.value} value={o.value} className="min-h-10">
+            <SelectItem key={o.value} value={o.value} className="min-h-11">
               {o.label}
             </SelectItem>
           ))}
           {allTime.length > 0 && months.length > 0 && <SelectSeparator />}
           {months.map((o) => (
-            <SelectItem key={o.value} value={o.value} className="min-h-10">
+            <SelectItem key={o.value} value={o.value} className="min-h-11">
               {o.label}
             </SelectItem>
           ))}
