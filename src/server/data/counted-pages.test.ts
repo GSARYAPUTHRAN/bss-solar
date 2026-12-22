@@ -146,7 +146,31 @@ describe("the office lists", () => {
     responses.head = { data: null, count: 4, error: null };
     const result = await ticketsRepository.page(params({ filters: { status: "open" } }));
     expect(result).toMatchObject({ rows: [], total: 4 });
-    expect(filtersOf(headQuery())).toEqual([["eq", "status", "open"]]);
+    // A coordinator's request that is not approved is no open ticket.
+    expect(filtersOf(headQuery())).toEqual([
+      ["eq", "approval", "approved"],
+      ["eq", "status", "open"],
+    ]);
+  });
+
+  it.each([
+    ["no filter: requests are left out", {}, "", {}, [["eq", "approval", "approved"]]],
+    ["waiting for approval", { status: "awaiting_approval" }, "", {}, [["eq", "approval", "pending"]]],
+    ["rejected", { status: "rejected" }, "", {}, [["eq", "approval", "rejected"]]],
+    ["a coordinator's list has their requests in it", {}, "", { withRequests: true }, []],
+  ] as const)("tickets, %s", async (_what, filters, q, options, expected) => {
+    responses.rows = PAST_THE_END;
+    responses.head = { data: null, count: 4, error: null };
+    await ticketsRepository.page(params({ filters, q }), options);
+    expect(filtersOf(headQuery())).toEqual(expected);
+  });
+
+  it("tickets: a search finds requests too", async () => {
+    responses.rows = PAST_THE_END;
+    responses.head = { data: null, count: 4, error: null };
+    await ticketsRepository.page(params({ q: "Anand" }));
+    expect(headQuery()).toBeDefined();
+    expect((filtersOf(headQuery()) ?? []).flat()).not.toContain("approval");
   });
 
   it("work orders: a page past the end keeps the filtered total", async () => {
