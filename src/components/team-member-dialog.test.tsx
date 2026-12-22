@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 const actions = vi.hoisted(() => ({ updateTeamMember: vi.fn() }));
 vi.mock("@/app/(app)/team/actions", () => actions);
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
 import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
@@ -274,6 +274,17 @@ describe("TeamMemberDialog — saving", () => {
     await waitFor(() => expect(actions.updateTeamMember).toHaveBeenCalledTimes(1));
     expect(sent().get("email")).toBe("ravi@bsssolar.in");
     expect(sent().get("password")).toBe("a-brand-new-secret");
+  });
+
+  it("warns, rather than celebrates, when the save left something to act on", async () => {
+    const message = "The new password is saved, but Ravee Kumar's open sessions could not be ended.";
+    actions.updateTeamMember.mockResolvedValue({ ok: true, data: { message, warning: true } });
+    const { user, dialog } = await openDialog(RAVEE);
+    await user.type(within(dialog).getByLabelText(/new password/i), "a-brand-new-secret");
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(message));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("keeps the dialog, and what was typed, when the server refuses", async () => {

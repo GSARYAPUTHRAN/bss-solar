@@ -81,6 +81,10 @@ export async function createTeamMember(formData: FormData) {
     password,
     email_confirm: true,
     user_metadata: { full_name: fullName },
+    // Marks an account the office made. Auth merges it with its own provider
+    // details and no user can write it, so the sign-up trigger can later refuse
+    // a staff profile to any account without it (DEPLOY.md, "Pending").
+    app_metadata: { bss_staff: true },
   });
 
   if (error || !data.user) {
@@ -124,8 +128,8 @@ export async function createTeamMember(formData: FormData) {
   redirect(withFlash("/team", "Team member added."));
 }
 
-/** `null` before the first submit. */
-export type TeamEditState = ActionResult<{ message: string }> | null;
+/** `null` before the first submit. `warning`: saved, but with something to act on. */
+export type TeamEditState = ActionResult<{ message: string; warning?: boolean }> | null;
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -156,7 +160,7 @@ function sentence(message: string, secret: string | undefined): string {
  * Write the sign-in part of an edit to Auth: the e-mail (confirmed on the spot,
  * so no mail is sent), the password, and the name Auth keeps in `user_metadata`
  * (merged, so nothing else in it is lost). Resolves to why Auth refused, or
- * `null`. The signed-in user's own session is never touched.
+ * `null`.
  */
 async function updateSignIn(
   admin: AdminClient,
@@ -186,6 +190,38 @@ async function updateSignIn(
     default:
       return `Could not update the account: ${sentence(error.message, patch.password)}`;
   }
+}
+
+/**
+ * End every session of an account whose password was just reset, so a phone
+ * that is still signed in does not stay so. Auth's current version does this
+ * itself on a password change; it is not left to that. Resolves to whether it
+ * is certain.
+ */
+async function endSessions(admin: AdminClient, id: string): Promise<boolean> {
+  try {
+    const { error } = await admin.rpc("end_user_sessions", { p_user: id });
+    if (!error) return true;
+    console.error("[team] sessions not ended after a password reset:", error.message);
+  } catch (error) {
+    console.error("[team] sessions not ended after a password reset:", error);
+  }
+  return false;
+}
+
+/** What the office is told once a password is changed. */
+function passwordSaved(name: string, own: boolean, ended: boolean) {
+  if (!ended) {
+    return {
+      warning: true,
+      message: `The new password is saved, but ${own ? "your" : `${name}'s`} open sessions could not be ended: a device already signed in may stay signed in. Set another new password to try again.`,
+    };
+  }
+  return {
+    message: own
+      ? "Saved. You are now signed out on every device, this one too: sign in again with the new password."
+      : `Saved. ${name} is signed out on every device and must sign in again with the new password.`,
+  };
 }
 
 /**
@@ -275,6 +311,9 @@ export async function updateTeamMember(
     }
   }
 
+  const passwordReset = auth?.password !== undefined;
+  const sessionsEnded = passwordReset && (await endSessions(admin, target.id));
+
   // Sign-in details live in Auth, not in a table the log watches: record that
   // they changed and which (never the values).
   if (auth) {
@@ -290,12 +329,17 @@ export async function updateTeamMember(
           auth.password !== undefined && "password",
           auth.fullName !== undefined && "name",
         ].filter(Boolean),
+        ...(passwordReset && { sessions_ended: sessionsEnded }),
       },
     });
   }
 
   revalidateMemberNames();
-  return ok({ message: "Saved." });
+  return ok(
+    passwordReset
+      ? passwordSaved(profile?.full_name ?? target.full_name, target.id === me.id, sessionsEnded)
+      : { message: "Saved." },
+  );
 }
 
 /**

@@ -39,6 +39,9 @@ yarn-error.log*
 # live in the ignored .env.local.
 !.env.local.example
 
+# customers' own data (onboarding sheets): never committed
+/import-data/
+
 # vercel
 .vercel
 

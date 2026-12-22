@@ -4,13 +4,14 @@ import { LoginShell } from "@/components/login-shell";
 import { FormError, FormField } from "@/components/layout";
 import { SubmitButton } from "@/components/submit-button";
 import { Input } from "@/components/ui/input";
+import { loginErrorMessage } from "@/lib/domain/login-error";
 
 export const metadata = { title: "Sign in" };
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string | string[] }>;
 }) {
   const { error } = await searchParams;
 
@@ -25,7 +26,7 @@ export default async function LoginPage({
         </div>
 
         <form action={login} className="space-y-5">
-          <FormError message={error} />
+          <FormError message={loginErrorMessage(error)} />
 
           <FormField label="Email address" htmlFor="email">
             <Input

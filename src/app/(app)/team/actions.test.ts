@@ -159,6 +159,8 @@ describe("createTeamMember", () => {
       password: "a-long-enough-secret",
       email_confirm: true,
       user_metadata: { full_name: "Faisal Hameed" },
+      // Marked as made by the office (release N of the sign-up gate).
+      app_metadata: { bss_staff: true },
     });
     expect(profiles.updateMember).toHaveBeenCalledWith("new-1", {
       phone: "9847000010",
@@ -762,6 +764,14 @@ function expectNothingWritten() {
   expect(revalidatePath).not.toHaveBeenCalled();
 }
 
+/** What the office is told after resetting someone's password. */
+const signedOut = (name: string) => ({
+  ok: true,
+  data: {
+    message: `Saved. ${name} is signed out on every device and must sign in again with the new password.`,
+  },
+});
+
 describe("updateTeamMember", () => {
   beforeEach(() => {
     profiles.byId.mockResolvedValue(RAVEE);
@@ -796,7 +806,7 @@ describe("updateTeamMember", () => {
           null,
           edit("ravee-1", { email: "Ravi@BSSSolar.in", password: NEW_PASSWORD }),
         ),
-      ).resolves.toEqual({ ok: true, data: { message: "Saved." } });
+      ).resolves.toEqual(signedOut("Ravee Kumar"));
 
       expect(adminClient.auth.admin.updateUserById).toHaveBeenCalledWith("ravee-1", {
         email: "ravi@bsssolar.in",
@@ -906,7 +916,7 @@ describe("updateTeamMember", () => {
       profiles.byId.mockResolvedValue(MEERA);
       await expect(
         updateTeamMember(null, edit("admin-2", { email: "meera@bsssolar.in", password: NEW_PASSWORD })),
-      ).resolves.toEqual({ ok: true, data: { message: "Saved." } });
+      ).resolves.toEqual(signedOut("Meera Pillai"));
       expect(adminClient.auth.admin.updateUserById).toHaveBeenCalledWith("admin-2", {
         email: "meera@bsssolar.in",
         email_confirm: true,
@@ -926,7 +936,13 @@ describe("updateTeamMember", () => {
       profiles.byId.mockResolvedValue(ADMIN);
       await expect(
         updateTeamMember(null, edit("admin-1", { email: "office@bsssolar.in", password: NEW_PASSWORD })),
-      ).resolves.toEqual({ ok: true, data: { message: "Saved." } });
+      ).resolves.toEqual({
+        ok: true,
+        data: {
+          message:
+            "Saved. You are now signed out on every device, this one too: sign in again with the new password.",
+        },
+      });
       expect(adminClient.auth.admin.updateUserById).toHaveBeenCalledWith("admin-1", {
         email: "office@bsssolar.in",
         email_confirm: true,
@@ -1168,6 +1184,57 @@ describe("updateTeamMember", () => {
     });
   });
 
+  describe("the sessions after a password reset", () => {
+    const calls = (name: string) => adminClient.rpc.mock.calls.filter(([fn]) => fn === name);
+    /** What `team.credentials_changed` says. */
+    const recorded = () => calls("log_audit_event").at(-1)?.[1].p_detail;
+    /** `end_user_sessions` answers with this; everything else as usual. */
+    function sessionsAnswer(answer: () => Promise<unknown>) {
+      const usual = adminClient.rpc.getMockImplementation()!;
+      adminClient.rpc.mockImplementation(async (name: string, args: never) =>
+        name === "end_user_sessions" ? answer() : usual(name, args),
+      );
+    }
+
+    it("are ended once Auth has the new password, and the log says so", async () => {
+      await updateTeamMember(null, edit("ravee-1", { password: NEW_PASSWORD }));
+      expect(calls("end_user_sessions")).toEqual([["end_user_sessions", { p_user: "ravee-1" }]]);
+      const at = adminClient.rpc.mock.calls.findIndex(([fn]) => fn === "end_user_sessions");
+      expect(adminClient.auth.admin.updateUserById.mock.invocationCallOrder[0]).toBeLessThan(
+        adminClient.rpc.mock.invocationCallOrder[at],
+      );
+      expect(recorded()).toEqual({ fields: ["password"], sessions_ended: true });
+    });
+
+    it.each([
+      ["refuses", async () => ({ error: { message: "permission denied for table sessions" } })],
+      ["does not answer", async () => Promise.reject(new Error("fetch failed"))],
+    ])("are honestly reported as still open when the database %s", async (_what, answer) => {
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      sessionsAnswer(answer);
+      await expect(
+        updateTeamMember(null, edit("ravee-1", { password: NEW_PASSWORD })),
+      ).resolves.toEqual({
+        ok: true,
+        data: {
+          warning: true,
+          message:
+            "The new password is saved, but Ravee Kumar's open sessions could not be ended: a device already signed in may stay signed in. Set another new password to try again.",
+        },
+      });
+      expect(recorded()).toEqual({ fields: ["password"], sessions_ended: false });
+      consoleError.mockRestore();
+    });
+
+    it("are left alone when the password did not change, or Auth refused it", async () => {
+      await updateTeamMember(null, edit("ravee-1", { email: "ravi@bsssolar.in" }));
+      expect(recorded()).toEqual({ fields: ["email"] });
+      adminClient.auth.admin.updateUserById.mockResolvedValue({ error: { message: "x", code: "same_password" } });
+      await updateTeamMember(null, edit("ravee-1", { password: NEW_PASSWORD }));
+      expect(calls("end_user_sessions")).toEqual([]);
+    });
+  });
+
   describe("the password", () => {
     let consoles: ReturnType<typeof vi.spyOn>[];
 
@@ -1188,7 +1255,7 @@ describe("updateTeamMember", () => {
 
     it("is not in the answer, and nothing is logged, when the edit succeeds", async () => {
       const result = await updateTeamMember(null, edit("ravee-1", { password: NEW_PASSWORD }));
-      expect(result).toEqual({ ok: true, data: { message: "Saved." } });
+      expect(result).toEqual(signedOut("Ravee Kumar"));
       expectNeverSeen(result);
       // It reached Auth, and only Auth.
       expect(adminClient.auth.admin.updateUserById).toHaveBeenCalledWith(

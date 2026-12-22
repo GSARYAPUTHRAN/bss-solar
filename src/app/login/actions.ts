@@ -8,6 +8,7 @@ import { homeForRole } from "@/config/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { clearRateLimit, rateLimit } from "@/lib/rate-limit";
 import { LOGIN_RATE_LIMIT } from "@/lib/constants";
+import { NO_PROFILE, tooManyAttempts } from "@/lib/domain/login-error";
 import type { UserRole } from "@/lib/types";
 import { currentClient, logAuditEvent } from "@/server/audit-events";
 
@@ -35,9 +36,7 @@ export async function login(formData: FormData) {
   if (!rl.allowed) {
     const mins = Math.ceil(rl.retryAfterSeconds / 60);
     redirect(
-      `/login?error=${encodeURIComponent(
-        `Too many failed sign-in attempts. Please try again in ${mins} minute${mins === 1 ? "" : "s"}.`,
-      )}`,
+      `/login?error=${encodeURIComponent(tooManyAttempts(mins))}`,
     );
   }
 
@@ -76,10 +75,6 @@ export async function login(formData: FormData) {
   revalidatePath("/", "layout");
   redirect(home);
 }
-
-/** Shown to an account that signs in but has no staff profile. */
-const NO_PROFILE =
-  "This account is not set up for the console. Contact the office.";
 
 export async function signOut() {
   const supabase = await createClient();

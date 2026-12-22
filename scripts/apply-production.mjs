@@ -126,6 +126,7 @@ async function bootstrapAdmin() {
       password: adminPassword,
       email_confirm: true,
       user_metadata: { full_name: "BSS Admin" },
+      app_metadata: { bss_staff: true },
     });
     if (error) throw error;
     userId = data.user.id;

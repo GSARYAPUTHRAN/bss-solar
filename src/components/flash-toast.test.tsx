@@ -51,6 +51,46 @@ describe("FlashToast", () => {
     expect(nav.replace).not.toHaveBeenCalled();
   });
 
+  describe("when the page itself was loaded with the flash", () => {
+    const FLASH = "Your account is locked. Call +91 90000 00000.";
+    let load: ReturnType<typeof vi.spyOn>;
+    let referrer: ReturnType<typeof vi.spyOn>;
+    function loadedFrom(from: string, address = `/work-orders/wo-1?flash=${encodeURIComponent(FLASH)}`) {
+      nav.params = new URLSearchParams({ flash: FLASH, flashType: "error" });
+      performance.getEntriesByType ??= () => [];
+      load = vi
+        .spyOn(performance, "getEntriesByType")
+        .mockReturnValue([{ name: `${window.location.origin}${address}` }] as PerformanceEntryList);
+      referrer = vi.spyOn(document, "referrer", "get").mockReturnValue(from);
+    }
+    afterEach(() => {
+      load.mockRestore();
+      referrer.mockRestore();
+    });
+
+    it.each(["", "https://evil.example/", `${window.location.origin}.evil.example/`])(
+      "never repeats a link opened from outside (referrer %j), and strips it",
+      (from) => {
+        loadedFrom(from);
+        render(<FlashToast />);
+        expect(toast.error).not.toHaveBeenCalled();
+        expect(replaceState).toHaveBeenCalledWith(null, "", "/work-orders/wo-1");
+      },
+    );
+
+    it("shows it when one of the app's own pages led there", () => {
+      loadedFrom(`${window.location.origin}/work-orders`);
+      render(<FlashToast />);
+      expect(toast.error).toHaveBeenCalledWith(FLASH);
+    });
+
+    it("shows a later redirect's flash, however the app was first opened", () => {
+      loadedFrom("", "/work-orders/wo-1");
+      render(<FlashToast />);
+      expect(toast.error).toHaveBeenCalledWith(FLASH);
+    });
+  });
+
   it("does nothing without a flash (a ?wa= alone is the page's to show)", () => {
     nav.params = new URLSearchParams("wa=started");
     render(<FlashToast />);

@@ -783,8 +783,12 @@ insert into public.projects (
 update public.project_milestones set status = 'in_progress'
   where project_id = '20000000-0000-0000-0000-000000000016' and sort_order = 1;
 
+-- Back to a context with no signed-in user.
+select set_config('request.jwt.claim.sub', '', false);
+
 -- Days in the current stage: since the last milestone before it was completed
--- (else since the start), as the migration backfills existing projects.
+-- (else since the start), as the migration backfills existing projects. Only
+-- a server context may write the clock (guard_project_stage_clock()).
 update public.projects p
    set stage_entered_at = greatest(p.started_at, (
      select max(m.completed_at)
@@ -795,9 +799,6 @@ update public.projects p
        and m.status = 'completed'
        and m.sort_order < cur.sort_order
    ));
-
--- Back to a context with no signed-in user.
-select set_config('request.jwt.claim.sub', '', false);
 
 -- Faisal goes back to working as a coordinator (switching is his own, or a
 -- server context's).
