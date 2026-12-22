@@ -35,7 +35,7 @@ export default async function SwitchRolePage({
   const working = ROLE_LABELS[me.role];
 
   const backHome = (
-    <Button variant="outline" asChild className="h-10 md:h-9">
+    <Button variant="outline" asChild className="h-11 md:h-9">
       <Link href={home}>Go to your home page</Link>
     </Button>
   );
@@ -68,7 +68,7 @@ export default async function SwitchRolePage({
         <Section>
           <div className="space-y-4">
             <p className="text-sm">You are already working as {label}.</p>
-            <Button asChild className="h-10 md:h-9">
+            <Button asChild className="h-11 md:h-9">
               <Link href={next ?? home}>Continue</Link>
             </Button>
           </div>
@@ -88,13 +88,13 @@ export default async function SwitchRolePage({
             switch back any time from the header.
           </p>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="outline" asChild className="h-10 md:h-9">
+            <Button variant="outline" asChild className="h-11 md:h-9">
               <Link href={home}>Stay as {working}</Link>
             </Button>
             <form action={switchRole}>
               <input type="hidden" name="role" value={asked} />
               {next && <input type="hidden" name="next" value={next} />}
-              <SubmitButton className="h-10 w-full md:h-9" loadingText="Switching…">
+              <SubmitButton className="h-11 w-full md:h-9" loadingText="Switching…">
                 Switch to {label}
               </SubmitButton>
             </form>

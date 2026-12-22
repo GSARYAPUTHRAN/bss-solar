@@ -72,10 +72,10 @@ export function ServicePlantForm({
       />
 
       <FormActions>
-        <Button variant="outline" className="h-10 md:h-8" asChild>
+        <Button variant="outline" asChild>
           <Link href={cancelHref}>Cancel</Link>
         </Button>
-        <Button type="submit" className="h-10 md:h-8" disabled={pending}>
+        <Button type="submit" disabled={pending}>
           {pending ? (
             <>
               <Loader2 className="animate-spin" data-icon="inline-start" />

@@ -65,7 +65,7 @@ export function TeamMemberDialog({
           type="button"
           variant="ghost"
           size="icon"
-          className="size-10 shrink-0 md:size-8"
+          className="shrink-0"
           aria-label={`Edit ${member.full_name}`}
         >
           <Pencil />
@@ -143,7 +143,7 @@ function MemberForm({
             minLength={TEAM_NAME_LENGTH.min}
             maxLength={TEAM_NAME_LENGTH.max}
             autoComplete="off"
-            className="h-10"
+            className="h-11 md:h-10"
             required
           />
         </FormField>
@@ -159,7 +159,7 @@ function MemberForm({
             defaultValue={member.phone ?? ""}
             maxLength={TEAM_PHONE_MAX_LENGTH}
             autoComplete="off"
-            className="h-10"
+            className="h-11 md:h-10"
           />
         </FormField>
       )}
@@ -181,7 +181,7 @@ function MemberForm({
             type="email"
             defaultValue={member.email ?? ""}
             autoComplete="off"
-            className="h-10"
+            className="h-11 md:h-10"
             required={member.email !== null}
           />
         </FormField>
@@ -201,7 +201,7 @@ function MemberForm({
             maxLength={TEAM_PASSWORD_MAX_LENGTH}
             // Stops the browser filling in the signed-in admin's own saved password.
             autoComplete="new-password"
-            className="h-10"
+            className="h-11 md:h-10"
           />
         </FormField>
       )}
@@ -220,11 +220,11 @@ function MemberForm({
 
       <DialogFooter>
         <DialogClose asChild>
-          <Button type="button" variant="outline" className="h-10 md:h-8">
+          <Button type="button" variant="outline">
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" className="h-10 md:h-8" disabled={pending}>
+        <Button type="submit" disabled={pending}>
           {pending ? (
             <>
               <Loader2 className="animate-spin" data-icon="inline-start" />

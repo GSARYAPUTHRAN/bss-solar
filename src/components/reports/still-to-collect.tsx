@@ -300,7 +300,7 @@ function Largest({ toCollect: t }: { toCollect: ToCollect }) {
                       <a
                         href={tel}
                         aria-label={`Call ${l.clientName}`}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-md text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="inline-flex size-11 md:size-10 items-center justify-center rounded-md text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <Phone className="h-4 w-4" aria-hidden />
                       </a>

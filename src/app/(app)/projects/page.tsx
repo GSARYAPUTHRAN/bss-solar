@@ -17,7 +17,7 @@ import { PROJECT_LIST_FILTER_KEYS } from "@/lib/domain/project-list";
 import { isOfficeRole } from "@/lib/domain/role";
 import type { Profile } from "@/lib/types";
 
-export const metadata = { title: "Project Tracker" };
+export const metadata = { title: "Projects" };
 
 export default async function ProjectsPage({
   searchParams,
@@ -64,8 +64,8 @@ export default async function ProjectsPage({
   return (
     <Page>
       <PageHeader
-        title="Project Tracker"
-        description={`KSEB / ANERT installation pipeline${isOffice ? "" : " — sales you logged or share"}. Track milestones on the board, or browse every project in the list.`}
+        title="Projects"
+        description={isOffice ? "Every installation and the step it is at." : "The sales you logged or share, and the step each is at."}
       />
 
       {/* The office also services plants BSS did not install. */}

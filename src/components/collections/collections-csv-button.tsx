@@ -38,7 +38,7 @@ export function CollectionsCsvButton({
     }
   }
   return (
-    <Button type="button" variant="outline" className="h-11 md:h-8" onClick={download} disabled={busy}>
+    <Button type="button" variant="outline" onClick={download} disabled={busy}>
       {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <FileSpreadsheet className="mr-2 h-4 w-4" aria-hidden />}
       Download CSV
     </Button>

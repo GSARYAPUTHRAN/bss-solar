@@ -58,7 +58,7 @@ describe("ReportMonthPicker", () => {
   it("is a 40px tap target on a phone", () => {
     render(<ReportMonthPicker month="2026-11" options={OPTIONS} />);
     expect(screen.getByRole("combobox", { name: "Month" }).className).toContain(
-      "data-[size=default]:h-10",
+      "data-[size=default]:h-11",
     );
   });
 });

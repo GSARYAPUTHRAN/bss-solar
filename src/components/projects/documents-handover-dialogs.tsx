@@ -29,11 +29,11 @@ function Footer({ pending, label, loading }: { pending: boolean; label: string; 
   return (
     <DialogFooter>
       <DialogClose asChild>
-        <Button type="button" variant="outline" className="h-10 md:h-8">
+        <Button type="button" variant="outline">
           Cancel
         </Button>
       </DialogClose>
-      <Button type="submit" className="h-10 md:h-8" disabled={pending}>
+      <Button type="submit" disabled={pending}>
         {pending ? (
           <>
             <Loader2 className="animate-spin" data-icon="inline-start" />
@@ -59,7 +59,7 @@ export function MarkDocumentsDialog({ projectId, today }: { projectId: string; t
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button type="button" className="h-10 md:h-8">
+        <Button type="button">
           <FileCheck2 className="mr-2 h-4 w-4" aria-hidden /> Mark as handed over
         </Button>
       </DialogTrigger>
@@ -106,7 +106,7 @@ function MarkForm({
           max={today}
           defaultValue={today}
           required
-          className="h-10"
+          className="h-11 md:h-10"
         />
       </FormField>
       <FormField
@@ -144,7 +144,7 @@ export function UndoDocumentsDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" className="h-10 md:h-8">
+        <Button type="button" variant="outline">
           <Undo2 className="mr-2 h-4 w-4" aria-hidden /> Undo
         </Button>
       </DialogTrigger>

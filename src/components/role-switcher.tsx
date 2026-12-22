@@ -60,7 +60,7 @@ export function RoleSwitcher({ role, roles }: { role: UserRole; roles: readonly 
         <DropdownMenuTrigger asChild>
           <Button
             variant="outline"
-            className="h-10 gap-1.5 px-2.5 md:h-9"
+            className="h-11 gap-1.5 px-2.5 md:h-9"
             aria-label={`Working as ${label}. Switch role`}
           >
             {/* Left out below 400px: a 360px phone has no room for it beside the bell. */}

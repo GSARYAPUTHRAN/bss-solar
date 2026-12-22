@@ -14,7 +14,7 @@ const NEW_TAB = { target: "_blank", rel: "noopener noreferrer" } as const;
 type Size = "default" | "sm";
 
 /** Phone-sized tap targets, desktop-sized buttons. */
-const HEIGHT: Record<Size, string> = { default: "h-10 md:h-8", sm: "h-10 md:h-7" };
+const HEIGHT: Record<Size, string> = { default: "h-11 md:h-8", sm: "h-11 md:h-7" };
 
 /** A one-tap link to the customer's chat, styled as a button. */
 export function WhatsAppLink({
@@ -129,7 +129,7 @@ export function ClientUpdateCallout({
         <WhatsAppLink href={link.href} variant="default">
           Send on WhatsApp
         </WhatsAppLink>
-        <Button variant="ghost" className="h-10 md:h-8" asChild>
+        <Button variant="ghost" asChild>
           <Link href={dismissHref} replace scroll={false}>
             <X className="mr-1 h-4 w-4" aria-hidden />
             Dismiss

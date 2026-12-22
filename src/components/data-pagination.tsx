@@ -46,7 +46,7 @@ export function DataPagination({
               value={String(pageSize)}
               onValueChange={(v) => onPageSizeChange(Number(v))}
             >
-              <SelectTrigger className="h-8 w-[74px]">
+              <SelectTrigger className="w-[74px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -67,7 +67,6 @@ export function DataPagination({
             type="button"
             variant="outline"
             size="icon"
-            className="h-8 w-8"
             disabled={page <= 1}
             onClick={() => onPageChange(page - 1)}
             aria-label="Previous page"
@@ -78,7 +77,6 @@ export function DataPagination({
             type="button"
             variant="outline"
             size="icon"
-            className="h-8 w-8"
             disabled={page >= pageCount}
             onClick={() => onPageChange(page + 1)}
             aria-label="Next page"

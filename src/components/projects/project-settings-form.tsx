@@ -43,10 +43,10 @@ export function ProjectSettingsForm({
             type="date"
             max={today}
             defaultValue={feasibilityDate ?? ""}
-            className="h-10"
+            className="h-11 md:h-10"
           />
         </FormField>
-        <SubmitButton className="h-10 w-full" loadingText="Saving…">
+        <SubmitButton className="h-11 md:h-10 w-full" loadingText="Saving…">
           Save settings
         </SubmitButton>
       </form>

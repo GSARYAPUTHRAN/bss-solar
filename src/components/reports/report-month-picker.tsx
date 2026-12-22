@@ -49,7 +49,7 @@ export function ReportMonthPicker({
       <Select value={shown} onValueChange={choose}>
         <SelectTrigger
           aria-labelledby="report-month-label"
-          className="w-full data-[size=default]:h-10 sm:w-60 sm:data-[size=default]:h-9"
+          className="w-full sm:w-60 md:data-[size=default]:h-9"
         >
           {/* The label is given directly, so the box is filled before hydration. */}
           <SelectValue>{options.find((o) => o.value === shown)?.label}</SelectValue>

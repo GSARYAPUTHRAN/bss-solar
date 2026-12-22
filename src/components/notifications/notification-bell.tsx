@@ -53,13 +53,13 @@ export function NotificationBell() {
         <Button
           variant="ghost"
           size="icon"
-          className="relative size-10"
+          className="relative"
           aria-label={bellAriaLabel(unreadCount)}
         >
           <Bell className="size-5" />
           {badge && (
             <span
-              className="absolute top-1 right-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] leading-none font-semibold text-white ring-2 ring-background dark:bg-red-500"
+              className="absolute top-1.5 right-1.5 flex md:top-0.5 md:right-0.5 h-4.5 min-w-4.5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] leading-none font-semibold text-white ring-2 ring-background dark:bg-red-500"
               aria-hidden
             >
               {badge}
@@ -77,7 +77,7 @@ export function NotificationBell() {
           <Button
             type="button"
             variant="ghost"
-            className="h-10 px-3 text-xs"
+            className="h-11 md:h-10 px-3 text-xs"
             onClick={onMarkAll}
             disabled={unreadCount === 0 || markingAll}
           >
@@ -102,7 +102,7 @@ export function NotificationBell() {
 
         <div className="space-y-2 border-t bg-muted/30 px-4 py-3">
           <PushToggle variant="compact" />
-          <Button asChild variant="outline" className="h-10 w-full">
+          <Button asChild variant="outline" className="h-11 md:h-10 w-full">
             <Link href="/notifications" onClick={() => setIsOpen(false)}>
               View all notifications
             </Link>
@@ -131,7 +131,7 @@ function PanelBody({
       return (
         <div className="space-y-2 px-4 py-8 text-center text-sm text-muted-foreground">
           <p>Could not load notifications.</p>
-          <Button type="button" variant="outline" className="h-10" onClick={onRetry}>
+          <Button type="button" variant="outline" className="h-11 md:h-10" onClick={onRetry}>
             Try again
           </Button>
         </div>

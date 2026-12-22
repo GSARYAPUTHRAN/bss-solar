@@ -33,7 +33,7 @@ export function PlantTicketsSection({
     <Section
       title="Service tickets and history"
       actions={
-        <Button size="sm" className="h-10 md:h-7" asChild>
+        <Button size="sm" asChild>
           <Link href={newTicketHref({ kind: "service_plant", id: plantId })}>
             <Plus className="mr-2 h-4 w-4" /> Raise a ticket
           </Link>

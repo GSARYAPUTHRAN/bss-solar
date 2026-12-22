@@ -33,7 +33,7 @@ export function BrandFields({
   equipment,
   suggestions,
   required,
-  inputClassName = "h-10",
+  inputClassName = "h-11 md:h-10",
 }: {
   equipment: PlantEquipment;
   suggestions: BrandOptions;

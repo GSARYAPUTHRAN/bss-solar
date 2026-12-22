@@ -92,7 +92,7 @@ export function PaymentFormDialog({
   payment,
   editLabel,
   limits,
-  triggerClassName = "h-10 md:h-8",
+  triggerClassName,
   triggerLabel,
 }: {
   workOrderId: string;
@@ -126,7 +126,6 @@ export function PaymentFormDialog({
             type="button"
             variant="ghost"
             size="icon"
-            className="size-10 md:size-8"
             aria-label={editLabel ?? "Edit payment"}
           >
             <Pencil />
@@ -212,7 +211,7 @@ function PaymentForm({
             if (isPaymentKind(value)) setKind(value);
           }}
         >
-          <SelectTrigger id="payment_kind" className="w-full data-[size=default]:h-10">
+          <SelectTrigger id="payment_kind" className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -241,7 +240,7 @@ function PaymentForm({
             max={PAYMENT_LIMITS.maxAmount}
             step="0.01"
             defaultValue={payment ? String(payment.amount) : ""}
-            className="h-10"
+            className="h-11 md:h-10"
             required
           />
         </FormField>
@@ -252,7 +251,7 @@ function PaymentForm({
             type="date"
             max={today}
             defaultValue={payment?.paid_on ?? today}
-            className="h-10"
+            className="h-11 md:h-10"
             required
           />
         </FormField>
@@ -265,7 +264,7 @@ function PaymentForm({
             name="method"
             options={METHOD_OPTIONS}
             defaultValue={payment?.method ?? "bank_transfer"}
-            className="w-full data-[size=default]:h-10"
+            className="w-full"
           />
         </FormField>
         <FormField label="Reference" htmlFor="payment_reference" hint="UTR, cheque or UPI reference.">
@@ -274,7 +273,7 @@ function PaymentForm({
             name="reference"
             maxLength={PAYMENT_LIMITS.referenceLength}
             defaultValue={payment?.reference ?? ""}
-            className="h-10"
+            className="h-11 md:h-10"
           />
         </FormField>
       </FormGrid>
@@ -291,11 +290,11 @@ function PaymentForm({
 
       <DialogFooter>
         <DialogClose asChild>
-          <Button type="button" variant="outline" className="h-10 md:h-8">
+          <Button type="button" variant="outline">
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" className="h-10 md:h-8" disabled={pending}>
+        <Button type="submit" disabled={pending}>
           {pending ? (
             <>
               <Loader2 className="animate-spin" data-icon="inline-start" />

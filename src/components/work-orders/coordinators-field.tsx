@@ -130,7 +130,6 @@ export function CoordinatorsField({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="size-10 md:size-8"
                     aria-label={`Move ${person.full_name} up`}
                     onClick={() => moveUp(person.id)}
                   >
@@ -142,7 +141,6 @@ export function CoordinatorsField({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="size-10 md:size-8"
                     aria-label={`Remove ${person.full_name}`}
                     disabled={people.length === 1}
                     onClick={() => remove(person.id)}
@@ -191,7 +189,7 @@ function PartnerPicker({
   const [open, setOpen] = useState(false);
 
   const trigger = (
-    <Button type="button" variant="outline" className="h-10 w-full sm:w-auto md:h-8" disabled={disabled}>
+    <Button type="button" variant="outline" className="h-11 w-full sm:w-auto md:h-8" disabled={disabled}>
       <Plus data-icon="inline-start" /> {addLabel}
     </Button>
   );

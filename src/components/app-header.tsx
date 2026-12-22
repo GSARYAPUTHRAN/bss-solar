@@ -67,7 +67,7 @@ export function AppHeader({
           <Button
             variant="ghost"
             size="icon"
-            className="size-10 md:hidden"
+            className="md:hidden"
             aria-label="Open menu"
           >
             <Menu className="h-5 w-5" />

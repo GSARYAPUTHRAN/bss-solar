@@ -57,7 +57,7 @@ export function ServicesPeriodPicker({
       <Select value={shown} onValueChange={pick}>
         <SelectTrigger
           aria-label="Period"
-          className="w-full data-[size=default]:h-10 sm:w-60"
+          className="w-full md:data-[size=default]:h-10 sm:w-60"
         >
           {/* The label is given directly, so the box is filled before hydration. */}
           <SelectValue>{options.find((o) => o.value === shown)?.label}</SelectValue>

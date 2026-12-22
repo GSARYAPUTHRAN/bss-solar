@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { BrandFields, type BrandOptions } from "@/components/projects/brand-fields";
-import { TOUCH_INPUT } from "@/components/work-orders/touch";
 import { plantDetailsOf, type PlantDetails } from "@/lib/domain/plant-details";
 import { PlantDetailFields } from "./plant-detail-fields";
 import {
@@ -93,7 +92,6 @@ export function PlantFields({
             maxLength={PLANT_LIMITS.client_name}
             autoComplete="off"
             required
-            className={TOUCH_INPUT}
           />
         </FormField>
         <FormField
@@ -109,7 +107,6 @@ export function PlantFields({
             maxLength={PLANT_LIMITS.client_phone}
             autoComplete="off"
             onChange={(event) => setPhone(event.target.value)}
-            className={TOUCH_INPUT}
           />
         </FormField>
         <FormField label="KSEB consumer number" htmlFor={field("consumer_number")}>
@@ -122,7 +119,6 @@ export function PlantFields({
             autoComplete="off"
             aria-invalid={clash ? true : undefined}
             onChange={(event) => setConsumer(event.target.value)}
-            className={TOUCH_INPUT}
           />
         </FormField>
         <FormField label="KSEB section" htmlFor={field("kseb_section")}>
@@ -131,7 +127,6 @@ export function PlantFields({
             name="kseb_section"
             defaultValue={defaults.kseb_section ?? ""}
             maxLength={PLANT_LIMITS.kseb_section}
-            className={TOUCH_INPUT}
           />
         </FormField>
       </FormGrid>
@@ -175,7 +170,6 @@ export function PlantFields({
             defaultValue={defaults.location_url ?? ""}
             maxLength={PLANT_LIMITS.location_url}
             autoComplete="off"
-            className={TOUCH_INPUT}
           />
         </FormField>
         <FormField label="Capacity" htmlFor={field("plant_capacity")} hint="For example 5kW, or 3kW + battery.">
@@ -184,7 +178,6 @@ export function PlantFields({
             name="plant_capacity"
             defaultValue={defaults.plant_capacity ?? ""}
             maxLength={PLANT_LIMITS.plant_capacity}
-            className={TOUCH_INPUT}
           />
         </FormField>
         <BrandFields
@@ -194,7 +187,7 @@ export function PlantFields({
           }}
           suggestions={suggestions}
           required={false}
-          inputClassName={TOUCH_INPUT}
+          inputClassName="h-11 md:h-8"
         />
       </FormGrid>
 
@@ -232,7 +225,6 @@ export function PlantFields({
               defaultValue={installerChoiceOf(defaults.installer) === "other" ? (defaults.installer ?? "") : ""}
               maxLength={PLANT_LIMITS.installer}
               required
-              className={TOUCH_INPUT}
             />
           )}
         </fieldset>
@@ -243,7 +235,6 @@ export function PlantFields({
             type="date"
             max={today}
             defaultValue={defaults.installed_on ?? ""}
-            className={TOUCH_INPUT}
           />
         </FormField>
       </FormGrid>
@@ -293,7 +284,7 @@ function OnRecordNote({
         <Button
           type="button"
           variant="outline"
-          className="h-10 md:h-7"
+         
           onClick={() => onPickSite(site)}
         >
           Pick {site.client_name}
