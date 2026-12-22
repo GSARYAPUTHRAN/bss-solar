@@ -8,7 +8,9 @@ import { EmptyState } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TicketStatusBadge } from "@/components/status-badges";
+import { InPlaceBody, InPlaceScope } from "@/components/layout/in-place";
 import { AssigneeLabel } from "@/components/tickets/assignee-label";
+import { QuickFilters } from "@/components/tickets/quick-filters";
 import { TicketAge } from "@/components/tickets/ticket-age";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
 import {
@@ -25,7 +27,7 @@ import {
   isRejectedRequest,
   isWaitingRequest,
 } from "@/lib/domain/ticket-approval";
-import { UNASSIGNED_ENGINEER_FILTER } from "@/lib/domain/ticket-workflow";
+import { UNASSIGNED_ENGINEER_FILTER, isActiveTicket } from "@/lib/domain/ticket-workflow";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { TICKET_SEARCH, matchesSearch, searchHref } from "@/lib/search";
 import { ticketAssigneeLabel, type TicketAssignee } from "@/lib/domain/role";
@@ -118,14 +120,15 @@ export function engineerOptions(
  * The ticket list for everyone but engineers (they get their own worklist).
  *
  *   manager      the office and supervisors: every ticket, the charges, the
- *                engineer and brand filters, "New Ticket".
+ *                engineer and brand filters, "New ticket".
  *   coordinator  their clients' tickets, their requests waiting or rejected
  *                among them: no charges and no engineer filter;
  *                "Raise a ticket".
  *
  * `now` is the server's time (epoch ms) for the live age column. `viewerId`:
  * the signed-in person — when tickets may be assigned to them (a supervisor),
- * the engineer filter offers "Assigned to me" first.
+ * the engineer filter offers "Assigned to me" first, and so do the quick
+ * filters above the desk's list.
  */
 export function TicketsTable({
   tickets,
@@ -197,7 +200,7 @@ export function TicketsTable({
     },
     {
       id: "scheduled",
-      header: "Scheduled",
+      header: "Visit date",
       sortable: true,
       sortKey: "scheduled_date",
       sortAccessor: (t) => t.scheduled_date ?? "",
@@ -302,7 +305,9 @@ export function TicketsTable({
         ...engineerOptions(engineers, viewerId),
       ],
       predicate: (t, v) =>
-        v === UNASSIGNED_ENGINEER_FILTER ? t.assigned_to === null : t.assigned_to === v,
+        v === UNASSIGNED_ENGINEER_FILTER
+          ? t.assigned_to === null && isActiveTicket(t.status)
+          : t.assigned_to === v,
     },
     brandFilter("panel_brand"),
     brandFilter("inverter_brand"),
@@ -322,7 +327,7 @@ export function TicketsTable({
           manager ? "A new complaint?" : "A new problem for your client?"
         } Raise a ticket for it.`}
         action={
-          <Button asChild className="h-10 max-w-full md:h-8">
+          <Button asChild className="h-11 max-w-full md:h-8">
             <Link href={searchHref("/tickets/new", q)}>
               <Plus className="mr-2 h-4 w-4" />
               <span className="truncate">Raise a ticket for “{q}”</span>
@@ -339,9 +344,9 @@ export function TicketsTable({
       title="No service tickets yet"
       description="Raise a routine 6-month check or an ad-hoc service request and assign it to a service engineer."
       action={
-        <Button asChild className="h-10 md:h-8">
+        <Button asChild className="h-11 md:h-8">
           <Link href="/tickets/new">
-            <Plus className="mr-2 h-4 w-4" /> New Ticket
+            <Plus className="mr-2 h-4 w-4" /> New ticket
           </Link>
         </Button>
       }
@@ -352,7 +357,7 @@ export function TicketsTable({
       title="No service tickets for your clients yet"
       description="When one of your clients reports a problem, raise a ticket. A supervisor approves it before an engineer is sent."
       action={
-        <Button asChild className="h-10 md:h-8">
+        <Button asChild className="h-11 md:h-8">
           <Link href="/tickets/new">
             <Plus className="mr-2 h-4 w-4" /> Raise a ticket
           </Link>
@@ -362,7 +367,7 @@ export function TicketsTable({
   );
 
   if (server) {
-    return (
+    const table = (
       <ServerDataTable
         rows={tickets}
         total={server.total}
@@ -377,6 +382,15 @@ export function TicketsTable({
         defaultSort={{ key: "created_at", asc: false }}
         getRowHref={(t) => `/tickets/${t.id}`}
       />
+    );
+    if (!manager) return table;
+    return (
+      <InPlaceScope>
+        <div className="space-y-3">
+          <QuickFilters me={engineers.find((e) => e.id === viewerId)?.id} />
+          <InPlaceBody>{table}</InPlaceBody>
+        </div>
+      </InPlaceScope>
     );
   }
 

@@ -31,6 +31,7 @@ vi.mock("@/server/data", () => ({
     approveRequest: vi.fn(),
     rejectRequest: vi.fn(),
     update: vi.fn(),
+    assign: vi.fn(),
     setStatus: vi.fn(),
     remove: vi.fn(),
     siteOption: vi.fn(),
@@ -57,6 +58,7 @@ import {
 } from "@/server/data";
 import {
   approveRequest,
+  assignTicket,
   deleteTicket,
   loadPickedSite,
   moveTicket,
@@ -165,6 +167,7 @@ beforeEach(() => {
   tickets.create.mockResolvedValue({ id: "t9", error: null });
   tickets.byRequestId.mockResolvedValue(null);
   tickets.update.mockResolvedValue({ error: null });
+  tickets.assign.mockResolvedValue({ error: null });
   tickets.setStatus.mockResolvedValue({ error: null });
   tickets.siteOption.mockImplementation(
     async (ref) => [ANAND, BABU].find((s) => s.kind === ref.kind && s.id === ref.id) ?? null,
@@ -926,6 +929,99 @@ describe("updateTicket — the service desk", () => {
       updateTicket(sheet({ nature_of_complaint: "Inverter shows a fault light", sys_make: "X" })),
     ).rejects.toThrow(/flash=/);
     expect(tickets.coordinatorIdsFor).not.toHaveBeenCalled();
+    expect(announced()).toEqual([]);
+  });
+});
+
+describe("updateTicket — a refusal is answered to the form, which keeps what was typed", () => {
+  it.each([
+    ["an open ticket without an engineer", { assigned_to: "" }, /every open ticket needs one/],
+    ["someone who cannot hold tickets", { assigned_to: "coord-1" }, /only be assigned to/],
+  ])("%s", async (_what, fields, message) => {
+    vi.mocked(profilesRepository.byId).mockResolvedValue(COORDINATOR);
+    expect(await updateTicket(sheet(fields as Record<string, string>))).toEqual({
+      ok: false,
+      error: expect.stringMatching(message),
+    });
+    expect(tickets.update).not.toHaveBeenCalled();
+    expect(announced()).toEqual([]);
+  });
+
+  it("the database's own refusal", async () => {
+    tickets.update.mockResolvedValue({ error: "permission denied" });
+    expect(await updateTicket(sheet())).toEqual({ ok: false, error: "permission denied" });
+    expect(announced()).toEqual([]);
+  });
+});
+
+describe("assignTicket — who goes and when, from the ticket's page", () => {
+  const assign = (fields: Record<string, string> = {}) =>
+    assignTicket(null, form({ id: "t1", assigned_to: "eng-2", scheduled_date: "2026-10-12", ...fields }));
+
+  it("writes those two only, and tells people what the service sheet would", async () => {
+    vi.mocked(requireTicketManager).mockResolvedValue(SUPERVISOR);
+    expect(await assign()).toEqual({
+      ok: true,
+      data: { message: "BSS-2610-1001 assigned to Anil." },
+    });
+    expect(tickets.assign).toHaveBeenCalledWith("t1", {
+      assignedTo: "eng-2",
+      scheduledDate: "2026-10-12",
+    });
+    expect(tickets.update).not.toHaveBeenCalled();
+    const quick = announced();
+    expect(revalidatePath).toHaveBeenCalledWith("/tickets/t1");
+
+    vi.mocked(notify).mockClear();
+    await expect(updateTicket(sheet({ assigned_to: "eng-2" }))).rejects.toThrow(/flash=/);
+    expect(quick).toEqual(announced());
+    expect(quick.map((e) => e.type)).toEqual([
+      "ticket.unassigned",
+      "ticket.assigned",
+      "ticket.progress",
+    ]);
+  });
+
+  it("a new date with the same engineer tells them the visit moved; blank clears it", async () => {
+    expect(await assign({ assigned_to: "eng-1", scheduled_date: "2026-10-15" })).toMatchObject({
+      data: { message: "BSS-2610-1001 saved." },
+    });
+    expect(announcedOf("ticket.updated")).toEqual([
+      expect.objectContaining({ reason: "rescheduled", engineerId: "eng-1", scheduledDate: "2026-10-15" }),
+    ]);
+    // Kept, not chosen again: a legacy assignee is not refused.
+    expect(profilesRepository.byId).not.toHaveBeenCalled();
+    await assign({ assigned_to: "eng-1", scheduled_date: "" });
+    expect(tickets.assign).toHaveBeenLastCalledWith("t1", { assignedTo: "eng-1", scheduledDate: null });
+  });
+
+  it("is the desk's: a refused guard changes nothing", async () => {
+    vi.mocked(requireTicketManager).mockRejectedValue(new Error("REDIRECT:/work-orders"));
+    await expect(assign()).rejects.toThrow("REDIRECT:/work-orders");
+    expect(tickets.assign).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Partial<TicketSummary>, Record<string, string>, RegExp]>([
+    ["a request waiting for approval", { approval: "pending", status: "open" }, {}, /waiting for approval/],
+    ["a rejected request", { approval: "rejected", status: "cancelled" }, {}, /was rejected/],
+    ["a closed ticket", { status: "completed" }, {}, /is closed/],
+    ["no engineer", {}, { assigned_to: "" }, /Choose the service engineer/],
+    ["a date that is not one", {}, { scheduled_date: "12/10/2026" }, /valid visit date/],
+  ])("refuses %s", async (_what, row, fields, message) => {
+    tickets.summary.mockResolvedValue(summary(row));
+    expect(await assign(fields)).toEqual({ ok: false, error: expect.stringMatching(message) });
+    expect(tickets.assign).not.toHaveBeenCalled();
+    expect(announced()).toEqual([]);
+  });
+
+  it("refuses someone who does not take service jobs, a ticket gone, and passes the database's refusal on", async () => {
+    vi.mocked(profilesRepository.byId).mockResolvedValue(COORDINATOR);
+    expect(await assign()).toMatchObject({ ok: false, error: expect.stringMatching(/only be assigned to/) });
+    tickets.summary.mockResolvedValue(null);
+    expect(await assign()).toMatchObject({ ok: false, error: "This ticket no longer exists." });
+    tickets.summary.mockResolvedValue(summary());
+    tickets.assign.mockResolvedValue({ error: "permission denied" });
+    expect(await assign({ assigned_to: "eng-1" })).toEqual({ ok: false, error: "permission denied" });
     expect(announced()).toEqual([]);
   });
 });

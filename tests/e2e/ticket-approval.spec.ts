@@ -217,7 +217,7 @@ test("on a PC the office approves one from the list, seeing how many of theirs w
     await office.getByRole("button", { name: /^approve after all/i }).click();
     await office.getByRole("dialog").getByRole("button", { name: "Approve", exact: true }).click();
     await expectFlash(office, new RegExp(`${first} approved`));
-    await expect(office.getByRole("link", { name: /^edit$/i })).toBeVisible();
+    await expect(office.getByRole("link", { name: /^edit service sheet$/i })).toBeVisible();
   });
 
   await rahul.context().close();

@@ -154,7 +154,7 @@ describe("the new-ticket page's reads", () => {
     expect(knownBrands).toHaveBeenCalledTimes(1);
     release({ sites: [ANAND], truncated: false });
     render(await page);
-    expect(screen.getByRole("heading", { name: "New Service Ticket" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "New service ticket" })).toBeInTheDocument();
   });
 });
 
@@ -163,9 +163,9 @@ describe("who raises what", () => {
     await render_();
     // Every site: two pages, asked for together.
     expect(ticketsRepository.siteOptions).toHaveBeenCalledWith({ pagesAtOnce: 2 });
-    expect(screen.getByRole("heading", { name: "New Service Ticket" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "New service ticket" })).toBeInTheDocument();
     expect(screen.getByText("Service engineer")).toBeInTheDocument();
-    expect(screen.getByLabelText(/scheduled date/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/visit date/i)).toBeInTheDocument();
   });
 
   it("a supervisor picks from the service desk's sites and assigns an engineer", async () => {
@@ -225,7 +225,7 @@ describe("who raises what", () => {
     expect(screen.getByRole("heading", { name: "Raise a service ticket" })).toBeInTheDocument();
     expect(screen.getByText(/goes to the supervisor for approval first/)).toBeInTheDocument();
     expect(screen.queryByText("Service engineer")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/scheduled date/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/visit date/i)).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: /what is the complaint/i })).toBeRequired();
     expect(screen.getByRole("button", { name: "Send request" })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: /project \/ site/i })).toHaveTextContent(

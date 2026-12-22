@@ -58,7 +58,7 @@ describe("EngineerTicketCard — the site in one line", () => {
       screen.getByText(
         "5kW · Demo Panels C / Demo Inverters X · Cons. no. 11456 7890-1234 · Installed by SunTech Installers",
       ),
-    ).toHaveClass("truncate");
+    ).toHaveClass("line-clamp-2");
   });
 
   it("leaves BSS out of a BSS project's line", () => {

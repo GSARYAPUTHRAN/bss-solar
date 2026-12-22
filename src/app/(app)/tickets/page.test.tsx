@@ -99,7 +99,7 @@ describe("the service desk's tickets list", () => {
         "Maintenance, 6-month checks and ad-hoc service visits. A coordinator's request needs your approval before an engineer is sent.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /new ticket/i })).toHaveClass("h-10", "md:h-8");
+    expect(screen.getByRole("link", { name: /new ticket/i })).toHaveClass("h-11", "md:h-8");
     // Nothing waits: no empty list on top.
     expect(screen.queryByRole("heading", { name: /needs approval/i })).not.toBeInTheDocument();
   });
@@ -120,6 +120,32 @@ describe("the service desk's tickets list", () => {
     expect(within(card).getByText(/4 other tickets for this plant, latest 1/)).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Approve: BSS-2612-1001" })).toHaveClass("h-11");
     expect(within(card).getByRole("button", { name: "Reject: BSS-2612-1001" })).toHaveClass("h-11");
+  });
+
+  it("draws the first five of many, with a link to them all", async () => {
+    waitingRequests.mockResolvedValue(
+      Array.from({ length: 7 }, (_, i) => ({ ...REQUEST, id: `t${i}`, ticket_no: `BSS-2612-100${i}` })),
+    );
+    const { unmount } = await renderPage(SUPERVISOR);
+    expect(screen.getAllByRole("article")).toHaveLength(5);
+    expect(screen.getByLabelText("7 waiting")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Show all 7 requests" })).toHaveAttribute(
+      "href",
+      "/tickets?requests=all",
+    );
+    unmount();
+    await renderPage(SUPERVISOR, { requests: "all" });
+    expect(screen.getAllByRole("article")).toHaveLength(7);
+    expect(screen.getByRole("link", { name: "Show fewer" })).toHaveAttribute("href", "/tickets");
+  });
+
+  it("offers no Show all for five", async () => {
+    waitingRequests.mockResolvedValue(
+      Array.from({ length: 5 }, (_, i) => ({ ...REQUEST, id: `t${i}`, ticket_no: `BSS-2612-100${i}` })),
+    );
+    await renderPage(SUPERVISOR);
+    expect(screen.getAllByRole("article")).toHaveLength(5);
+    expect(screen.queryByRole("link", { name: /show all/i })).toBeNull();
   });
 
   it("does not offer a supervisor their own request; the office decides it", async () => {
@@ -150,12 +176,12 @@ describe("the service desk's tickets list", () => {
 });
 
 describe("a coordinator's tickets list", () => {
-  it("offers Raise a ticket as a 40px tap target on a phone", async () => {
+  it("offers Raise a ticket as a 44px tap target on a phone", async () => {
     await renderPage(RAHUL);
     expect(screen.getByTestId("tickets")).toHaveAttribute("data-viewer", "coordinator");
     const raise = screen.getByRole("link", { name: /raise a ticket/i });
     expect(raise).toHaveAttribute("href", "/tickets/new");
-    expect(raise).toHaveClass("h-10", "md:h-8");
+    expect(raise).toHaveClass("h-11", "md:h-8");
     // Their list leaves the charges out.
     expect(page).toHaveBeenCalledWith(expect.anything(), {
       withCharges: false,

@@ -38,7 +38,7 @@ test.describe("a supervisor as a ticket's assignee, on a phone", () => {
     await office
       .getByRole("option", { name: `${ACCOUNTS.supervisor.fullName} (Supervisor)`, exact: true })
       .click();
-    await office.getByLabel(/nature of complaint/i).fill(`E2E supervisor on the job ${Date.now()}`);
+    await office.getByLabel(/^complaint/i).fill(`E2E supervisor on the job ${Date.now()}`);
     await office.getByRole("button", { name: /create ticket/i }).click();
     await expectFlash(office, "Ticket created and assigned.");
     const heading = await office.getByRole("heading", { name: TICKET_NO }).first().textContent();

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AlertTriangle, ChevronRight, ShieldCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { TicketStatusBadge } from "@/components/status-badges";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
@@ -16,8 +17,11 @@ import { PhoneLink } from "./contact-links";
 import { RequestDecision } from "./request-decision";
 import { TicketAge } from "./ticket-age";
 
-/** The most requests drawn at once: a phone is not sent a hundred cards. */
-export const WAITING_SHOWN = 20;
+/** The requests drawn before "Show all": more would push the tickets far down. */
+export const WAITING_SHOWN = 5;
+
+/** `/tickets?requests=all` draws every one; until then a phone is not sent the rest. */
+export const SHOW_ALL_REQUESTS = "requests";
 
 /**
  * "Needs approval": the coordinators' requests waiting for a supervisor or the
@@ -33,11 +37,13 @@ export function WaitingRequests({
   engineers,
   viewer,
   now,
+  showAll = false,
 }: {
   requests: WaitingRequest[] | null;
   engineers: readonly TicketAssignee[];
   viewer: { id: string; role: UserRole };
   now: number;
+  showAll?: boolean;
 }) {
   if (requests === null) {
     return (
@@ -47,7 +53,8 @@ export function WaitingRequests({
     );
   }
   if (requests.length === 0) return null;
-  const shown = requests.slice(0, WAITING_SHOWN);
+  const many = requests.length > WAITING_SHOWN;
+  const shown = showAll ? requests : requests.slice(0, WAITING_SHOWN);
 
   return (
     <section aria-labelledby="needs-approval" className="space-y-3">
@@ -65,11 +72,23 @@ export function WaitingRequests({
           </li>
         ))}
       </ul>
-      {requests.length > shown.length && (
-        <p className="text-sm text-muted-foreground">
-          Showing the {shown.length} that have waited longest, of {requests.length}. The rest appear
-          as you decide these.
-        </p>
+      {many && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Button variant="outline" className="h-11 md:h-8" asChild>
+            <Link
+              href={showAll ? "/tickets" : `/tickets?${SHOW_ALL_REQUESTS}=all`}
+              scroll={false}
+              prefetch={false}
+            >
+              {showAll ? "Show fewer" : `Show all ${requests.length} requests`}
+            </Link>
+          </Button>
+          {!showAll && (
+            <p className="text-sm text-muted-foreground">
+              These {shown.length} have waited longest.
+            </p>
+          )}
+        </div>
       )}
     </section>
   );
@@ -110,7 +129,15 @@ function RequestCard({
         <p className="line-clamp-4 break-words whitespace-pre-line text-sm">
           {r.nature_of_complaint ?? "No complaint written."}
         </p>
-        <PhoneLink phone={r.client_phone} className="min-h-11 lg:min-h-0" />
+        {/* One row: the link's 44px would otherwise stand empty around it. */}
+        <div className="-my-2 flex flex-wrap items-center justify-between gap-x-4 lg:my-0 lg:justify-start">
+          <PhoneLink phone={r.client_phone} className="min-h-11 lg:min-h-0" />
+          <TicketAge
+            ticket={{ status: "open", approval: "pending", createdAt: r.created_at }}
+            now={now}
+            verbose
+          />
+        </div>
       </div>
 
       <div className="min-w-0 space-y-2 text-sm">
@@ -118,11 +145,6 @@ function RequestCard({
           name={r.created_by_name}
           at={r.created_at}
           rejectedBefore={r.rejected_before}
-        />
-        <TicketAge
-          ticket={{ status: "open", approval: "pending", createdAt: r.created_at }}
-          now={now}
-          verbose
         />
         <SiteRepeats count={r.site_ticket_count} tickets={r.site_tickets} />
       </div>

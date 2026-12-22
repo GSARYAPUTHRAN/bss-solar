@@ -76,10 +76,10 @@ test.describe.serial("a plant BSS did not install, in full", () => {
       await plant.getByLabel("Number of batteries").fill("4");
       await expect(plant.getByLabel("Number of panels")).toHaveAttribute("inputmode", "numeric");
 
-      await page.getByLabel(/scheduled date/i).fill(istDaysFromNow(2));
+      await page.getByLabel(/visit date/i).fill(istDaysFromNow(2));
       await page.getByLabel(/service engineer/i).click();
       await page.getByRole("option", { name: /anil kumar/i }).click();
-      await page.getByLabel(/nature of complaint/i).fill(complaint);
+      await page.getByLabel(/^complaint/i).fill(complaint);
       await page.getByRole("button", { name: /create ticket/i }).click();
       await expectFlash(page, "Plant recorded, and the ticket created and assigned.");
       ticketPath = new URL(page.url()).pathname;
